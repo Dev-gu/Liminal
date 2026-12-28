@@ -3,9 +3,11 @@
 A first-person game in the browser. You walk through endless, randomly generated Backrooms, drawn by a path tracer written for this game.
 Everything is made from scratch: the renderer, the levels, the sound, the textures, and more than 200 objects modelled in Blender. No outside libraries.
 
-**This is work in progress.**
+## [▶ Play it in your browser](https://dev-gu.github.io/Liminal/)
 
-**Play it on your computer:** double-click `Start Liminal.cmd`. It needs [Node.js](https://nodejs.org) and a recent Chrome, Edge or Opera with WebGPU, and a good graphics card. Keep the black window open while you play.
+This is work in progress. It needs a recent Chrome, Edge or Opera with WebGPU, and a good graphics card. The first start loads the textures and models, so give it a moment.
+
+**Or run it on your own computer:** double-click `Start Liminal.cmd`. It needs [Node.js](https://nodejs.org). Keep the black window open while you play.
 
 | | Keyboard and mouse | Gamepad |
 |---|---|---|
