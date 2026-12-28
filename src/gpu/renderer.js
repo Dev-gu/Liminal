@@ -3,11 +3,16 @@ import { LIB } from './lib.wgsl.js'; import { TRACE } from './trace.wgsl.js'; im
 import { Textures } from './textures.js'; import { buildBVH, meshBVH } from '../bvh.js'; import { compileMaterials, graphKey, VM } from '../nodes.js'; import { M, V } from '../math.js';
 const HDR=8, MAXMAT=512, PBASE=MAXMAT*HDR, IMG=2048;
 const S=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST;
+// Browsers do not tell a page how much graphics memory is in use, so everything the game asks for is added up here
+const PX={rgba32float:16,rgba16float:8,rg32float:8,rgba8unorm:4,bgra8unorm:4,r32float:4,rgba8snorm:4,rg16float:4,rgb10a2unorm:4,r32uint:4,r16float:2,r8unorm:1,'bc7-rgba-unorm':1,'bc5-rg-unorm':1};
+function count(dev){ const m={tex:0,pic:0,world:0},gone=new FinalizationRegistry(x=>x.off()),track=(o,kind,b)=>{const x={off(){if(b)m[kind]-=b;b=0}};m[kind]+=b;gone.register(o,x);const d=o.destroy.bind(o);o.destroy=()=>{x.off();d()};return o},T=dev.createTexture.bind(dev),B=dev.createBuffer.bind(dev);
+  dev.createTexture=q=>{const t=T(q);let b=0;for(let i=0;i<t.mipLevelCount;i++)b+=Math.max(1,t.width>>i)*Math.max(1,t.height>>i);return track(t,t.mipLevelCount>1||t.depthOrArrayLayers>1?'tex':'pic',b*t.depthOrArrayLayers*(PX[t.format]||4))};
+  dev.createBuffer=q=>{const b=B(q);return track(b,q.usage&GPUBufferUsage.STORAGE&&!(q.usage&GPUBufferUsage.COPY_SRC)?'world':'pic',q.size)}; return m; }
 export class Renderer {
   static async create(canvas){ if(!navigator.gpu)throw Error('This browser has no WebGPU. Use a current version of Chrome or Edge.');
     const ad=await navigator.gpu.requestAdapter({powerPreference:'high-performance'}); if(!ad)throw Error('No graphics card is available to the browser.');
-    const L=ad.limits, dev=await ad.requestDevice({requiredFeatures:['float32-filterable','texture-compression-bc'].filter(f=>ad.features.has(f)),requiredLimits:{maxStorageBufferBindingSize:L.maxStorageBufferBindingSize,maxBufferSize:L.maxBufferSize}});
-    const r=new Renderer(); r.dev=dev; r.canvas=canvas; r.errors=[]; dev.addEventListener('uncapturederror',e=>{r.errors.push(e.error.message);console.error('GPU:',e.error.message)}); dev.lost.then(i=>{r.lost=i;console.error('GPU lost',i.message);r.onlost?.(i)});
+    const L=ad.limits, dev=await ad.requestDevice({requiredFeatures:['float32-filterable','texture-compression-bc','timestamp-query'].filter(f=>ad.features.has(f)),requiredLimits:{maxStorageBufferBindingSize:L.maxStorageBufferBindingSize,maxBufferSize:L.maxBufferSize}});
+    const r=new Renderer(); r.mem=count(dev); r.info=ad.info; r.dev=dev; r.canvas=canvas; r.errors=[]; dev.addEventListener('uncapturederror',e=>{r.errors.push(e.error.message);console.error('GPU:',e.error.message)}); dev.lost.then(i=>{r.lost=i;console.error('GPU lost',i.message);r.onlost?.(i)});
     r.init(); return r; }
   init(){ const d=this.dev; this.fmt=navigator.gpu.getPreferredCanvasFormat(); this.ctx=this.canvas.getContext('webgpu'); this.ctx.configure({device:d,format:this.fmt,alphaMode:'opaque'});
     this.meshes=new Map(); this.frameU=d.createBuffer({size:4096,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});

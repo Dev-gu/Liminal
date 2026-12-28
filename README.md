@@ -20,6 +20,7 @@ This is work in progress. It needs a recent Chrome, Edge or Opera with WebGPU, a
 | Free cam up / down | E / Q | A / B |
 | Free cam speed | mouse wheel, Shift | right bumper |
 | Stand where the free cam is | G | D-pad down |
+| Performance panel: FPS, frame times, graphics memory | F9 | |
 | Menu | Esc | Start |
 
 ## What is in it
