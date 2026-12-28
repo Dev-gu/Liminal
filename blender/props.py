@@ -2,10 +2,11 @@
 import sys, os, re; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import numpy as np
-P = Pack(); want = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []; NEWER = set(re.findall(r'^def (\w+)\(\):', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'props5.py'), encoding='utf8').read(), re.M)); LAST = False  # remade in props5.py
+P = Pack(); want = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []; NEWER = {n for f in ('props5.py', 'props6.py') for n in re.findall(r'^def (\w+)\(\):', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), f), encoding='utf8').read(), re.M)}; LAST = False  # remade in props5.py and props6.py
+GONE = {'houseA', 'houseB', 'houseC', 'cloud0', 'cloud1', 'cloud2', 'palm', 'swing', 'bars', 'streetlamp', 'fence', 'bush'}  # belonged to the outdoor places the game no longer has
 def model(tris=9000, **extra):
     def deco(f):
-        if want and f.__name__ not in want or not LAST and f.__name__ in NEWER: return f
+        if f.__name__ in GONE or want and f.__name__ not in want or not LAST and f.__name__ in NEWER: return f
         wipe(); f(); o = join(f.__name__); reduce(o, tris); mod(o, 'WEIGHTED_NORMAL', False, keep_sharp=True, weight=70); P.add(f.__name__, o, extra); os.environ.get('SHOT') and shot(o, os.path.join(os.environ['SHOT'], f.__name__+'.png')); return f
     return deco
 R = random.Random(4)
@@ -454,7 +455,7 @@ def bush():
     me = bpy.data.meshes.new('lv'); bm.to_mesh(me); bm.free(); obj('lv', me, 'houseleaf')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-for f in ('props2.py', 'props3.py', 'props4.py', 'props5.py'):
-    LAST = f == 'props5.py'
+for f in ('props2.py', 'props3.py', 'props4.py', 'props5.py', 'props6.py'):
+    LAST = f in ('props5.py', 'props6.py')
     if os.path.exists(os.path.join(HERE, f)): exec(compile(open(os.path.join(HERE, f), encoding='utf8').read(), f, 'exec'))
 P.save('props.bin' if not want else 'test.bin')
