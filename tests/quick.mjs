@@ -1,0 +1,4 @@
+// Opens the game, reports shader errors, takes one picture of the start. node tests/quick.mjs [seed]
+import{open}from'./drive.mjs';const b=await open(undefined,{port:9381+Math.floor(Math.random()*8)});try{
+console.log(await b.js(`for(let i=0;i<400&&!window.G?.ready;i++)await new Promise(r=>setTimeout(r,100));const o={ready:!!window.G?.ready,load:document.querySelector('#loadt')?.textContent};if(!G.ready)return JSON.stringify({...o,err:G.R?.errors?.map(e=>e.slice(0,900))});
+await G.full();G.hold=true;G.opt.quality='high';dispatchEvent(new Event('resize'));G.begin('${process.argv[2]||4242}');G.play();for(let i=0;i<400&&!G.S.whole;i++){G.S.want(G.P.x,G.P.y);G.S.refresh();await new Promise(r=>setTimeout(r,8))}await G.step(50);await G.shot('q0');G.P.torch=true;G.P.yaw+=1.2;await G.step(40);await G.shot('q1');return JSON.stringify({...o,...G.info()})`))}finally{await b.close()}

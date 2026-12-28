@@ -1,0 +1,22 @@
+// All sound is synthesised: tube hum, footsteps by surface, room tone. Nothing else is in there, so nothing else is heard.
+export class Sound {
+  constructor(){ this.vol=.8; }
+  start(){ if(this.ac){this.ac.resume();return} const a=this.ac=new AudioContext(); this.out=a.createGain();this.out.gain.value=this.vol*2.6; const comp=a.createDynamicsCompressor();this.out.connect(comp).connect(a.destination); const n=a.sampleRate*3,b=this.noise=a.createBuffer(1,n,a.sampleRate),d=b.getChannelData(0);for(let i=0;i<n;i++)d[i]=Math.random()*2-1;
+    this.rev=a.createConvolver();this.rev.buffer=this.ir(1.6,3200);this.wet=a.createGain();this.wet.gain.value=.35;this.rev.connect(this.wet).connect(this.out); this.dry=a.createGain();this.dry.connect(this.out);this.dry.connect(this.rev);
+    // fluorescent hum: mains harmonics through a gentle wobble, plus the ballast's thin buzz
+    this.hum=a.createGain();this.hum.gain.value=0; const hf=a.createBiquadFilter();hf.type='lowpass';hf.frequency.value=2600; this.hum.connect(hf).connect(this.dry); [[120,.5],[240,.22],[360,.16],[480,.07],[600,.09],[840,.035],[1200,.022]].forEach(([f,g],i)=>{const o=a.createOscillator();o.type=i%2?'sawtooth':'sine';o.frequency.value=f*(1+(i%3-1)*.0007);const q=a.createGain();q.gain.value=g*.16;o.connect(q).connect(this.hum);o.start()}); const bz=this.loop('bandpass',5200,9);this.buzz=a.createGain();this.buzz.gain.value=.05;bz.connect(this.buzz).connect(this.hum);
+    // building air and a very low rumble
+    this.air=a.createGain();this.air.gain.value=.05;this.loop('lowpass',230,.7).connect(this.air).connect(this.out); const ru=a.createGain();ru.gain.value=.10;this.loop('lowpass',58,2).connect(ru).connect(this.out);
+    this.water=a.createGain();this.water.gain.value=0;this.loop('bandpass',620,.8).connect(this.water).connect(this.dry); this.wind=a.createGain();this.wind.gain.value=0;const wf=this.loop('bandpass',420,.6);wf.connect(this.wind).connect(this.out); }
+  loop(type,f,q){ const s=this.ac.createBufferSource();s.buffer=this.noise;s.loop=true;s.loopStart=Math.random();const b=this.ac.createBiquadFilter();b.type=type;b.frequency.value=f;b.Q.value=q;s.connect(b);s.start(0,Math.random()*2);return b; }
+  ir(sec,cut){ const a=this.ac,n=a.sampleRate*sec|0,b=a.createBuffer(2,n,a.sampleRate); for(let c=0;c<2;c++){const d=b.getChannelData(c);let y=0;for(let i=0;i<n;i++){const t=i/n,k=Math.min(1,cut*(1-t*.8)/a.sampleRate*5);y+=k*((Math.random()*2-1)-y);d[i]=y*Math.pow(1-t,3.2)*(i<a.sampleRate*.006?0:1)}} return b; }
+  setVolume(v){ this.vol=v; if(this.out)this.out.gain.setTargetAtTime(v*2.6,this.ac.currentTime,.05); }
+  // zone 0..3, lamp: closeness 0..1 of the nearest lit tube, flick: is it stuttering
+  update(zone,lamp,flick){ if(!this.ac)return; const t=this.ac.currentTime,g=(n,v,k=.4)=>n.gain.setTargetAtTime(v,t,k); g(this.hum,(zone===3?.03:zone===1?.15:.36)*(.18+lamp)*(.55+.45*flick),.06);g(this.buzz,flick<.95?.3:.05,.03);g(this.water,zone===1?.045:zone===2?.03:0);g(this.wind,zone===3?.09:0);g(this.wet,[.3,.95,.8,.08][zone]);
+ }
+  hit(f,q,dur,vol,{type='bandpass',pan=0,wet=1,at=0,f2}={}){ const a=this.ac,t=a.currentTime+at,s=a.createBufferSource();s.buffer=this.noise;const b=a.createBiquadFilter();b.type=type;b.frequency.setValueAtTime(f,t);if(f2)b.frequency.exponentialRampToValueAtTime(f2,t+dur);b.Q.value=q;const g=a.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.004);g.gain.exponentialRampToValueAtTime(.0001,t+dur);const p=a.createStereoPanner();p.pan.value=pan;s.connect(b).connect(g).connect(p);p.connect(wet>=1?this.dry:this.out);s.start(t,Math.random()*2,dur+.05); }
+  step(zone,fast){ if(!this.ac)return; const v=(fast?2.1:1.4)*(.85+Math.random()*.3),p=(this.foot=!this.foot)?.12:-.12,j=.88+Math.random()*.24; if(zone===0){this.hit(150*j,1.1,.13,.55*v,{pan:p});this.hit(1900*j,.7,.07,.06*v,{pan:p,at:.012})} else if(zone===3){this.hit(2600*j,.6,.16,.10*v,{pan:p});this.hit(300*j,.8,.10,.22*v,{pan:p})} else {const d=zone===1?1.6:1;this.hit(900*j,.9,.28*d,.20*v,{pan:p,f2:420});this.hit(2400*j,1.4,.20,.10*v*d,{pan:p,at:.05,f2:1200});for(let i=0;i<4;i++)this.hit(1400+Math.random()*2600,14,.05,.07*v,{pan:p+Math.random()*.4-.2,at:.09+Math.random()*.25})} }
+  thud(){ if(this.ac){this.hit(70,1,.45,1.6,{type:'lowpass'});this.hit(420,.8,.18,.5)} }
+  whoosh(){ if(this.ac){this.hit(300,.6,1.5,.5,{f2:2600});this.hit(90,1,1.2,.5,{type:'lowpass'})} }
+  click(){ if(this.ac){this.hit(2600,3,.03,.3);this.hit(1500,4,.03,.25,{at:.03})} }
+}

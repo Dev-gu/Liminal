@@ -1,0 +1,11 @@
+// Loads what the Blender scripts export (assets/*.bin, see blender/common.py): furniture and scenery as triangle soups, people with bones and weights.
+import { WARPED, warp } from './stuff.js'; import { MAT, MODEL_MATS, PEOPLE } from './worldgen.js';
+const open=b=>{ const dv=new DataView(b); if(dv.getUint32(0,true)!==0x314d494c)throw Error('A model file is damaged'); const n=dv.getUint32(4,true); return{h:JSON.parse(new TextDecoder().decode(new Uint8Array(b,8,n)).trim()),b,o:8+n}; };
+const get=async f=>{ const r=await fetch(new URL('../../assets/'+f,import.meta.url)); if(!r.ok)throw Error('Missing file: assets/'+f); return r; };
+export async function loadModels(){ const{h,b,o}=open(await(await get('props.bin')).arrayBuffer()),ids=h.mats.map(m=>{const i=MAT[MODEL_MATS[m]??m];if(i===undefined)console.error('No game material for',m);return i??0}),out={};
+  for(const[k,m]of Object.entries(h.models)){ const n=m.n,P=new Uint16Array(b,o+m.pos,n*9),N=new Int8Array(b,o+m.nrm,n*9),pos=new Float32Array(n*9),nrm=new Float32Array(n*9),mat=new Uint32Array(n),M8=new Uint8Array(b,o+m.mat,n); for(let i=0;i<n*9;i++){const a=i%3;pos[i]=m.lo[a]+P[i]/65535*m.span[a];nrm[i]=N[i]/127} for(let i=0;i<n;i++)mat[i]=ids[M8[i]]; out[{tree:'oaktree',bush:'shrub'}[k]||k]={n,pos,nrm,uv:new Float32Array(b.slice(o+m.uv,o+m.uv+n*24)),mat,lo:m.lo,hi:m.lo.map((x,i)=>x+m.span[i])}; }
+  for(const k of WARPED)out[k+'~']=warp(k,out[k]);
+  return out; }
+export async function loadPeople(images){ return Object.fromEntries(await Promise.all(PEOPLE.map(async who=>{ const pic=async s=>createImageBitmap(await(await get(`p_${who}_${s}.jpg`)).blob(),{colorSpaceConversion:'none'}); const[f,c,n]=await Promise.all([get(`p_${who}.bin`).then(r=>r.arrayBuffer()),pic('c'),pic('n')]); images.set(who,{c,n,rough:.6});
+    const{h,b,o}=open(f),p=h.person,F=(at,len)=>new Float32Array(b.slice(o+at,o+at+len*4)); const parts=h.parts.map(q=>MAT[who+'_'+q]??0),mi=new Uint32Array(b.slice(o+p.mat,o+p.mat+p.tris*4));
+    return[who,{who,nv:p.verts,n:p.tris,co:F(p.co,p.verts*3),nr:F(p.nr,p.verts*3),idx:new Uint32Array(b.slice(o+p.idx,o+p.idx+p.tris*12)),uv:F(p.uv,p.tris*6),mat:mi.map(i=>parts[i]),bi:new Uint8Array(b.slice(o+p.bi,o+p.bi+p.verts*4)),bw:F(p.bw,p.verts*4),bones:h.bones}]; }))); }

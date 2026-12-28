@@ -1,0 +1,7 @@
+.next/
+.old/
+.stable/
+shots/
+__pycache__/
+*.log
+assets/test.bin

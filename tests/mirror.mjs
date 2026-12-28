@@ -1,0 +1,6 @@
+// Stands in front of a mirror and a mirrored room. node tests/mirror.mjs name seed quality
+import{open}from'./drive.mjs';const[name,seed='7',quality='high']=process.argv.slice(2),b=await open(undefined,{port:9361+Math.floor(Math.random()*8),w:+process.env.W||1600,h:+process.env.H||900});try{
+await b.js(`for(let i=0;i<400&&!window.G?.ready;i++)await new Promise(r=>setTimeout(r,100));await G.full();G.hold=true;G.opt.quality='${quality}';dispatchEvent(new Event('resize'));G.begin('${seed}');G.play();for(let i=0;i<400&&!G.S.whole;i++){G.S.want(G.P.x,G.P.y);G.S.refresh();await new Promise(r=>setTimeout(r,8))}await G.step(5)`);
+let n=0;for(const k of(process.env.K||'mirror,mirrorwall').split(','))console.log(k,await b.js(`G.mirror('${k}');for(let i=0;i<900;i++){await G.step(1);G.S.refresh();if(i>60&&G.info().trans===undefined&&G.S.whole)break;await new Promise(r=>setTimeout(r,5))}await G.step(80);await G.shot('${name}${n++}');const y=G.P.yaw;G.P.yaw=y+.5;await G.step(60);await G.shot('${name}${n++}');
+  let x=0;for(let i=0;i<24;i++){G.P.yaw-=.03;G.P.x+=.0;await G.step(1)}await G.shot('${name}${n++}');return JSON.stringify([G.info(),document.querySelector('#hud').textContent])`))
+}finally{console.log(b.logs.slice(0,4));await b.close()}
