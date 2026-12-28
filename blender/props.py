@@ -454,6 +454,6 @@ def bush():
     me = bpy.data.meshes.new('lv'); bm.to_mesh(me); bm.free(); obj('lv', me, 'houseleaf')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-for f in ('props2.py', 'props3.py'):
+for f in ('props2.py', 'props3.py', 'props4.py'):
     if os.path.exists(os.path.join(HERE, f)): exec(compile(open(os.path.join(HERE, f), encoding='utf8').read(), f, 'exec'))
 P.save('props.bin' if not want else 'test.bin')

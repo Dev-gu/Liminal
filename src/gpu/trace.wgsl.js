@@ -20,7 +20,7 @@ struct Frame{
   hr:vec4f,    // shadow rays per pixel, lens bend, finer texture detail by this many levels, opening material
   worlds:array<World,6>, ports:array<Port,16>, actors:array<Actor,6>,
   hm:array<vec4f,3>, // turns last frame's normals after stepping through an opening
-  act:vec4u }   // how many actors, where in its pixel this frame looks (two floats)
+  act:vec4u, tp0:vec4f, td0:vec4f } // the flashlight one frame ago: position + strength, direction | how many actors, where in its pixel this frame looks (two floats)
 struct World{r:vec4u,grid:vec4f,sun:vec4f,sunc:vec4f,m:vec4f,h:vec4f} // h: haze colour, density | tree root, instance base, light base, light count | light grid | sun dir, cos | radiance, solid angle | ambient, sky strength, sky layer
 struct Port{a:vec4f,b:vec4f,c:vec4f,k:vec4f,at:vec4f} // rows of the 3x4 matrix that carries you through | from, to | centre, reach
 struct Actor{lo:vec4f,hi:vec4f,k:vec4u} // box, world | box | tree root, first triangle, instance, distance to last frame's triangles
@@ -155,6 +155,8 @@ fn walk(ro:vec3f,rd:vec3f,tmax:f32,any:bool,h:ptr<function,Hit>,T:ptr<function,v
   live=false;}
   return false;}
 fn shadow(o:vec3f,d:vec3f,t:f32)->vec3f{var h:Hit;var T=vec3f(1.);walk(o,d,t,true,&h,&T,2u);if(F.fog.w>0.){T*=exp(-F.fog.w*min(t,60.));}return T;}
+// How brightly the flashlight shines on a point, without the surface
+fn beam(q:vec3f,d:vec3f,p:vec3f)->f32{let v=p-q;let d2=dot(v,v);let k=dot(v,d)/sqrt(max(d2,1e-8));return smoothstep(F.tp.w,F.td.w,k)*(.72+.28*smoothstep(.55,1.,(k-F.tp.w)/(1.-F.tp.w)))/(d2+.9);}
 fn torchVis(o:vec3f,d:vec3f,t:f32)->vec3f{if(wid!=F.info.x){return vec3f(1.);}return shadow(o,d,t);}
 fn onb(n:vec3f)->mat2x3f{let s=select(-1.,1.,n.z>=0.);let a=-1./(s+n.z);let b=n.x*n.y*a;return mat2x3f(vec3f(1.+s*n.x*n.x*a,s*b,-s*n.x),vec3f(b,s+n.y*n.y*a,-n.y));}
 // indoors there is no sky: what lies beyond the loaded rooms is dark, except straight up in a courtyard
@@ -327,8 +329,11 @@ fn prevPixel(P0:vec3f)->vec3f{let d=P0-F.pc[3].xyz;var z=-dot(d,F.pc[2].xyz);var
           let w=exp(-f32(dot(o2,o2))*.7);q.col+=r.col*w;q.alb+=r.alb*w;q.nd+=vec4f(rn,r.nd.w)*w;q.aux.x+=r.aux.x*w;q.aux.y+=r.aux.y*w;q.dir+=r.dir*w;q.tor+=r.tor*w;ws+=w;}
         if(ws>0.){q.col/=ws;q.alb/=ws;q.nd/=ws;q.aux.x/=ws;q.aux.y/=ws;q.dir/=ws;q.tor/=ws;n=min(q.col.w,select(14.,5.,isAct||stut));}
         else if(!isAct&&dot(v,v)<.02){q=pxPrev[pi];q.nd=vec4f(N0,dep);n=min(q.col.w,4.);}}}}
-    // The flashlight is worked out afresh every frame and never remembered. How much it has just changed here is passed on, so the finished picture lets go of the old light too
-    if(n>0.&&game0){let a=lum(o.tor.rgb);let c=lum(q.tor.rgb);o.tor.w=smoothstep(.02,.22,abs(a-c)/(max(a,c)*.6+lum(q.col.rgb)+lum(q.dir.rgb)+1e-5));}
+    // The flashlight is worked out afresh every frame. The finished picture is told by how much the beam itself got brighter or darker here, so it can turn its memory
+    // up or down with it. Only where a shadow has moved, or the light went on or off, must it forget. (Relief in the surface is no change: taking it for one made the picture boil)
+    if(n>0.&&game0){let b1=F.sel.w*beam(F.tp.xyz,F.td.xyz,P0);let b0=F.tp0.w*beam(F.tp0.xyz,F.td0.xyz,P0+moved);let a=lum(o.tor.rgb);let c=lum(q.tor.rgb);let rest=lum(q.col.rgb)+lum(q.dir.rgb);var r=1.;var gone=0.;
+      if(b1>0.&&b0>0.){let e=c*b1/b0;r=(e+rest)/(c+rest+1e-6);gone=smoothstep(.6,.9,abs(a-e)/(max(a,e)+rest*.5+1e-5));}else{gone=smoothstep(.02,.22,abs(a-c)/(max(a,c)*.6+rest+1e-5));}
+      if(r<.3||r>3.){gone=1.;}o.tor.w=clamp(r,.3,3.)+8.*round(gone*16.);}
     if(n>0.){let mm=f32(more);let k=mm/(n+mm);o.col=vec4f(mix(q.col.rgb,o.col.rgb,k),n+mm);if(!game0){o.alb=mix(q.alb,o.alb,k);}o.nd=vec4f(mix(q.nd.xyz,o.nd.xyz,k),o.nd.w);if(still&&!game0){o.nd.w=select(mix(q.nd.w,o.nd.w,k),min(q.nd.w,o.nd.w),max(q.nd.w,o.nd.w)>1e8);if(q.aux.y>=0.){o.aux.y=q.aux.y;o.aux.z=q.aux.z;}}o.aux.x=mix(q.aux.x,o.aux.x,k);o.dir=mix(q.dir,o.dir,k);if(F.sel.y>0.){o.aux.y=mix(q.aux.y,o.aux.y,k);}}}
   px[pi]=o;}
 `;

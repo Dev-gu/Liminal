@@ -36,7 +36,7 @@ function takeOut({m,at,quad,affine,skin,trims,h1},bb){
   m.f=m.f.filter(f=>!gone.has(f)); for(const b of back)quad(...b); return wain }
 function bands({m,at,N0,next,foot,paper,bb,mt,uvs}){ const n=N0.length;
   // ---- a band between two lines round the hole. a: the outer one at depth ca, b: the inner one at depth cb ----
-  const band=(a,b,ca,cb,mt,uv,o={})=>{ for(let i=0;i<n;i++){const j=next(i);if(j<0)continue;let P=[[...a[i],ca],[...a[j],ca],[...b[j],cb],[...b[i],cb]];if(o.max!==undefined){P=clip(P,o.max,1);}if(o.min!==undefined)P=clip(P,o.min,-1);P=P.filter((x,k,l)=>{const y=l[(k+l.length-1)%l.length];return Math.hypot(x[0]-y[0],x[1]-y[1],x[2]-y[2])>1e-6});if(P.length<3)continue;if(o.flip)P.reverse();const id=P.map(x=>m.vert(...at(...x))),U=P.map((x,k)=>uv?uv(x[0],x[1]):[x[0],x[1]]);if(P.length>4)for(let k=1;k<P.length-1;k++)m.face([id[0],id[k],id[k+1]],[U[0],U[k],U[k+1]],mt);else m.face(id,U,mt)} };
+  const band=(a,b,ca,cb,mt,uv,o={})=>{ for(let i=0;i<n;i++){const j=next(i);if(j<0)continue;let P=[[...a[i],ca],[...a[j],ca],[...b[j],cb],[...b[i],cb]];if(o.max!==undefined){P=clip(P,o.max,1);}if(o.min!==undefined)P=clip(P,o.min,-1);P=P.filter((x,k,l)=>{const y=l[(k+l.length-1)%l.length];return Math.hypot(x[0]-y[0],x[1]-y[1],x[2]-y[2])>1e-6});if(P.length<3)continue;const id=P.map(x=>m.vert(...at(...x))),U=P.map((x,k)=>uv?uv(x[0],x[1]):[x[0],x[1]]);if(P.length>4)for(let k=1;k<P.length-1;k++)m.face([id[0],id[k],id[k+1]],[U[0],U[k],U[k+1]],mt);else m.face(id,U,mt)} };
   const clip=(P,h,s)=>{const o=[];for(let i=0;i<P.length;i++){const a=P[i],b=P[(i+1)%P.length],A=(h-a[1])*s>=0,B=(h-b[1])*s>=0;if(A)o.push(a);if(A!==B){const t=(h-a[1])/(b[1]-a[1]);o.push(a.map((v,k)=>v+(b[k]-v)*t))}}return o};
   const edge=N0.map((e,i)=>{const p=paper[i];return e.k===1?[bb[1],p[1]]:e.k===3?[bb[0],p[1]]:e.k===2?[p[0],bb[3]]:[p[0],bb[2]]}); // the rectangle round it
   for(let i=0;i<n;i++){const j=next(i);if(j<0||N0[i].k===N0[j].k)continue;const k=[N0[i].k,N0[j].k],c=[k.includes(1)?bb[1]:bb[0],k.includes(2)?bb[3]:bb[2]],P=[edge[i],c,edge[j],paper[j]];m.face(P.map(p=>m.vert(...at(p[0],p[1],0))),P.map(p=>uvs(...p)),mt)}
@@ -63,9 +63,9 @@ function torn({m,g,q,at,quad,skin,trims,lim,foot,mt,uvs,affine}){ const{hw,hh}=g
   // ---- layers ----
   const W=MAT.gypsum,P2=MAT.tornPaper,flat=(x,y)=>[x,y];
   band(paper,fibre,.0002,.0009,W,flat);band(fibre,board,.0009,.0011,P2,flat);band(board,core,.0011,.0045,W,flat);band(core,core.map((p,i)=>[p[0]+N0[i].n[0]*.007,p[1]+(foot&&!N0[i].p[1]?0:N0[i].n[1]*.007)]),.0045,.0135,W,(x,y)=>[x+y,x-y]);
-  band(core,deep,.0135,.0136,P2,flat,{flip:true}); // the back of the board
+  band(core,deep,.0135,.0136,P2,flat); // the back of the board
   band(deep,deep,.0136,.0670,MAT.insul,(x,y)=>[(x+y)*1.3,(x-y)*1.3]); // the space inside
-  band(deep,far,.0670,.0672,P2,flat);band(far,far,.0672,.0790,W,(x,y)=>[x+y,x-y]);band(far,deep,.0790,.0791,P2,flat,{flip:true}); // the board of the other side: front, edge, back
+  band(deep,far,.0670,.0672,P2,flat);band(far,far,.0672,.0790,W,(x,y)=>[x+y,x-y]);band(far,deep,.0790,.0791,P2,flat); // the board of the other side: front, edge, back
   band(deep,deep,.0791,E,MAT.dark,flat);
   const box=(x0,y0,z0,x1,y1,z1,mt2)=>{ const F=[[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0]],[[x0,y0,z0],[x0,y1,z0],[x0,y1,z1],[x0,y0,z1]],[[x1,y0,z0],[x1,y0,z1],[x1,y1,z1],[x1,y1,z0]],[[x0,y0,z0],[x0,y0,z1],[x1,y0,z1],[x1,y0,z0]],[[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]]];for(const f of F)quad(f.map(v=>at(...v)),f.map(([a,b,c])=>[b,a+c]),mt2) };
   { const s=h1(3)<.5?-1:1,x=s*(hw+.040),a=foot?0:.02; box(Math.min(x,x+s*.038),a,.016,Math.max(x,x+s*.038),T-.02,.066,MAT.stud); } // one stud, on one side only
@@ -109,9 +109,9 @@ function broken({m,g,q,at,quad,skin,trims,lim,mt,uvs,affine},ceil,D){ const{hw,h
   let c0; // where the space inside begins
   if(ceil){ if(kind==='plaster'){const w=N0.map(e=>.0015+.012*Math.max(0,no(e.s/.12,12))),fib=inn(top,w);band(top,fib,.0002,.0008,G,flat);band(fib,sub,.0008,.0010,MAT.tornPaper,flat);band(sub,sub,.0010,ct,G,edge)}
     else if(kind==='tile'){const w=N0.map(e=>.0015+.007*Math.max(0,no(e.s/.05,13))),low=inn(sub,w);band(sub,low,0,.007,MAT.tileCore,edge);band(low,sub,.007,ct,MAT.tileCore,edge)} else band(sub,sub,0,ct,mt,(x,y)=>uvs(x,y));
-    c0=ct;band(sub,deep,c0,c0+.0002,kind==='tile'?MAT.tileCore:kind==='wood'?W:MAT.tornPaper,flat,{flip:true}) }
+    c0=ct;band(sub,deep,c0,c0+.0002,kind==='tile'?MAT.tileCore:kind==='wood'?W:MAT.tornPaper,flat) }
   else { if(kind==='wood')band(top,top,0,ct,mt,uvs); else{ band(top,top,0,ct,kind==='hard'?G:mt,kind==='hard'?edge:uvs);const bed=kind==='hard'?MAT.concrete:MAT.underlay;band(top,sub,ct,ct+.0004,bed,flat);band(sub,sub,ct+.0004,cu,bed,edge) }
-    band(sub,board,cu,cu+.0003,W,flat);band(board,board,cu+.0003,cu+.022,W,flat);c0=cu+.022;band(board,deep,c0,c0+.0002,W,flat,{flip:true}) }
+    band(sub,board,cu,cu+.0003,W,flat);band(board,board,cu+.0003,cu+.022,W,flat);c0=cu+.022;band(board,deep,c0,c0+.0002,W,flat) }
   // ---- the space inside ----
   const last=g.D?D:D-.024; band(deep,deep,c0+.0002,last,MAT.dark,flat);
   const joists=[];for(let b=.19+R(-.04,.04);b<T-.05;b+=.41)joists.push(b);

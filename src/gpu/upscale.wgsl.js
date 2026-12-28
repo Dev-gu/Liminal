@@ -17,9 +17,9 @@ fn cubic(uv:vec2f)->vec4f{let R=D0.a.zw;let p=uv*R;let c=floor(p-.5)+.5;let f=p-
   for(var i=0;i<5;i++){s+=textureSampleLevel(old,smp,k[i].xy,0.)*k[i].z;w+=k[i].z;}return s/w;}
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g:vec3u){let R=D0.a.zw;if(f32(g.x)>=R.x||f32(g.y)>=R.y){return;}
   let I=vec2i(D0.a.xy);let uv=(vec2f(g.xy)+.5)/R;let at=uv*D0.a.xy;let up=R.y/D0.a.y;let q=at-D0.b.xy;let i0=vec2i(floor(q+.5));
-  var s=vec3f(0.);var w=0.;var m1=vec3f(0.);var m2=vec3f(0.);var lo=vec3f(1e9);var hi=vec3f(-1e9);var best=0.;var near=1e30;var mv=vec2f(0.);var n=0.;var seen=9.;var C9:array<vec3f,9>;var veil=0.;var lit=D0.c.w;var mlo=vec2f(1e9);var mhi=vec2f(-1e9);
+  var s=vec3f(0.);var w=0.;var m1=vec3f(0.);var m2=vec3f(0.);var lo=vec3f(1e9);var hi=vec3f(-1e9);var best=0.;var near=1e30;var mv=vec2f(0.);var n=0.;var seen=9.;var C9:array<vec3f,9>;var veil=0.;var lit=D0.c.w;var gain=1.;var mlo=vec2f(1e9);var mhi=vec2f(-1e9);
   for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){let i=clamp(i0+vec2i(x,y),vec2i(0),I-1);let c=yc(tm(textureLoad(src,i,0).rgb));let d=(vec2f(i0+vec2i(x,y))-q);let r2=dot(d,d);let k=exp(-2.4*r2*mix(1.,up,.35));C9[(y+1)*3+x+1]=c;s+=c*k;w+=k;best=max(best,exp(-2.6*r2*up*up));m1+=c;m2+=c*c;n+=1.;lo=min(lo,c);hi=max(hi,c);
-    let P=&px[u32(i.y)*u32(I.x)+u32(i.x)];if(r2<.6&&(*P).alb.a>2.){veil=1.;}lit=max(lit,(*P).tor.w*step(r2,2.));let z=(*P).nd.w;mlo=min(mlo,(*P).aux.zw);mhi=max(mhi,(*P).aux.zw);if(z<near&&r2<2.){near=z;mv=(*P).aux.zw;}if(r2<.8){let c8=(*P).col.w;if(c8<2.5||abs(c8-8.25)<.01||abs(c8-9.25)<.01){seen=0.;} /* 8.25: first seen in this frame, see trace.wgsl.js */ }}}
+    let P=&px[u32(i.y)*u32(I.x)+u32(i.x)];if(r2<.6&&(*P).alb.a>2.){veil=1.;}lit=max(lit,floor((*P).tor.w/8.)/16.*step(r2,2.));if(r2<.6){let r=(*P).tor.w-8.*floor((*P).tor.w/8.);if(r>0.){gain=r;}}let z=(*P).nd.w;mlo=min(mlo,(*P).aux.zw);mhi=max(mhi,(*P).aux.zw);if(z<near&&r2<2.){near=z;mv=(*P).aux.zw;}if(r2<.8){let c8=(*P).col.w;if(c8<2.5||abs(c8-8.25)<.01||abs(c8-9.25)<.01){seen=0.;} /* 8.25: first seen in this frame, see trace.wgsl.js */ }}}
   var now=s/w;m1/=n;m2/=n;let sd=sqrt(max(m2-m1*m1,vec3f(0.)));
   let was=uv-mv/D0.a.xy;let speed=length(mv);var N=0.;
   // Parts that have only just come into view have no past to smooth them, so there the picture is read along its edges instead of across them
@@ -28,7 +28,7 @@ fn cubic(uv:vec2f)->vec4f{let R=D0.a.zw;let p=uv*R;let c=floor(p-.5)+.5;let f=p-
   var o=now;
   if(D0.b.z<.5&&speed<200.&&all(was>=vec2f(0.))&&all(was<=vec2f(1.))){var h:vec4f;if(speed<.02){h=textureLoad(old,vec2i(g.xy),0);}else{h=cubic(was);h.w=textureSampleLevel(old,smp,was,0.).w;}
     // what the neighbourhood shows now limits what may be remembered: loosely while nothing moves, tightly in motion
-    let a=max(smoothstep(.02,1.5,speed),lit);let g0=mix(3.2,1.35,a);let c0=mix((lo+hi)*.5,m1,a);var e=max(mix((hi-lo)*.75,sd*g0,a),vec3f(mix(.11,.045,a),vec2f(mix(.03,.008,a)))*(1.-.9*lit));if(a>0.&&seen<1.){e=max((hi-lo)*.5,vec3f(.004));}let H=yc(tm(old2(clamp(h.rgb,vec3f(0.),vec3f(1.)))));let v=(H-c0)/e;let k=max(abs(v.x),max(abs(v.y),abs(v.z)));let C=select(H,c0+(H-c0)/k,k>1.);
+    let a=max(smoothstep(.02,1.5,speed),lit);let g0=mix(3.2,1.35,a);let c0=mix((lo+hi)*.5,m1,a);var e=max(mix((hi-lo)*.75,sd*g0,a),vec3f(mix(.11,.045,a),vec2f(mix(.03,.008,a)))*(1.-.9*lit));if(a>0.&&seen<1.){e=max((hi-lo)*.5,vec3f(.004));}let H=yc(tm(old2(clamp(h.rgb,vec3f(0.),vec3f(1.)))*gain));let v=(H-c0)/e;let k=max(abs(v.x),max(abs(v.y),abs(v.z)));let C=select(H,c0+(H-c0)/k,k>1.);
     N=min(h.w,mix(D0.c.x,D0.c.y,a))*select(1.,.25,a>0.&&seen<1.)*mix(1.,.55,clamp((k-1.)*.6,0.,1.))*(1.-veil)*(1.-.75*lit);let b=clamp((best+.03)/(N+best+.03),0.,1.);o=mix(C,now,b);}
   // Where something near slides over something far, this point holds a bit of both. It is forgotten at once, or every step round a corner would leave a line behind
   let apart=smoothstep(.12,.6,length(mhi-mlo)-.02*speed);

@@ -12,15 +12,15 @@ This is work in progress. It needs a recent Chrome, Edge or Opera with WebGPU, a
 | | Keyboard and mouse | Gamepad |
 |---|---|---|
 | Walk / look | W A S D / mouse | sticks |
-| Run / crouch | Shift / C | right bumper / B |
+| Run / crouch | Shift / hold C, or tap C to stay down | right bumper / B |
 | Light | F | X or Y |
 | Zoom | mouse wheel | triggers |
 | Mod menu (free cam, teleport) | M or Tab | D-pad left |
-| Free cam on or off | V | D-pad up |
+| Free cam on or off (you stand where you leave it) | V | D-pad up |
 | Free cam up / down | E / Q | A / B |
 | Free cam speed | mouse wheel, Shift | right bumper |
-| Stand where the free cam is | G | D-pad down |
 | Performance panel: FPS, frame times, graphics memory | F9 | |
+| Wireframe of all floors around you | B | |
 | Menu | Esc | Start |
 
 ## What is in it
