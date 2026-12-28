@@ -67,8 +67,28 @@ function path(r,n,a,len,turns){ let d=Math.floor(r()*8),x=0,y=0; const legs=[],O
     const sq0=!k?0:(d-was)&1?0:a,sq1=k===n-1?0:(nd-d)&1?0:a; if(d&1){const up=d===1||d===5,s0=Math.min(x+(up?y:-y),X+(up?Y:-Y))-a,s1=Math.max(x+(up?y:-y),X+(up?Y:-Y))+a,c=up?x-y:x+y;O.push(up?[-INF,INF,-INF,INF,s0,s1,c-a,c+a]:[-INF,INF,-INF,INF,c-a,c+a,s0,s1])}
     else{const e0=sq0,e1=sq1,hx=DIR[d][0],hy=DIR[d][1],ax=x-hx*e0,ay=y-hy*e0,bx=X+hx*e1,by=Y+hy*e1;O.push(hx?rect(Math.min(ax,bx),y-a,Math.max(ax,bx),y+a):rect(x-a,Math.min(ay,by),x+a,Math.max(ay,by)))}
     legs.push({x,y,d,L}); was=d; x=X;y=Y;d=nd; } return{O,legs}; }
-// Rooms: plain, with cut corners, L and T shaped, leaning, turned by 45 degrees, bent
-function shape(r,w,h){ const u=r(),m=Math.min(w,h),R=rect(0,0,w,h),cut=(o,k,c)=>{if(k===0)o[4]=c;else if(k===1)o[7]=w-c;else if(k===2)o[5]=w+h-c;else o[6]=c-h}; 
+// The same band along given legs [way, length]. shut: its end is its beginning
+function band(way,a,shut){ const N=way.length,legs=[],O=[]; let x=0,y=0; way.forEach(([d,L],k)=>{ const X=x+DIR[d][0]*L,Y=y+DIR[d][1]*L,sq=(e,on)=>on&&!((d-e)&1)?a:0,s0=sq(way[(k+N-1)%N][0],k||shut),s1=sq(way[(k+1)%N][0],k<N-1||shut);
+    if(d&1){const up=d===1||d===5,p=up?x+y:x-y,q=up?X+Y:X-Y,c=up?x-y:x+y,lo=Math.min(p,q)-a,hi=Math.max(p,q)+a;O.push(up?[-INF,INF,-INF,INF,lo,hi,c-a,c+a]:[-INF,INF,-INF,INF,c-a,c+a,lo,hi])}
+    else{const[hx,hy]=DIR[d],ax=x-hx*s0,ay=y-hy*s0,bx=X+hx*s1,by=Y+hy*s1;O.push(hx?rect(Math.min(ax,bx),y-a,Math.max(ax,bx),y+a):rect(x-a,Math.min(ay,by),x+a,Math.max(ay,by)))}
+    legs.push({x,y,d,L}); x=X;y=Y }); return{O,legs}; }
+// Corridors with a will of their own: one that goes round and comes back to itself, round eight corners, winding inwards, in steps, or with bays along it
+function winding(r){ const u=r(),t=r()<.5?2:6,d0=2*Math.floor(r()*4),n=k=>(d0+k*t)%8; 
+  if(u<.26){const a=8+Math.floor(r()*12),b=8+Math.floor(r()*10);return band([[n(0),a],[n(1),b],[n(2),a],[n(3),b]],1,true)}
+  if(u<.44){const L=4+Math.floor(r()*5),g=3+Math.floor(r()*3),s=t===2?1:7;return band([...Array(8)].map((_,k)=>[(d0+k*s)%8,k&1?g:L]),1,true)}
+  if(u<.66){const m=5+Math.floor(r()*2),L=19+Math.floor(r()*4);return band([...Array(m)].map((_,k)=>[n(k),L-4*Math.floor((k+1)/2)]).filter(q=>q[1]>2),1,false)}
+  if(u<.84){const m=5+Math.floor(r()*4),g=3+Math.floor(r()*3);return band([...Array(m)].map((_,k)=>[k&1?(d0+t)%8:d0,g]),1,false)}
+  const L=20+Math.floor(r()*12),q=band([[d0,L]],1,false),h=!(d0&3),s=r()<.5?-1:1; for(let k=2;k<L-3;k+=5){const e=DIR[d0][h?0:1]*k,f=DIR[d0][h?0:1]*(k+2),lo=Math.min(e,f),hi=Math.max(e,f),z=r()<.4?-s:s,A=z>0?1:-3,B=z>0?3:-1;q.O.push(h?rect(lo,A,hi,B):rect(A,lo,B,hi))} return q; }
+// Rooms that are more than a box: a cross, an H, a U, steps, a pair of overlapping squares, a square with a diamond laid over it
+function odd(r,w,h){ const u=r(),p=(n,a,b)=>Math.max(2,Math.round(n*(a+b*r()))),fx=r()<.5,fy=r()<.5; 
+  if(u<.2){const a=p(w,.3,.2),b=p(h,.3,.2),x=(w-a)>>1,y=(h-b)>>1;return{O:[rect(x,0,x+a,h),rect(0,y,w,y+b)]}}
+  if(u<.34){const a=p(w,.24,.1),b=p(h,.26,.14),y=(h-b)>>1;return{O:[rect(0,0,a,h),rect(w-a,0,w,h),rect(0,y,w,y+b)]}}
+  if(u<.5){const a=p(w,.24,.1),b=p(h,.26,.14);return{O:[rect(0,0,a,h),rect(w-a,0,w,h),fy?rect(0,0,w,b):rect(0,h-b,w,h)]}}
+  if(u<.68){const n=3+(r()<.4?1:0),O=[];for(let k=0;k<n;k++){const y0=Math.round(h*k/n),y1=Math.round(h*(k+1)/n),x=Math.round(w*(k+1)/n);O.push(fx?rect(0,y0,x,y1):rect(w-x,y0,w,y1))}return{O}}
+  if(u<.84){const a=Math.ceil(w*.65),b=Math.ceil(h*.65);return{O:[fx?rect(0,0,a,b):rect(w-a,0,w,b),fx?rect(w-a,h-b,w,h):rect(0,h-b,a,h)]}}
+  const s=Math.max(4,Math.min(w,h)&~1),c=s>>1,e=c+Math.max(1,s>>2);return{O:[rect(0,0,s,s),[-INF,INF,-INF,INF,s-e*1,s+e*1,-e,e].map((v,k)=>k<4?v:k<6?s+(k===4?-1:1)*(c+e):(k===6?-1:1)*(c+e))]}; }
+// Rooms: plain, with cut corners, L and T shaped, leaning, turned by 45 degrees, bent, or odd
+function shape(r,w,h){ if(Math.min(w,h)>5&&r()<.3)return odd(r,w,h); const u=r(),m=Math.min(w,h),R=rect(0,0,w,h),cut=(o,k,c)=>{if(k===0)o[4]=c;else if(k===1)o[7]=w-c;else if(k===2)o[5]=w+h-c;else o[6]=c-h}; 
   if(u<.36||m<3)return{O:[R]}; if(u<.52){const c=1+Math.floor(r()*(m*.55));cut(R,Math.floor(r()*4),c);if(r()<.4)cut(R,Math.floor(r()*4),c);return{O:[R]}} if(u<.60){const c=1+Math.floor(r()*m*.33);for(let k=0;k<4;k++)cut(R,k,c);return{O:[R]}}
   if(u<.76){const a=Math.max(2,Math.round(w*(.3+.35*r()))),b=Math.max(2,Math.round(h*(.3+.35*r()))),fx=r()<.5,fy=r()<.5;return{O:[rect(fx?w-a:0,0,fx?w:a,h),rect(0,fy?h-b:0,w,fy?h:b)]}} if(u<.84){const a=Math.max(2,Math.round(w*.4)),b=Math.max(2,Math.round(h*.4)),x=Math.floor(r()*(w-a+1));return{O:[rect(x,0,x+a,h),rect(0,0,w,b)]}}
   if(u<.92&&m>4){const a=Math.floor(w*.75),b=Math.floor(h*.75);return{O:[[-INF,INF,-INF,INF,0,2*(a>>1)+a%2,-b,0]]}} const a=Math.max(2,m>>1)>4?4:Math.max(2,m>>1);return path(r,2,a,Math.max(w,h)*.7,1); }
@@ -78,7 +98,7 @@ const rMemo=new Map();
 // The rooms one square of the plan proposes. pr: which one wins where they overlap
 export function roomsOf(base,fl,i,j){ const key=base+'|'+fl+'|'+i+'|'+j; let out=rMemo.get(key); if(out)return out; if(rMemo.size>9000)rMemo.clear(); out=[]; const F=aboutFloor(floorSeed(base,fl)),D0=district(F.mem,i,j),swap=F.wet?0:swapped(F.mem,F.n,i,j),seed=swap?hash(F.mem,swap,9003):F.mem,D=swap?{...D0,s:hash(D0.s,swap)}:D0,md=(a,n)=>((a%n)+n)%n,mi=md(i-D.x,COPY),mj=md(j-D.y,COPY),r=rng(hash(D.s,mi,mj,5)),q=rng(hash(seed,i,j,6)),X=i*K,Y=j*K; let n=0;
   const slip=()=>q()<.05+.10*D.w?Math.round((q()-.5)*3):0; // copies are not quite the size they were
-  const add=(kind,pr,sh,o={})=>{ const lost=q()<.035*D.w,sx=slip(),sy=slip(),tw=q(),k=n++; let bb=[1e9,-1e9,1e9,-1e9];for(const c of sh.O){const b=boxOf(c);bb=[Math.min(bb[0],b[0]),Math.max(bb[1],b[1]),Math.min(bb[2],b[2]),Math.max(bb[3],b[3])]} const at=[Math.floor(r()*K),Math.floor(r()*K)],dx=X+at[0]+sx-Math.floor(bb[0]),dy=Y+at[1]+sy-Math.floor(bb[2]),vary=[r(),r(),r(),r(),r(),r()]; if(lost)return;
+  const add=(kind,pr,sh,o={})=>{ const lost=q()<.035*D.w,sx=slip(),sy=slip(),tw=q(),k=n++; let bb=[1e9,-1e9,1e9,-1e9];for(const c of sh.O){const b=boxOf(c);bb=[Math.min(bb[0],b[0]),Math.max(bb[1],b[1]),Math.min(bb[2],b[2]),Math.max(bb[3],b[3])]} const at=o.put||[Math.floor(r()*K),Math.floor(r()*K)],dx=X+at[0]+sx-Math.floor(bb[0]),dy=Y+at[1]+sy-Math.floor(bb[2]),vary=[r(),r(),r(),r(),r(),r()]; if(lost)return;
     out.push({id:hash(seed,i,j,k,7),k,kind,pr:pr+vary[0]*.9,O:sh.O.map(c=>[c[0]+dx,c[1]+dx,c[2]+dy,c[3]+dy,c[4]+dx+dy,c[5]+dx+dy,c[6]+dx-dy,c[7]+dx-dy]),bb:[bb[0]+dx,bb[1]+dx,bb[2]+dy,bb[3]+dy],legs:sh.legs?.map(l=>({...l,x:l.x+dx,y:l.y+dy})),w:D.w,v:vary,tw,...o}); };
   { const u=r(),s=r(); // the big ones are rare, and worth finding
     if(u<.020){const w=26+Math.floor(r()*17),h=17+Math.floor(r()*16),t=s<.5;add('vast',6,{O:t?[rect(0,0,h,w)]:[rect(0,0,w,h)]},{lv:r()<.62?1+(r()<.3?1:0):0})}
@@ -86,7 +106,9 @@ export function roomsOf(base,fl,i,j){ const key=base+'|'+fl+'|'+i+'|'+j; let out
     else if(u<.046){const w=15+Math.floor(r()*8);add('vast',6,{O:[[-INF,INF,-INF,INF,0,2*w,-w,w-(w&1)]]},{lv:r()<.5?1:0})}
     else if(u<.17){add('big',4.2,shape(r,12+Math.floor(r()*10),9+Math.floor(r()*9)),{lv:r()<.14?1:0})}
     else if(u<.31){const L=22+Math.floor(r()*21),w=3+Math.floor(r()*4);if(r()<.28){const d=Math.floor(L*.7),up=r()<.5;add('long',4.1,{O:[up?[-INF,INF,-INF,INF,0,2*d,-w,w]:[-INF,INF,-INF,INF,-w,w,0,2*d]]})}else add('long',4.1,{O:[s<.5?rect(0,0,L,w):rect(0,0,w,L)]})} }
-  if(r()<.30){const wide=r()<.22;add('hall',4,path(r,2+Math.floor(r()*3),wide?2:1,wide?13:11,.72))}
+  if(r()<.30){const wide=r()<.22;add('hall',4,r()<.26?winding(r):path(r,2+Math.floor(r()*3),wide?2:1,wide?13:11,.72))}
+  // a row of rooms, one behind the other, with their doorways in one line
+  if(r()<.05){const n=4+Math.floor(r()*4),a=4+Math.floor(r()*2),b=4+Math.floor(r()*3),h=r()<.5,x0=Math.floor(r()*K),y0=Math.floor(r()*K);for(let k=0;k<n;k++){const x=x0+(h?k*a:0),y=y0+(h?0:k*a);add('small',2.6,{O:[h?rect(0,0,a,b):rect(0,0,b,a)]},{put:[x,y],row:1})}}
   for(let k=0,m=r()<.45?2:1;k<m;k++){const a=5+Math.floor(r()*7),b=4+Math.floor(r()*6);add('room',2,shape(r,r()<.5?a:b,r()<.5?b:a))}
   if(r()<.5)add('small',2.4,shape(r,2+Math.floor(r()*4),2+Math.floor(r()*4)));
   { const g=n++; out.push({id:hash(seed,i,j,g,7),k:g,kind:'open',pr:U(seed,i,j,8)*.9,O:[rect(X-3,Y-3,X+K+3,Y+K+3)],bb:[X-3,X+K+3,Y-3,Y+K+3],w:D.w,v:[0,1,2,3,4,5].map(a=>U(D.s,mi,mj,a,9)),tw:U(seed,i,j,10)}); }
@@ -113,8 +135,8 @@ function dress(R,base,fl,seed){ const cx=Math.floor((R.bb[0]+R.bb[1])/2/K),cy=Ma
   R.inner=R.kind==='vast'?(v[3]<.55?'pillars':v[3]<.7?'none':'parts'):R.kind==='big'?(v[3]<.35?'pillars':v[3]<.75?'parts':'none'):R.kind==='open'?(v[3]<.62?'parts':v[3]<.72?'pillars':'none'):R.kind==='long'&&v[3]<.25&&R.bb[1]-R.bb[0]>5?'pillars':'none'; R.gap=R.kind==='vast'?5+Math.floor(v[4]*3):4+Math.floor(v[4]*2);
   // Some rooms were built for something (made.js). What for goes with the kind of place more often than not, and a large room can be two things at once
   { const u=(v[2]*733+v[5]*389)%1,g=(v[0]*617+v[3]*271)%1,g2=(v[1]*919+v[4]*157)%1,w=R.bb[1]-R.bb[0],d=R.bb[3]-R.bb[2],s=Math.min(w,d),p=R.kind==='vast'?.52:R.kind==='big'?.30:R.kind==='room'&&s>=6?.2:R.kind==='long'&&s>=5?.22:0;
-    if(u<p&&!R.z&&R.H-R.fz>2.35&&Math.max(Math.abs(cx),Math.abs(cy))>1){ const T=themeOf(R.pat).n,like={'The Office':'cubicles','The Yellow Rooms':'tunnel,cubicles,forest,nested,zigzag,lowwalls','The Washrooms':'stalls','The Bookshop':'aisles','The Tunnels':'arches','The Station':'arches,stalls','The Lodge':'slats','The Den':'slats,lowwalls','The Grand Hotel':'rotunda,arches','The Gallery':'zigzag,tunnel,nested','The School':'aisles,stalls','The Chapel':'arches,rotunda','The Lobby':'rotunda,slats','The Cold Store':'aisles','The Pale Rooms':'cubicles','The Sports Hall':'stalls,lowwalls','The Theatre':'rotunda,arches'}[T]?.split(','),all=['arches','cubicles','aisles','tunnel','stairsup','zigzag','rotunda','nested','forest','stalls','lowwalls','slats'],ok=k=>!(R.lv&&(k==='stairsup'||k==='tunnel'||k==='nested'))&&!((k==='nested'||k==='rotunda')&&s<9)&&!((k==='cubicles'||k==='stairsup'||k==='stalls')&&(s<7||Math.max(w,d)<9))&&!((k==='slats'||k==='zigzag'||k==='aisles')&&Math.max(w,d)<7);
-      const pick=q=>{const l=(like&&q<.62?like:all).filter(ok);return l.length?l[Math.floor(q*7919%1*l.length)]:null},a=pick(g),b=g2<(R.kind==='vast'?.45:.18)?pick((g2*13+.31)%1):null; R.made=[a,b!==a&&b].filter(Boolean); if(R.made.length)R.inner='none';else R.made=null } }
+    if(u<p&&!R.z&&R.H-R.fz>2.35&&Math.max(Math.abs(cx),Math.abs(cy))>1){ const T=themeOf(R.pat).n,like={'The Office':'cubicles','The Yellow Rooms':'tunnel,cubicles,forest,nested,zigzag,lowwalls,maze,pile,windows,ceiling','The Washrooms':'stalls','The Bookshop':'aisles','The Tunnels':'arches','The Station':'arches,stalls','The Lodge':'slats','The Den':'slats,lowwalls,ceiling','The Grand Hotel':'rotunda,arches,ceiling,pile','The Gallery':'zigzag,tunnel,nested','The School':'aisles,stalls,ceiling,windows','The Chapel':'arches,rotunda','The Lobby':'rotunda,slats,ceiling,windows','The Cold Store':'aisles','The Pale Rooms':'cubicles','The Sports Hall':'stalls,lowwalls','The Theatre':'rotunda,arches'}[T]?.split(','),all=['arches','cubicles','aisles','tunnel','stairsup','zigzag','rotunda','nested','forest','stalls','lowwalls','slats','maze','windows','ceiling','pile'],ok=k=>!(R.lv&&(k==='stairsup'||k==='tunnel'||k==='nested'))&&!((k==='nested'||k==='rotunda')&&s<9)&&!(k==='pile'&&s<7)&&!(k==='ceiling'&&R.lv)&&!((k==='cubicles'||k==='stairsup'||k==='stalls')&&(s<7||Math.max(w,d)<9))&&!((k==='slats'||k==='zigzag'||k==='aisles')&&Math.max(w,d)<7);
+      const pick=q=>{const l=(like&&q<.62?like:all).filter(ok);return l.length?l[Math.floor(q*7919%1*l.length)]:null},a=pick(g),b=g2<(R.kind==='vast'?.45:.18)?pick((g2*13+.31)%1):null; R.made=a==='pile'?[a]:[a,b!==a&&b!=='pile'&&b].filter(Boolean); if(R.made.length)R.inner='none';else R.made=null } }
   R.dark=v[5]<.05; R.dirt=v[5]>.965; }
 // Which way a corridor or a hall of its own keeps closed
 // Is a point inside a thing that blocks the way, or closer to it than p? Things are boxes along the plan, or turned ones
@@ -122,7 +144,7 @@ export function inBox(b,x,y,p=0){ if(b.length<6)return x>b[0]-p&&x<b[2]+p&&y>b[1
 const flatRoom=(id,o)=>({id,k:0,kind:'open',w:0,v:[.5,.5,.5,.5,.5,.5],tw:.5,z:0,pat:0,lv:0,H,fz:0,inner:'none',gap:4,...o});
 // Rooms fixed to one chunk: the start, stairs, pits
 function fixedOf(base,fl,i,j,out){ const own=floorSeed(base,fl),{mem:seed,n,wet}=aboutFloor(own),X=i*K,Y=j*K,sp=special(base,fl,i,j),Z=zoneAt(own,i,j),R=rect(X,Y,X+K,Y+K),bb=[X,X+K,Y,Y+K]; 
-  if(seed===base&&!wet&&!i&&!j)out.push(flatRoom(hash(seed,3),{echo:n,w:Math.min(6,Math.floor(n*.6)),kind:'big',pr:8,O:[rect(-4,-3,15,13)],bb:[-4,15,-3,13],inner:'pillars',gap:5}));
+  if(seed===base&&!wet&&!i&&!j)out.push(flatRoom(hash(seed,3),{echo:n,start:!n,w:Math.min(6,Math.floor(n*.6)),kind:'big',pr:8,O:[rect(-4,-3,15,13)],bb:[-4,15,-3,13],inner:'pillars',gap:5}));
   if(sp==='twist2')return; if(sp==='twist'){out.push(flatRoom(hash(seed,i,j,71),{pr:8.2,pat:Z.pat,O:[rect(X,Y,X+K,Y+2*K)],bb:[X,X+K,Y,Y+2*K],sp,w:Math.min(2,district(seed,i,j).w)}),flatRoom(hash(seed,i,j,72),{pr:10,type:'block',O:[rect(X+2,Y+1,X+9,Y+8),rect(X+4,Y+8,X+7,Y+23)],bb:[X+2,X+9,Y+1,Y+23]}));return}
   if(sp){ out.push(flatRoom(hash(seed,i,j,71),{pr:8.2,pat:Z.pat,wet:Z.z,O:[R],bb,sp,w:Math.min(2,district(seed,i,j).w)})); if(sp==='down'||sp==='up')out.push(flatRoom(hash(seed,i,j,72),{pr:10,type:'block',O:[rect(X+4,Y+3,X+8,Y+9)],bb:[X+4,X+8,Y+3,Y+9]})); }
  }

@@ -1,0 +1,39 @@
+// Rooms that were remembered crooked. The plan stays straight; what is built from it is pushed out of shape by one smooth field that runs
+// through the whole floor: corridors bend, walls lean, floors rise and sink, ceilings sag. The field grows with how far a stretch has been
+// forgotten and with every floor further down, and it is nothing at all round stairs, pits, openings and tall halls, which must fit exactly.
+import { SIZE, U, special, isTwist, floorSeed, memoryOf, echo, wearAt, roomsOf, poolLevel, zoneAt, K } from './plan.js';
+export const NG=24, G=SIZE/NG, RISE=2.6; const W=NG+3, C=18; // nodes along a chunk, with one more row all round; numbers kept per node
+const lim=v=>Math.max(0,Math.min(1,v)), S=(a,b,v)=>{const t=lim((v-a)/(b-a));return t*t*(3-2*t)};
+const vn=(s,x,y,k)=>{const i=Math.floor(x),j=Math.floor(y),f=x-i,g=y-j,a=f*f*f*(f*(6*f-15)+10),b=g*g*g*(g*(6*g-15)+10),q=(p,r)=>U(s,i+p,j+r,k)*2-1;return(q(0,0)*(1-a)+q(1,0)*a)*(1-b)+(q(0,1)*(1-a)+q(1,1)*a)*b};
+// Chunks that have to stay straight
+const stiffMemo=new Map(), cornMemo=new Map();
+function stiff(base,f,x,y){ const k=base+'|'+f+'|'+x+'|'+y; let v=stiffMemo.get(k); if(v!==undefined)return v; if(stiffMemo.size>20000)stiffMemo.clear(); v=!!special(base,f,x,y)||isTwist(special(base,f-1,x,y))||isTwist(special(base,f+1,x,y))||poolLevel(base,f)||!!zoneAt(floorSeed(base,f),x,y).z;
+  if(!v){const X=x*K,Y=y*K;out:for(let g=0;g<3;g++)for(let j=y-5;j<=y+2;j++)for(let i=x-5;i<=x+2;i++)for(const R of roomsOf(base,f+g,i,j))if(R.lv&&R.lv>=g&&R.bb[0]<X+K+1&&R.bb[1]>X-1&&R.bb[2]<Y+K+1&&R.bb[3]>Y-1){v=true;break out}} stiffMemo.set(k,v); return v; }
+// How crooked the place is at the corner (i,j) between four chunks, 0 to 1
+export function corner(base,f,i,j){ const k=base+'|'+f+'|'+i+'|'+j; let v=cornMemo.get(k); if(v!==undefined)return v; if(cornMemo.size>20000)cornMemo.clear(); const n=echo(base,f),mem=memoryOf(floorSeed(base,f)); v=0;
+  if(n||Math.max(Math.abs(i-.5),Math.abs(j-.5))>2.6){ const e=wearAt(base,f,i*K,j*K)[1]; v=S(.30,1.15,.62*e+.045*n+.62*(U(mem,i>>1,j>>1,71)-.32)+.16*(U(mem,i,j,72)-.5)); if(v<.02)v=0; }
+  if(v&&(stiff(base,f,i-1,j-1)||stiff(base,f,i,j-1)||stiff(base,f,i-1,j)||stiff(base,f,i,j)))v=0; cornMemo.set(k,v); return v; }
+export const straight=(base,f,x,y)=>!corner(base,f,x,y)&&!corner(base,f,x+1,y)&&!corner(base,f,x,y+1)&&!corner(base,f,x+1,y+1);
+// The field at a point of the plan (in metres): sideways, sideways at ceiling height on top of that, floor, ceiling
+function field(base,mem,f,X,Y,o){ const x=X/SIZE,y=Y/SIZE,i=Math.floor(x),j=Math.floor(y),s=S(0,1,x-i),t=S(0,1,y-j),m=(corner(base,f,i,j)*(1-s)+corner(base,f,i+1,j)*s)*(1-t)+(corner(base,f,i,j+1)*(1-s)+corner(base,f,i+1,j+1)*s)*t; if(!m){o.fill(0);return}
+  const n=(k,l)=>vn(mem,X/l+k*.37,Y/l-k*.21,k); o[0]=m*(1.15*n(701,12.5)+.22*n(702,5.7));o[1]=m*(1.15*n(703,12.5)+.22*n(704,5.7));o[2]=m*.80*n(705,16);o[3]=m*.80*n(706,16);
+  o[4]=m*(.055+.20*n(707,9.5));o[5]=m*(-.13+.27*n(708,8.6)); }
+// Everything a chunk needs to know about it, or null where the place is straight. Per node: the six numbers, then how each changes along x and along y
+export function warpOf(base,fl,cx,cy){ if(straight(base,fl,cx,cy))return null; const mem=memoryOf(floorSeed(base,fl)),E=NG+5,F=new Float64Array(E*E*6),o=new Float64Array(6); for(let j=0;j<E;j++)for(let i=0;i<E;i++){field(base,mem,fl,(cx*NG+i-2)*G,(cy*NG+j-2)*G,o);F.set(o,(j*E+i)*6)}
+  const N=new Float32Array(W*W*C); for(let j=0;j<W;j++)for(let i=0;i<W;i++){const a=((j+1)*E+i+1)*6,b=(j*W+i)*C;for(let k=0;k<6;k++){N[b+k]=F[a+k];N[b+6+k]=(F[a+6+k]-F[a-6+k])/(2*G);N[b+12+k]=(F[a+E*6+k]-F[a-E*6+k])/(2*G)}} return N; }
+// The numbers at a point of the chunk. In between nodes they run straight across triangles, so pieces cut along those triangles still meet exactly
+const tmp=new Float64Array(C);
+function at(N,x,y,n){ const u=Math.max(0,Math.min(W-1.0001,x/G+1)),v=Math.max(0,Math.min(W-1.0001,y/G+1)),i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j,p=(j*W+i)*C,q=a>b?p+C:p+W*C,r=p+W*C+C,w0=1-Math.max(a,b),w1=Math.abs(a-b),w2=Math.min(a,b); for(let k=0;k<n;k++)tmp[k]=N[p+k]*w0+N[q+k]*w1+N[r+k]*w2; return tmp; }
+// How far a point is moved. z: height over the floor of this storey
+export function shift(N,x,y,z){ const o=at(N,x,y,6),t=z/RISE; return[o[0]+o[2]*t,o[1]+o[3]*t,o[4]*(1-t)+o[5]*t]; }
+export function jac(N,x,y,z){ const o=at(N,x,y,18),t=z/RISE; return[1+o[6]+o[8]*t,o[12]+o[14]*t,o[2]/RISE, o[7]+o[9]*t,1+o[13]+o[15]*t,o[3]/RISE, o[10]*(1-t)+o[11]*t,o[16]*(1-t)+o[17]*t,1+(o[5]-o[4])/RISE]; }
+const ROW=.8667;
+// Cuts a triangle soup along the field's triangles and pushes it into shape
+export function bendSoup(t,N){ const P=[],Nn=[],T=[],M=[]; const cut=(polys,f,lo)=>{ const out=[]; for(const p of polys){ let a=1e9,b=-1e9; const d=p.map(q=>{const v=f(q);if(v<a)a=v;if(v>b)b=v;return v}); let k0=Math.ceil(a+1e-4),k1=Math.floor(b-1e-4); if(k1<k0){out.push(p);continue} let rest=p,D=d; for(let k=k0;k<=k1;k++){ const A=[],Ad=[],B=[],Bd=[]; for(let i=0;i<rest.length;i++){ const j=(i+1)%rest.length,p0=rest[i],p1=rest[j],d0=D[i]-k,d1=D[j]-k; if(d0<=1e-5){A.push(p0);Ad.push(D[i])} if(d0>=-1e-5){B.push(p0);Bd.push(D[i])} if(d0<-1e-5&&d1>1e-5||d0>1e-5&&d1<-1e-5){const s=d0/(d0-d1),q=new Float64Array(8);for(let z=0;z<8;z++)q[z]=p0[z]+(p1[z]-p0[z])*s;A.push(q);Ad.push(k);B.push(q);Bd.push(k)} } if(A.length>2)out.push(A);rest=B;D=Bd;if(rest.length<3)break } if(rest.length>2)out.push(rest); } return out; };
+  const fx=q=>q[0]/G,fy=q=>q[1]/G,fd=q=>(q[0]-q[1])/G,fz=q=>q[2]/ROW;
+  for(let i=0;i<t.n;i++){ const tri=[0,1,2].map(k=>{const q=new Float64Array(8),a=i*9+k*3;q[0]=t.pos[a];q[1]=t.pos[a+1];q[2]=t.pos[a+2];q[3]=t.nrm[a];q[4]=t.nrm[a+1];q[5]=t.nrm[a+2];q[6]=t.uv[i*6+k*2];q[7]=t.uv[i*6+k*2+1];return q}); const flat=Math.abs(t.nrm[i*9+2])>.9,ex=Math.max(Math.abs(tri[0][0]-tri[1][0]),Math.abs(tri[0][0]-tri[2][0]),Math.abs(tri[1][0]-tri[2][0])),ey=Math.max(Math.abs(tri[0][1]-tri[1][1]),Math.abs(tri[0][1]-tri[2][1]),Math.abs(tri[1][1]-tri[2][1])); let ps=cut(cut([tri],fx),fy); if(flat){if(ex>.45&&ey>.45)ps=cut(ps,fd)}else if(Math.max(ex,ey)>.3)ps=cut(ps,fz); // walls reach a little past the ceiling (build.js), which hides that they skip the slanted cuts
+    for(const p of ps){ const v=p.map(q=>{const s=shift(N,q[0],q[1],q[2]),J=jac(N,q[0],q[1],q[2]),n=[q[3],q[4],q[5]],c=[(J[4]*J[8]-J[5]*J[7])*n[0]+(J[5]*J[6]-J[3]*J[8])*n[1]+(J[3]*J[7]-J[4]*J[6])*n[2],(J[2]*J[7]-J[1]*J[8])*n[0]+(J[0]*J[8]-J[2]*J[6])*n[1]+(J[1]*J[6]-J[0]*J[7])*n[2],(J[1]*J[5]-J[2]*J[4])*n[0]+(J[2]*J[3]-J[0]*J[5])*n[1]+(J[0]*J[4]-J[1]*J[3])*n[2]],l=Math.hypot(...c)||1;return[q[0]+s[0],q[1]+s[1],q[2]+s[2],c[0]/l,c[1]/l,c[2]/l,q[6],q[7]]}); for(let k=2;k<v.length;k++){for(const q of[v[0],v[k-1],v[k]]){P.push(q[0],q[1],q[2]);Nn.push(q[3],q[4],q[5]);T.push(q[6],q[7])}M.push(t.mat[i])} } }
+  return{pos:new Float32Array(P),nrm:new Float32Array(Nn),uv:new Float32Array(T),mat:new Uint32Array(M),n:M.length}; }
+// Lamps and things keep the shape they have and go where the room goes. ox, oy: where the chunk lies
+export function bendRest(N,ox,oy,lights,props){ for(const l of lights){ const c=[0,1,2].map(k=>l.a[k]+l.b[k]/2+l.c[k]/2); l.pc=[c[0],c[1]]; const x=c[0]-ox,y=c[1]-oy,s=shift(N,x,y,c[2]),J=jac(N,x,y,c[2]),R=v=>[J[0]*v[0]+J[1]*v[1]+J[2]*v[2],J[3]*v[0]+J[4]*v[1]+J[5]*v[2],J[6]*v[0]+J[7]*v[1]+J[8]*v[2]]; l.b=R(l.b);l.c=R(l.c); const n=[l.b[1]*l.c[2]-l.b[2]*l.c[1],l.b[2]*l.c[0]-l.b[0]*l.c[2],l.b[0]*l.c[1]-l.b[1]*l.c[0]],q=Math.hypot(...n)||1,e=l.o?0:.012; l.a=[0,1,2].map(k=>c[k]+s[k]-l.b[k]/2-l.c[k]/2+n[k]/q*e); }
+  for(const p of props){ const m=[...p.m],x=m[12]-ox,y=m[13]-oy,z=m[14],s=shift(N,x,y,z),J=jac(N,x,y,z); for(let c=0;c<3;c++){const a=m[c*4],b=m[c*4+1],d=m[c*4+2];for(let r=0;r<3;r++)m[c*4+r]=J[r*3]*a+J[r*3+1]*b+J[r*3+2]*d} m[12]+=s[0];m[13]+=s[1];m[14]+=s[2]; p.m=m; } }

@@ -117,22 +117,25 @@ fn imgTex(q:Ctx,uv:vec2f,layer:u32,srgb:bool,clip:bool)->vec4f{let lod=max(0.,lo
 // ---- game mode: many lamps, so each grid cell keeps a short list of the ones that matter there ----
 // Each floor has its own layer of the grid: the one below, this one and two above. cw.h.x: how high the lowest layer starts
 fn layerOf(p:vec3f)->u32{return u32(clamp(floor((p.z-cw.h.x)/3.),0.,3.));}
-fn cellAt(p:vec3f)->u32{let g=clamp(vec2i(floor((p.xy-cw.grid.xy)/cw.grid.z)),vec2i(0),vec2i(i32(cw.grid.w)-1));let n=i32(cw.grid.w);return cw.r.z+cw.r.w*4u+(layerOf(p)*u32(n*n)+u32(g.y*n+g.x))*6u;}
+fn cellAt(p:vec3f)->u32{let g=clamp(vec2i(floor((p.xy-cw.grid.xy)/cw.grid.z)),vec2i(0),vec2i(i32(cw.grid.w)-1));let n=i32(cw.grid.w);return cw.r.z+cw.r.w*4u+(layerOf(p)*u32(n*n)+u32(g.y*n+g.x))*10u;}
 // How dirty (x) and how forgotten (y) the place is here, blended between the squares of the light grid
-fn wearHere(p:vec3f)->vec2f{let q=(p.xy-cw.grid.xy)/cw.grid.z-.5;let i=vec2i(floor(q));let f=smoothstep(vec2f(0.),vec2f(1.),q-floor(q));let n=i32(cw.grid.w);let b=cw.r.z+cw.r.w*4u+layerOf(p)*u32(n*n)*6u;var o=vec2f(0.);for(var k=0;k<4;k++){let c=vec2i(k&1,k>>1u);let g=clamp(i+c,vec2i(0),vec2i(n-1));o+=lights[b+u32(g.y*n+g.x)*6u+5u].xy*mix(1.-f.x,f.x,f32(c.x))*mix(1.-f.y,f.y,f32(c.y));}return o;}
-fn ambientAt(p:vec3f)->vec3f{return lights[cellAt(p)+4u].rgb*cw.m.x;}
-fn sampleCell(p:vec3f,n:vec3f,useN:bool,ph:vec4f)->LS{let ce=cellAt(p);let cnt=u32(lights[ce+4u].w)&31u;var o=LS(vec3f(0.,0.,1.),1.,vec3f(0.),1.,false);if(cnt==0u){return o;}
-  let K=min(cnt,6u);var ws=0.;var best=0.;let r0=rnd();for(var k=0u;k<K;k++){let j=min(u32((f32(k)+rnd())/f32(K)*f32(cnt)+0.),cnt-1u);let li=u32(lights[ce+j/4u][j%4u]);
-    let lk=cw.r.z+li*4u;let a=lights[lk].xyz;let b=lights[lk+1u].xyz;let c=lights[lk+2u].xyz;let e=lights[lk+3u].rgb;let u=rnd2();let q=a+b*u.x+c*u.y-p;let d2=max(dot(q,q),1e-4);let D=sqrt(d2);let L=q/D;let nn=cross(b,c);let cs=-dot(nn,L); // |nn| = area
-    if(cs<=0.){continue;}var g=cs/d2;if(useN){g*=max(dot(n,L),0.)+ph.x*max(-dot(n,L),0.);}let w=lum(e)*g*f32(cnt);if(w<=0.){continue;}ws+=w;if(rnd()*ws<w){best=w;o.L=L;o.d=D;o.E=e;let G=cs/d2*f32(cnt);o.pdf=1./G;}}
+fn wearHere(p:vec3f)->vec2f{return gridMix(p).xy;}
+// ... and how far lamps reach here (z), with what that makes up for (w). They fade out before they leave a square's list, so no edge shows between squares
+fn gridMix(p:vec3f)->vec4f{let q=(p.xy-cw.grid.xy)/cw.grid.z-.5;let i=vec2i(floor(q));let f=smoothstep(vec2f(0.),vec2f(1.),q-floor(q));let n=i32(cw.grid.w);let b=cw.r.z+cw.r.w*4u+layerOf(p)*u32(n*n)*10u;var o=vec4f(0.);for(var k=0;k<4;k++){let c=vec2i(k&1,k>>1u);let g=clamp(i+c,vec2i(0),vec2i(n-1));o+=lights[b+u32(g.y*n+g.x)*10u+9u]*mix(1.-f.x,f.x,f32(c.x))*mix(1.-f.y,f.y,f32(c.y));}return o;}
+fn reach(gm:vec4f,q:vec2f)->f32{return gm.w*(1.-smoothstep(gm.z*.72,gm.z,length(q)));}
+fn ambientAt(p:vec3f)->vec3f{return lights[cellAt(p)+8u].rgb*cw.m.x;}
+fn sampleCell(p:vec3f,n:vec3f,useN:bool,ph:vec4f)->LS{let pc=p+n*select(0.,.25,useN);let ce=cellAt(pc);let cnt=u32(lights[ce+8u].w)&31u;var o=LS(vec3f(0.,0.,1.),1.,vec3f(0.),1.,false);if(cnt==0u){return o;}
+  let gm=gridMix(pc);let K=min(cnt,6u);var ws=0.;var best=0.;let r0=rnd();for(var k=0u;k<K;k++){let j=min(u32((f32(k)+rnd())/f32(K)*f32(cnt)+0.),cnt-1u);let li=u32(lights[ce+j/4u][j%4u]);
+    let lk=cw.r.z+li*4u;let a=lights[lk].xyz;let b=lights[lk+1u].xyz;let c=lights[lk+2u].xyz;let u=rnd2();let q=a+b*u.x+c*u.y-p;let e=lights[lk+3u].rgb*reach(gm,q.xy);let d2=max(dot(q,q),1e-4);let D=sqrt(d2);let L=q/D;let nn=cross(b,c);let body=lights[lk+2u].w;let cs=select(-dot(nn,L),length(nn),body>0.); // |nn| = area. body: a round lamp shines every way, and is that thick
+    if(cs<=0.){continue;}var g=cs/d2;if(useN){g*=max(dot(n,L),0.)+ph.x*max(-dot(n,L),0.);}let w=lum(e)*g*f32(cnt);if(w<=0.){continue;}ws+=w;if(rnd()*ws<w){best=w;o.L=L;o.d=max(D-body,.01);o.E=e;let G=cs/d2*f32(cnt);o.pdf=1./G;}}
   if(best<=0.){o.E=vec3f(0.);return o;}o.pdf*=best*f32(K)/ws;return o;}
 
 // All lamps that matter here, weighed against each other, for the surface you look at. r picks one, u is the point on it.
 // A real lens panel throws most of its light from the middle, so shadows keep a firm core and a soft edge
-fn pickCell(p:vec3f,n:vec3f,tl:f32,r:f32,u0:vec2f)->LS{let ce=cellAt(p);let cnt=min(u32(lights[ce+4u].w)&31u,16u);var o=LS(vec3f(0.,0.,1.),1.,vec3f(0.),1.,false);var W:array<f32,16>;var sum=0.;
-  for(var j=0u;j<cnt;j++){let lk=cw.r.z+u32(lights[ce+j/4u][j%4u])*4u;let u=.5+(fract(u0+f32(j)*vec2f(.7548777,.5698403))-.5)*.6;let q=lights[lk].xyz+lights[lk+1u].xyz*u.x+lights[lk+2u].xyz*u.y-p;let d2=max(dot(q,q),1e-4);let L=q/sqrt(d2);let cs=-dot(cross(lights[lk+1u].xyz,lights[lk+2u].xyz),L);W[j]=0.;if(cs<=0.){continue;}let nl=dot(n,L);W[j]=lum(lights[lk+3u].rgb)*cs/d2*(max(nl,0.)+tl*max(-nl,0.));sum+=W[j];}
+fn pickCell(p:vec3f,n:vec3f,tl:f32,r:f32,u0:vec2f)->LS{let pc=p+n*.25;let ce=cellAt(pc);let cnt=min(u32(lights[ce+8u].w)&31u,30u);let gm=gridMix(pc);var o=LS(vec3f(0.,0.,1.),1.,vec3f(0.),1.,false);var W:array<f32,30>;var sum=0.;
+  for(var j=0u;j<cnt;j++){let lk=cw.r.z+u32(lights[ce+j/4u][j%4u])*4u;let u=.5+(fract(u0+f32(j)*vec2f(.7548777,.5698403))-.5)*.6;let q=lights[lk].xyz+lights[lk+1u].xyz*u.x+lights[lk+2u].xyz*u.y-p;let d2=max(dot(q,q),1e-4);let L=q/sqrt(d2);let nn=cross(lights[lk+1u].xyz,lights[lk+2u].xyz);let cs=select(-dot(nn,L),length(nn),lights[lk+2u].w>0.);W[j]=0.;if(cs<=0.){continue;}let nl=dot(n,L);W[j]=lum(lights[lk+3u].rgb)*reach(gm,q.xy)*cs/d2*(max(nl,0.)+tl*max(-nl,0.));sum+=W[j];}
   if(sum<=0.){return o;}var t=r*sum;var j=0u;loop{if(j>=cnt-1u||t<W[j]){break;}t-=W[j];j++;}if(W[j]<=0.){return o;}
-  let lk=cw.r.z+u32(lights[ce+j/4u][j%4u])*4u;let b=lights[lk+1u].xyz;let c=lights[lk+2u].xyz;let u=.5+(fract(u0+f32(j)*vec2f(.7548777,.5698403))-.5)*.6;let q=lights[lk].xyz+b*u.x+c*u.y-p;let d2=max(dot(q,q),1e-4);o.d=sqrt(d2);o.L=q/o.d;o.E=lights[lk+3u].rgb;o.pdf=W[j]/sum*d2/max(-dot(cross(b,c),o.L),1e-9);return o;}
+  let lk=cw.r.z+u32(lights[ce+j/4u][j%4u])*4u;let b=lights[lk+1u].xyz;let c=lights[lk+2u].xyz;let u=.5+(fract(u0+f32(j)*vec2f(.7548777,.5698403))-.5)*.6;let q=lights[lk].xyz+b*u.x+c*u.y-p;let d2=max(dot(q,q),1e-4);o.d=sqrt(d2);o.L=q/o.d;o.E=lights[lk+3u].rgb*reach(gm,q.xy);let body=lights[lk+2u].w;o.pdf=W[j]/sum*d2/max(select(-dot(cross(b,c),o.L),length(cross(b,c)),body>0.),1e-9);o.d=max(o.d-body,.01);return o;}
 
 struct Hit{t:f32,inst:u32,tri:u32,u:f32,v:f32}
 fn boxT(o:vec3f,id:vec3f,n:u32,tm:f32)->f32{let a=(nodes[n*2u].xyz-o)*id;let b=(nodes[n*2u+1u].xyz-o)*id;let lo=min(a,b);let hi=max(a,b);let t0=max(max(lo.x,lo.y),max(lo.z,0.));let t1=min(min(hi.x,hi.y),min(hi.z,tm));return select(1e31,t0,t0<=t1*1.0000004);}
@@ -280,7 +283,7 @@ fn prevPixel(P0:vec3f)->vec3f{let d=P0-F.pc[3].xyz;var z=-dot(d,F.pc[2].xyz);var
     if(b==0u&&!got){got=true;grassy=leafy;P0=c.P;dep=dist;N0=s.N;if(F.sel.y>0.){N0=xr*normalize(mix(s.N,c.N,.35+.65*smoothstep(3.,14.,dist)));P0=xr*c.P+xt;
         for(var k=0u;k<F.act.x;k++){let A=F.actors[k].k;if(A.z==h.inst&&A.w!=0u){let q=(h.tri+A.w-0x40000000u)*3u;moved=xr*(tris[q].xyz+tris[q+1u].xyz*h.u+tris[q+2u].xyz*h.v-c.P);isAct=true;}}
         if(hist){let pp=prevPixel(P0+moved);var ok=pp.z>0.&&all(pp.xy>vec2f(0.))&&all(pp.xy<vec2f(1.));if(ok){let r=pxPrev[u32(pp.y*F.res.y)*W+u32(pp.x*F.res.x)].nd.w;let dp=length(P0+moved-F.pc[3].xyz);ok=abs(r-dp)<dp*.06+.05;}fresh=!ok;}else{fresh=true;}
-        if(cw.h.w>0.){let k=exp(-cw.h.w*dist);hazeL=T*cw.h.rgb*(1.-k);Lo+=hazeL;T*=k;}hazeT=T;}obj=f32(G.obj);mid=f32(G.mat);fast=s.trans>.5&&F.sel.y>0.;lit=F.sel.y>0.&&(lum(s.emis)>1.||lum(s.base)<.001);stut=F.sel.y>1.5&&(u32(lights[cellAt(c.P)+4u].w)&32u)!=0u;
+        if(cw.h.w>0.){let k=exp(-cw.h.w*dist);hazeL=T*cw.h.rgb*(1.-k);Lo+=hazeL;T*=k;}hazeT=T;}obj=f32(G.obj);mid=f32(G.mat);fast=s.trans>.5&&F.sel.y>0.;lit=F.sel.y>0.&&(lum(s.emis)>1.||lum(s.base)<.001);stut=F.sel.y>1.5&&(u32(lights[cellAt(c.P)+8u].w)&32u)!=0u;
       alb=select(max(s.base*(1.-s.metal)*(1.-s.trans)+f0of(s),vec3f(.02)),vec3f(1.),s.trans>.5||lum(s.emis)>.5||(s.metal>.5&&s.rough<.2));
       if((G.flags&8u)!=0u){ // shadow catcher: only its shadow is kept
         var U0=0.;var S0=0.;let p=c.P+G.Ng*max(1e-4,h.t*2e-6);if(cw.sunc.w>0.){let l=sampleSun();let k=max(dot(s.N,l),0.)*lum(cw.sunc.rgb)*cw.sunc.w;U0+=k;S0+=k*lum(shadow(p,l,1e6));}
