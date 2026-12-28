@@ -169,7 +169,7 @@ def wood(name, a, b, seed, S=2048, W=1.2, planks=0, gloss=.34, S2=0):
     long1 = t.noise(.8, 2.3, 1.3, 4)-.5; long2 = t.noise(.7, 2.3, 1.5, 4.5)-.5; fine = t.noise(.06, 1.7, 1, 14)-.5
     c0 = (r2(3.3)-.5)*pw*1.5; dep = .012+.11*r2(4.7)**1.5; X = (x % pw)-pw/2-c0+long1*.10; D = np.hypot(X, dep+long2*.16)+fine*.0035; sp = .0050+.0050*r2(5.9); f = (D/sp) % 1; ring = f**2.6*(1-ss(.93, 1., f)); fib = t.noise(.0014, .35, 1, 60); fib2 = t.noise(.005, .6, 1, 45); por = ss(.66, .84, t.noise(.0012, .4, 1, 34))*(.35+.65*(1-f)); bright = t.noise(.03, 1.2, 1, 7)
     v = np.clip(.72-.52*ring+.22*(fib-.5)+.34*(fib2-.5)+.16*(bright-.5)+.62*(tone-.5), 0, 1); c = mix(a, b, v); c = c*(1+.10*(r2(6.1)-.5))[..., None]*np.stack([1+0*x, 1+.05*(r2(7.7)-.5), 1+.12*(r2(8.3)-.5)], -1); c = mix(c, a*.42, por*.55); c = mix(c, a*.18, np.clip(seam*.95, 0, 1)); h = -por*.00010-ring*.00004+fib*.00003-seam*.0010
-    t.save(name, c, h, np.clip(gloss+.12*por+.07*ring+.05*(fib2-.5)+.25*seam, .1, .95))
+    t.save(name, c, h, np.clip(gloss+.12*por+.07*ring+.05*(fib2-.5)+.25*seam, .1, .95), 3.2 if name in ('oak', 'walnut') else 1.)
 def oak(): wood('oak', C(.255, .135, .055), C(.52, .325, .165), 16)
 def walnut(): wood('walnut', C(.060, .026, .013), C(.195, .092, .042), 17, gloss=.28)
 def parquet(): wood('parquet', C(.20, .10, .042), C(.44, .25, .115), 18, 2048, 1.6, 16, .30)
@@ -226,7 +226,30 @@ def leather():
     e = np.clip((g2-g)/7, 0, 1); h = t.blur(e**.5, .0002)*.00055+t.noise(.0012, .5)*.0001; cr = t.noise(.05, 1.4, 1, 3); w = ss(.5, .8, t.noise(.15, 1.5)); v = np.clip(.42+.42*e+.16*(cr-.5)+.20*w, 0, 1); t.save('leather', np.stack([v]*3, -1), h+(cr-.5)*.002, np.clip(.36+.20*(1-e)+.14*w, .2, .8))
 def metal():
     t = T(2048, .8, 36); br = t.noise(.05, .9, 1, .02); g = t.noise(.2, 1.4); ru = ss(.66, .76, t.noise(.10, 1.2)); scr = t.strokes(700, lambda n: t.r.uniform(.005, .08, n), lambda n: np.full(n, .0004), .3)*.7; v = np.clip(.72+.12*(br-.5)-.25*ss(.5, .8, g)+.2*scr, 0, 1); c = mix(np.stack([v]*3, -1), C(.23, .105, .045)*(.6+.8*t.noise(.004, .6))[..., None], ru*.9); h = -scr*.0001+ru*t.noise(.003, .8)*.0007; t.save('metal', c, h, np.clip(.30+.18*(br-.5)+.25*ss(.5, .8, g)+.45*ru, .08, 1))
-ALL = [yellowA, yellowB, hotel, plaster, ceiltile, carpet, floral, nursery, office, popcorn, redcarpet, browncarpet, officecarpet, hallcarpet, shopcarpet, oak, walnut, parquet, panel, deck, whitetile, smalltile, darktile, malltile, lino, concrete, asphalt, brick, terrazzo, ground, sand, grime, lamp, fabric, leather, metal]
+# ---- what things are made of ----
+def plastic():
+    t = T(2048, .24, 50); g = t.noise(.0009, .5); sm = t.noise(.05, 1.2); sc = t.strokes(900, lambda n: t.r.uniform(.003, .05, n), lambda n: np.full(n, .00016), .5)*.55; sc = np.maximum(sc, t.strokes(60, lambda n: t.r.uniform(.004, .03, n), lambda n: np.full(n, .0005), .8)); v = .745+.03*(g-.5)+.05*(sm-.5)+.07*sc
+    t.save('plastic', np.stack([v]*3, -1), g*.000028-sc*.00004+(t.noise(.02, 1.)-.5)*.00006, np.clip(.34+.18*(sm-.5)+.10*(g-.5)+.22*sc, .1, .9))
+def enamel():
+    t = T(2048, .4, 51); p = t.noise(.0045, 1.4); sm = t.noise(.07, 1.2); ch = t.dots(15, lambda n: t.r.gamma(1.6, .0012, n).clip(.0008, .0048), lambda n: np.ones(n), 2); ch = ss(.42, .50, ch*.75+(t.noise(.0035, 1.1)-.5)*1.7*(ch > 0)+(t.noise(.0012, 1.6)-.5)*.10*(ch > 0)); hal = np.clip(t.blur(ch, .0022)*1.7, 0, 1); sc = t.strokes(420, lambda n: t.r.uniform(.004, .07, n), lambda n: np.full(n, .00022), .4)*.5
+    c = np.stack([.755+.03*(sm-.5)+.05*sc]*3, -1); c = mix(c, c*C(.86, .66, .46), hal*.75); c = mix(c, mix(C(.035, .030, .028), C(.17, .07, .03), t.noise(.0015, .7)), ch); t.save('enamel', c, (p-.5)*.00010-ch*.00022-sc*.00003, np.clip(.17+.10*(sm-.5)+.2*sc+.55*ch+.12*hal, .06, .95))
+def chrome():
+    t = T(2048, .3, 52); sm = t.noise(.04, 1.2); sc = t.strokes(2600, lambda n: t.r.uniform(.002, .03, n), lambda n: np.full(n, .00015), .9)*.5; pit = ss(.3, .7, t.dots(170, lambda n: t.r.gamma(1.3, .00012, n).clip(.0001, .0005), lambda n: np.ones(n))); dr = t.dots(26, lambda n: t.r.uniform(.0015, .005, n), lambda n: np.ones(n)); ring = np.exp(-((dr-.45)/.13)**2)*.35
+    c = np.stack([.80+.03*(sm-.5)-.05*ring]*3, -1); c = mix(c, C(.16, .10, .065), pit*.85); t.save('chrome', c, -sc*.000035-pit*.00012, np.clip(.085+.13*np.clip(sm-.35, 0, 1)+.16*sc+.16*ring+.6*pit, .03, .95))
+def glaze():
+    t = T(2048, .3, 53); sm = t.noise(.05, 1.2); wv = t.noise(.03, 2.); sp = ss(.4, .7, t.dots(260, lambda n: t.r.gamma(1.3, .00012, n).clip(.0001, .0005), lambda n: np.ones(n))); cz = np.exp(-((t.noise(.016, 1.6)-.5)/.0045)**2)*ss(.5, .66, t.noise(.06, 1.2)); c = np.stack([.775+.02*(sm-.5)]*3, -1); c = mix(c, c*C(.52, .40, .27), sp*.45); c = mix(c, c*C(.72, .62, .48), cz*.55)
+    t.save('glaze', c, (wv-.5)*.00022-cz*.00002, np.clip(.07+.10*np.clip(sm-.4, 0, 1)+.25*sp, .04, .8))
+def card():
+    t = T(2048, .5, 54); x, y = t.grid(); n = 78; fl = .5+.5*np.sin(2*math.pi*n*y/t.W+(t.noise(.05, 1.4)-.5)*1.5); a = t.strokes(9000, lambda n: t.r.uniform(.001, .006, n), lambda n: np.full(n, .00028), 1.2); b = t.strokes(2600, lambda n: t.r.uniform(.001, .005, n), lambda n: np.full(n, .0004), 1.2); g = t.noise(.06, 1.1); f = t.noise(.0012, .5)
+    c = mix(C(.40, .265, .150), C(.55, .395, .245), .35+.35*(g-.5)+.35*(f-.5)+.12*fl); c = mix(c, c*1.22, a*.35); c = mix(c, c*.62, b*.45); c = mix(c, c*.4, ss(.6, .8, t.dots(500, lambda n: t.r.uniform(.0002, .0009, n), lambda n: np.ones(n)))*.6); t.save('card', c, fl*.00016+f*.00005+a*.00003, np.clip(.86+.1*(f-.5), .5, 1))
+def weave():
+    t = T(2048, .2, 55); x, y = t.grid(); n = 132; wob = (t.noise(.012, 1.2)-.5)*.0006; X = x+wob; Y = y+(t.noise(.012, 1.2)-.5)*.0006; a = np.abs(np.sin(math.pi*n*X/t.W)); b = np.abs(np.sin(math.pi*n*Y/t.W)); i, j = np.floor(X*n/t.W) % n, np.floor(Y*n/t.W) % n; up = (i+j) % 2; ri = ((np.sin(i*17.3+3)*4375.8) % 1)-.5; rj = ((np.sin(j*23.9+7)*4375.8) % 1)-.5
+    wa = a**.7*np.where(up > 0, 1, .35)*(1+.25*ri); we = b**.7*np.where(up > 0, .35, 1)*(1+.25*rj); h = np.maximum(wa, we); tw = t.noise(.0005, .2); fz = t.strokes(7000, lambda n: t.r.uniform(.001, .005, n), lambda n: np.full(n, .00012), 2.5); v = np.clip(.40+.34*h+.22*(tw-.5)+.16*np.where(wa > we, ri, rj)+.16*fz, 0, 1); H = h*.00042+tw*.00006+fz*.00022; t.save('weave', np.stack([v]*3, -1)*t.ao(H, .0008, 1100)[..., None], H, .93)
+def blank():
+    t = T(2048, .3, 56); f = t.noise(.0011, .5); a = t.strokes(6000, lambda n: t.r.uniform(.0008, .004, n), lambda n: np.full(n, .00018), 1.6); g = t.noise(.06, 1.2); c = mix(C(.72, .69, .60), C(.80, .775, .70), .5+.8*(g-.5)+.4*(f-.5))*(1-.05*a)[..., None]; t.save('paper', c, f*.00004+a*.00002+(t.noise(.03, 1.8)-.5)*.0005, np.clip(.82+.1*(f-.5), .5, 1))
+def castiron():
+    t = T(2048, .25, 57); g = t.noise(.0016, .9); m = t.noise(.03, 1.2); pit = t.dots(1500, lambda n: t.r.gamma(1.5, .0004, n).clip(.0003, .002), lambda n: t.r.uniform(.3, 1, n)); ru = ss(.68, .8, t.noise(.02, 1.)); v = .72+.18*(g-.5)+.10*(m-.5)-.2*pit; c = mix(np.stack([v]*3, -1), C(1, .48, .22)*.8, ru*.55); t.save('castiron', c, g*.00026-pit*.0003, np.clip(.52+.2*(m-.5)+.2*ru, .2, .95))
+ALL = [plastic, enamel, chrome, glaze, card, weave, blank, castiron, yellowA, yellowB, hotel, plaster, ceiltile, carpet, floral, nursery, office, popcorn, redcarpet, browncarpet, officecarpet, hallcarpet, shopcarpet, oak, walnut, parquet, panel, deck, whitetile, smalltile, darktile, malltile, lino, concrete, asphalt, brick, terrazzo, ground, sand, grime, lamp, fabric, leather, metal]
 def run(i): 
     global CLEAN, tide; CLEAN = ALL[i].__name__ not in ('grime', 'ground', 'sand', 'concrete', 'asphalt', 'brick', 'oak', 'walnut', 'parquet', 'panel', 'deck', 'lamp')
     if ALL[i].__name__ != 'grime': tide = lambda n, lvl, w=.012: np.zeros_like(n)

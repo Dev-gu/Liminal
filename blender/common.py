@@ -1,5 +1,6 @@
 # Shared helpers for building the game's models in Blender and saving them in the game's own format.
 import bpy, bmesh, math, json, struct, os, random
+import numpy as np
 from mathutils import Vector, Matrix, noise
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, 'assets')
@@ -112,14 +113,68 @@ def uvbox(o, scale=1.0):
 
 def reduce(o, tris):
     n = sum(len(p.vertices)-2 for p in o.data.polygons)
-    if n > tris: mod(o, 'DECIMATE', ratio=tris/n, use_collapse_triangulate=True)
+    if n <= tris: return
+    prints = {i for i, m in enumerate(o.data.materials) if m and ':' in m.name}; kept = {v for p in o.data.polygons if p.material_index in prints for v in p.vertices}  # labels keep every corner, or they sink into what they are stuck on
+    if kept: g = o.vertex_groups.new(name='less'); g.add([i for i in range(len(o.data.vertices)) if i not in kept], 1, 'REPLACE'); mod(o, 'DECIMATE', ratio=tris/n, use_collapse_triangulate=True, vertex_group='less')
+    else: mod(o, 'DECIMATE', ratio=tris/n, use_collapse_triangulate=True)
 
+def _altitudes(P):  # of every triangle (n,3,3): how far each corner is from the edge opposite to it, and the plain normals
+    e = np.stack([P[:, 1]-P[:, 0], P[:, 2]-P[:, 1], P[:, 0]-P[:, 2]], 1); N = np.cross(e[:, 0], -e[:, 2]); A = np.linalg.norm(N, axis=1); L = np.maximum(np.linalg.norm(e, axis=2), 1e-9)
+    return A[:, None]/L, N/np.maximum(A, 1e-12)[:, None], A
+def wear(co, vi, nr):
+    """What the years need to know. Per triangle 8 bytes: how sharp its three edges are (0 plain, 1-127 inner corner, 128-255 outer edge), which loose part it belongs to, how hidden its three corners are, spare"""
+    n = len(vi); P = co[vi]; alt, N, area = _altitudes(P); diag = float(np.linalg.norm(co.max(0)-co.min(0))); r0 = min(.016, max(.003, diag*.012))
+    a, b = vi, vi[:, [1, 2, 0]]; key = np.minimum(a, b).astype(np.int64)*len(co)+np.maximum(a, b); K = key.ravel(); o = np.argsort(K, kind='stable'); S = K[o]; first = np.flatnonzero(np.r_[True, S[1:] != S[:-1]]); cnt = np.diff(np.r_[first, len(S)]); f = first[cnt == 2]; i, j = o[f], o[f+1]; ti, ei, tj, ej = i//3, i % 3, j//3, j % 3
+    cosa = np.clip((N[ti]*N[tj]).sum(1), -1, 1); ang = np.arccos(cosa); far = P[tj, (ej+2) % 3]-P[ti, ei]; out = (far*N[ti]).sum(1) < 0
+    va = vi[ti, ei]; ca = nr[ti, ei]; cb = np.where((vi[tj, ej] == va)[:, None], nr[tj, ej], nr[tj, (ej+1) % 3]); hard = (ca*cb).sum(1) < .94
+    w = np.minimum(alt[ti, ei], alt[tj, ej]); r = w/np.maximum(ang, 1e-3); t = np.clip((r0*2.4-r)/(r0*1.8), 0, 1); s = np.where(hard & (ang > .4), 1., t*t*(3-2*t))*np.clip((ang-.12)/.15, 0, 1); q = np.where(s < .02, 0, np.where(out, 128+s*127, 1+s*126)).astype(np.uint8)
+    E = np.zeros((n, 3), np.uint8); E[ti, ei] = q; E[tj, ej] = q
+    root = np.arange(len(co))  # loose parts
+    while True:
+        m = root[vi].min(1); new = root.copy()
+        for k in range(3): np.minimum.at(new, vi[:, k], m)
+        new = new[new]
+        if (new == root).all(): break
+        root = new
+    _, part = np.unique(root[vi[:, 0]], return_inverse=True); part = part.reshape(-1)
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromPolygons([tuple(map(float, c)) for c in co], [tuple(map(int, t)) for t in vi[area > 1e-12]], all_triangles=True); dist = min(.10, max(.010, diag*.08)); floor = co[:, 2].min() > -.02 and co[:, 2].min() < .02
+    keys = np.concatenate([vi.reshape(-1, 1), np.round(nr.reshape(-1, 3)*8).astype(np.int64)+64], 1).astype(np.int64); code = ((keys[:, 0]*129+keys[:, 1])*129+keys[:, 2])*129+keys[:, 3]; _, fi, inv = np.unique(code, return_index=True, return_inverse=True); inv = inv.reshape(-1)
+    D = [(math.sqrt(1-z*z)*math.cos(p), math.sqrt(1-z*z)*math.sin(p), z) for z, p in [(math.sqrt(1-(k+.5)/11), k*2.39996) for k in range(11)]]; cp = vi.reshape(-1)[fi]; cn = nr.reshape(-1, 3)[fi]; H = np.zeros(len(fi))
+    for m in range(len(fi)):
+        nn = Vector(cn[m]).normalized(); p = Vector(co[cp[m]])+nn*(dist*.03+2e-4); tx = nn.orthogonal().normalized(); ty = nn.cross(tx); h = 0
+        for d in D:
+            v = tx*d[0]+ty*d[1]+nn*d[2]; hit = tree.ray_cast(p, v, dist); g = hit[3] if hit[0] is not None else dist
+            if hit[0] is not None and hit[1].dot(v) > 0: g *= .5
+            if floor and v.z < 0: g = min(g, max(0, p.z)/-v.z)
+            h += 1-g/dist
+        H[m] = h/len(D)
+    big = np.clip(3*dist/np.maximum(alt.min(1), 1e-6), 0, 1)[:, None]; H = np.clip(H[inv].reshape(n, 3)*1.25*(.35+.65*big), 0, 1)
+    return np.concatenate([E, ((part*73+17) % 255+1).astype(np.uint8)[:, None], np.round(H*255).astype(np.uint8), np.zeros((n, 1), np.uint8)], 1), part
+try: LABELS = json.load(open(os.path.join(ASSETS, 'labels.json')))
+except Exception: LABELS = {}
+def printed(kind, rect, P, N, area, part):
+    """Lays a printed label over triangles P. L: flat on each loose part, turned the way one reads it. LA: one print over all parts together. LC: wrapped round an upright can. LS: round a globe"""
+    uv = np.zeros((len(P), 3, 2)); x0, y0, x1, y1 = rect
+    for g in [np.arange(len(P))] if kind == 'LA' else [np.flatnonzero(part == k) for k in np.unique(part)]:
+        Q = P[g]; lo, hi = Q.min((0, 1)), Q.max((0, 1)); c = (lo+hi)/2
+        if kind in ('LC', 'LS'):
+            u = .5+np.arctan2(Q[..., 0]-c[0], -(Q[..., 1]-c[1]))/(2*math.pi); m = Q.mean(1); um = .5+np.arctan2(m[:, 0]-c[0], -(m[:, 1]-c[1]))/(2*math.pi); u = u-np.round(u-um[:, None]); v = (Q[..., 2]-lo[2])/max(1e-6, hi[2]-lo[2])
+            if kind == 'LS': v = .5+np.arcsin(np.clip(v*2-1, -1, 1))/math.pi
+        else:
+            A = (np.abs(N[g])*area[g][:, None]).sum(0); ax = int(A.argmax()); sg = np.sign(N[g][:, ax]); s = -1. if (sg*area[g]).sum() < -1e-12 or ax == 1 else 1.; k = np.abs(N[g][:, ax]) > .5; n = (N[g][k]*(area[g][k]*np.where(sg[k] == s, 1, 0))[:, None]).sum(0); n = n/max(1e-12, np.linalg.norm(n)) if k.any() else np.eye(3)[ax]*s
+            up = np.array([0., 0, 1]) if ax < 2 else np.array([0., 1, 0]); up = up-n*(up@n); up /= np.linalg.norm(up); right = np.cross(up, n); a, b = Q@right, Q@up; best = None
+            for d in range(-44, 45):
+                q = math.radians(d); U = a*math.cos(q)+b*math.sin(q); V = b*math.cos(q)-a*math.sin(q); sz = np.ptp(U)*np.ptp(V)*(1+abs(d)*1e-4)
+                if best is None or sz < best[0]*.9995: best = (sz, U, V)
+            _, U, V = best; u = (U-U.min())/max(1e-6, np.ptp(U)); v = (V-V.min())/max(1e-6, np.ptp(V)); u = np.where((N[g]@n < -.5)[:, None], 1-u, u)
+        uv[g] = np.stack([x0+np.clip(u, 0, 1)*(x1-x0), y0+np.clip(v, 0, 1)*(y1-y0)], -1)
+    return uv
 class Pack:
     """One file for many models: a JSON head with names, sizes and material names, then the raw arrays."""
     def __init__(self): self.head = {}; self.blob = bytearray(); self.mats = []
     def put(self, arr): at = len(self.blob); self.blob += arr.tobytes(); self.blob += b'\0'*((-len(self.blob)) % 4); return at
     def add(self, name, o, extra=None, keepuv=False):
-        import numpy as np
         dg = bpy.context.evaluated_depsgraph_get(); me = o.evaluated_get(dg).to_mesh(); me.transform(o.matrix_world); me.calc_loop_triangles(); n = len(me.loop_triangles)
         if not keepuv or not me.uv_layers.active:
             uvbox_src = None
@@ -132,14 +187,24 @@ class Pack:
             u = np.empty(len(me.loops)*2, np.float32); me.uv_layers.active.data.foreach_get('uv', u); uv = u.reshape(-1, 2)[li]
         else:
             ax = np.abs(fn).argmax(1).repeat(3); uv = np.where(ax[:, None] == 0, pos[:, [1, 2]], np.where(ax[:, None] == 1, pos[:, [0, 2]], pos[:, [0, 1]]))
-        names = [m.name if m else 'plain' for m in o.data.materials] or ['plain']; ids = []
+        V3 = vi.reshape(n, 3); wr, part = wear(co, V3, nr.reshape(n, 3, 3)); names = [m.name if m else 'plain' for m in o.data.materials] or ['plain']; ids = []; ar = np.linalg.norm(fn, axis=1); fu = fn/np.maximum(ar, 1e-12)[:, None]
+        if not keepuv:  # grain and brushing run along every part: its longer side becomes u
+            uv = uv.astype(np.float64).reshape(n, 3, 2); F3 = pos.reshape(n, 3, 3); dim = np.zeros((part.max()+1, 3)); ax3 = np.abs(fn).argmax(1)
+            for k in range(part.max()+1): q = F3[part == k]; dim[k] = np.ptp(q.reshape(-1, 3), 0)
+            d = dim[part]; ua = np.where(ax3 == 0, 1, 0); va = np.where(ax3 == 2, 1, 2); g = d[np.arange(n), va] > d[np.arange(n), ua]*1.05; uv[g] = np.stack([uv[g][..., 1], -uv[g][..., 0]], -1); uv = uv.reshape(-1, 2)
+        for k, q in enumerate(names):
+            if ':' not in q: continue
+            kind, lab = q.split('.')[0].split(':'); g = np.flatnonzero(mi == k)
+            if lab not in LABELS: print('NO LABEL', lab, 'in', name); names[k] = 'paper'; continue
+            pg, *rect = LABELS[lab]; names[k] = 'print%d' % pg
+            if len(g): uv = uv.astype(np.float64); uv.reshape(n, 3, 2)[g] = printed(kind, rect, pos.reshape(n, 3, 3)[g].astype(np.float64), fu[g], ar[g], part[g])
         for q in names:
             if q not in self.mats: self.mats.append(q)
             ids.append(self.mats.index(q))
         mt = np.array(ids, np.uint8)[np.clip(mi, 0, len(ids)-1)]
         lo, hi = co.min(0), co.max(0); span = np.maximum(hi-lo, 1e-6); q = np.round((pos-lo)/span*65535).astype(np.uint16)
         nn = np.round(np.clip(nr, -1, 1)*127).astype(np.int8)
-        self.head[name] = dict(n=int(n), lo=[float(x) for x in lo], span=[float(x) for x in span], pos=self.put(q), nrm=self.put(nn), uv=self.put(uv.astype(np.float32)), mat=self.put(mt), **(extra or {}))
+        self.head[name] = dict(n=int(n), lo=[float(x) for x in lo], span=[float(x) for x in span], pos=self.put(q), nrm=self.put(nn), uv=self.put(uv.astype(np.float32)), mat=self.put(mt), wr=self.put(wr), **(extra or {}))
         print('MODEL', name, n, 'tris', [round(float(x), 2) for x in span]); return n
     def save(self, file, more=None):
         os.makedirs(ASSETS, exist_ok=True); h = json.dumps(dict(models=self.head, mats=self.mats, **(more or {}))).encode(); h += b' '*((-len(h)) % 4)

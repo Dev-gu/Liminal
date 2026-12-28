@@ -4,9 +4,9 @@ from PIL import Image
 R=os.path.dirname(os.path.dirname(os.path.abspath(__file__)));T=os.path.join(R,'assets','tex');s=open(os.path.join(R,'src','game','surf.js'),encoding='utf8').read()
 names=[n for k in('SMALL','BIG') for n in re.findall(r"'(\w+)'",re.search(r"export const "+k+r"=\[(.*?)\]",s).group(1))]
 for kind,flat in(('c',None),('n',(128,128,150))):
-    im=Image.new('RGB',(1536,1536),flat or 0)
+    im=Image.new('RGB',(2048,1536),flat or 0)
     for i,n in enumerate(names):
         p=os.path.join(T,f'{n}_{kind}.webp')
-        if os.path.exists(p): im.paste(Image.open(p).convert('RGB').resize((256,256),Image.BOX),(i%6*256,i//6*256))
+        if os.path.exists(p): im.paste(Image.open(p).convert('RGB').resize((256,256),Image.BOX),(i%8*256,i//8*256))
     im.save(os.path.join(T,f'mini_{kind}.webp'),quality=90)
 print(len(names))

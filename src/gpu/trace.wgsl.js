@@ -48,7 +48,7 @@ fn rnd2()->vec2f{return vec2f(rnd(),rnd());}
 var<private> spot:vec2f;var<private> again:u32=0u;
 fn ign(p:vec2f)->f32{return fract(52.9829189*fract(dot(p,vec2f(.06711056,.00583715))));}
 fn even(k:u32)->vec2f{let o=f32(k);let q=vec2f(ign(spot+o*vec2f(37.,11.)),ign(spot+vec2f(83.,59.)+o*vec2f(17.,43.)));let n=(F.seed.x+again*601u)&4095u;return fract(q+vec2f(f32((n*49471u)&65535u),f32((n*37345u)&65535u))/65536.);}
-struct Ctx{P:vec3f,O:vec3f,N:vec3f,V:vec3f,T:vec3f,B:vec3f,To:vec3f,Bo:vec3f,uv:vec2f,uvT:vec2f,uvB:vec2f,rnd:f32,foot:f32,time:f32}
+struct Ctx{P:vec3f,O:vec3f,N:vec3f,V:vec3f,T:vec3f,B:vec3f,To:vec3f,Bo:vec3f,uv:vec2f,uvT:vec2f,uvB:vec2f,rnd:f32,foot:f32,time:f32,wr:vec4f}
 struct Surf{base:vec3f,metal:f32,rough:f32,spec:f32,ior:f32,trans:f32,transl:f32,sheen:f32,alpha:f32,emis:vec3f,N:vec3f}
 fn mkSurf(b:vec3f,m:f32,r:f32,s:f32,i:f32,t:f32,tl:f32,sh:f32,a:f32,e:vec3f,n:vec3f)->Surf{return Surf(clamp(b,vec3f(0.),vec3f(1.)),clamp(m,0.,1.),clamp(r,0.,1.),clamp(s,0.,1.),max(i,1.0001),clamp(t,0.,1.),clamp(tl,0.,1.),clamp(sh,0.,1.),clamp(a,0.,1.),max(e,vec3f(0.)),n);}
 fn emitSurf(e:vec3f,n:vec3f)->Surf{return Surf(vec3f(0.),0.,1.,0.,1.45,0.,0.,0.,1.,max(e,vec3f(0.)),n);}
@@ -68,7 +68,7 @@ struct Sf{col:vec3f,n:vec3f,ro:f32}
 // A tileable surface. Vary lays a second, turned copy over the first in soft patches, so the eye does not find the repeat
 // How much of a pixel (half size f) a line of half width w covers, d away from its middle. The lines repeat every .61 m
 fn cover(d:vec2f,w:f32,f:vec2f)->f32{let q=clamp((min(d+f,vec2f(w))-max(d-f,vec2f(-w)))/(2.*f),vec2f(0.),vec2f(1.));let k=mix(q,vec2f(2.*w/.61),smoothstep(vec2f(.17),vec2f(.40),f));return 1.-(1.-k.x)*(1.-k.y);}
-fn surfTex(c:Ctx,layer:u32,size:f32,relief:f32,vary:f32,turned:f32,shift:f32)->Sf{var uv=c.uv+shift;var ta=c.uvT;var tb=c.uvB;if(turned>.5){uv=vec2f(uv.y,-uv.x);ta=vec2f(ta.y,-ta.x);tb=vec2f(tb.y,-tb.x);}
+fn surfTex(c:Ctx,layer:u32,size:f32,relief:f32,vary:f32,turned:f32,shift:f32)->Sf{var uv=c.uv+shift;if(vary!=4.){uv+=c.wr.w*vec2f(.3713,.2171);}var ta=c.uvT;var tb=c.uvB;if(turned>.5){uv=vec2f(uv.y,-uv.x);ta=vec2f(ta.y,-ta.x);tb=vec2f(tb.y,-tb.x);}
   uv/=size;let res=f32(select(textureDimensions(imgs).x,textureDimensions(bigs).x,layer>255u));let k=max(length(ta),length(tb));let near=octCap>4u;let lod=max(0.,log2(max(k*c.foot/size*res,1e-6))-.35-select(0.,bias,near));
   var a:Tx;let nv=max(dot(c.N,c.V),.06);if(near&&nv<.6){// seen at a slant a pixel covers a long strip: several looks along it, so it neither smears nor sparkles
     let e=c.V-c.N*dot(c.V,c.N);let st=(ta*dot(e,c.T)+tb*dot(e,c.B))/max(length(e),1e-4)*c.foot/size/nv;let n=i32(clamp(ceil(1./nv),2.,8.));for(var i=0;i<n;i++){let b=texAt(uv+st*((f32(i)+.5)/f32(n)-.5),layer,lod,true);a.c+=b.c;a.n+=b.n;}a.c/=f32(n);a.n/=f32(n);}
@@ -102,6 +102,15 @@ fn agedN(c:Ctx,col0:vec3f,kind:f32,pale:vec3f,ro:f32)->vec4f{let w=wearHere(vec3
 fn grimeN(c:Ctx,col:vec3f,layer:u32,k:vec3f,ro:f32)->vec4f{if(k.x>9.){let u=u32(k.y);return agedN(c,col,k.x-10.,vec3f(f32(u&255u),f32((u>>8u)&255u),f32(u>>16u))/255.,ro);}if(octCap<5u){return vec4f(col*(1.-.10*(k.x+k.y)),ro);}let S=7.3;let lod=max(0.,log2(max(c.foot/S*f32(textureDimensions(imgs).x),1e-6))-.35-bias);let wall=1.-smoothstep(.3,.7,abs(c.N.z));var g=texAt(c.uv/S+vec2f(floor(c.uv.x/S)*.37,0.),layer,lod,false).c.rgb;
   let h=select(c.O.z,c.O.z+3.,c.O.z<-.6);g*=k*mix(vec3f(1.,0.,1.),vec3f(.8,mix(.35,1.,smoothstep(.4,2.6,h)),1.-smoothstep(.05,1.1,h)),wall);let low=wall*(1.-smoothstep(0.,.30,h))*k.z*.35;
   var o=mix(col,col*vec3f(.60,.47,.28),clamp(g.x,0.,1.));o=mix(o,col*vec3f(.42,.32,.20),clamp(g.y,0.,1.));o=mix(o,col*.30+vec3f(.012),clamp(g.z*.8+low,0.,1.));return vec4f(o,clamp(ro-.18*g.y+.12*g.z,.05,1.));}
+// What use does to a thing. wr: how close an outer edge is, how close an inner corner, how hidden the spot is, which part of the thing it belongs to (0: not a thing but a room)
+struct Wr{col:vec3f,ro:f32,e:f32}
+fn wearN(c:Ctx,col0:vec3f,ro0:f32,edge:f32,dust:f32,grime:f32,under:vec3f)->Wr{if(c.wr.w<.5){return Wr(col0,ro0,0.);}var col=col0*(.95+.10*fract(c.wr.w*.6180));var ro=ro0;if(octCap<5u){return Wr(col*(1.-.4*grime*c.wr.z),ro,0.);}
+  let s=vec3f(c.wr.w*1.71,c.wr.w*.37,c.rnd*9.);let n=nFbm(c.O*36.+s,4.,.6,0.);let f=nFbm(c.O*300.+s,2.,.5,0.);
+  let g=clamp(clamp(c.wr.z*1.25+.55*c.wr.y,0.,1.)*(.15+1.5*n)*grime,0.,1.);col*=mix(vec3f(1.),vec3f(.42,.36,.28),g*.8);ro=mix(ro,.78,g*.6);
+  let d=clamp(smoothstep(.45,.95,c.N.z)*(.35+.65*c.wr.z)*smoothstep(.22,.72,n*.75+f*.25)*dust,0.,1.);col=mix(col,vec3f(.40,.365,.30),d*.55);ro=mix(ro,.92,d*.75);
+  ro=clamp(ro+(nFbm(c.O*9.+s,3.,.55,0.)-.5)*.20*(1.-ro),.03,1.);var e=0.;
+  if(edge>0.&&c.wr.x>0.){let w=.05+c.foot*30.;e=smoothstep(-w,w,c.wr.x+(n-.5)*1.9+(f-.5)*.8-1.12+.42*edge)*min(edge*1.6,1.);col=mix(col,under*(.8+.4*f),e);ro=mix(ro,.5,e*.7);}
+  return Wr(col,ro,e);}
 fn imgTex(q:Ctx,uv:vec2f,layer:u32,srgb:bool,clip:bool)->vec4f{let lod=max(0.,log2(max(max(length(q.uvT),length(q.uvB))*q.foot*f32(textureDimensions(imgs).x),1e-6))-.35-select(0.,bias,octCap>4u));if(clip&&(any(uv<vec2f(0.))||any(uv>vec2f(1.)))){return vec4f(0.);}let c=texAt(uv,layer,lod,false).c;if(!srgb){return c;}return vec4f(lin(c.rgb),1.);}
 //MATERIALS
 
@@ -178,7 +187,11 @@ fn shade(h:Hit,ro:vec3f,rd:vec3f,cone:f32)->Geo{
   // uv change per metre along T and B
   let n2=max(dot(no,no),1e-30);let gu=cross(e2,no)/n2;let gv=cross(no,e1)/n2;let d1=ub-ua;let d2=uc-ua;
   c.uvT=d1*dot(gu,c.To)+d2*dot(gv,c.To);c.uvB=d1*dot(gu,c.Bo)+d2*dot(gv,c.Bo);
-  c.foot=clamp(h.t*cone,.0003,.05);c.time=F.ptan.z;c.rnd=inst[ii+7u].x;let m=bitcast<vec4u>(inst[ii+6u]);
+  c.foot=clamp(h.t*cone,.0003,.05);c.time=F.ptan.z;c.rnd=inst[ii+7u].x;c.wr=vec4f(0.);
+  let wa=bitcast<u32>(tris[q+1u].w);if(wa!=0u){let wb=bitcast<u32>(tris[q+2u].w);let ar=sqrt(n2);let dd=vec3f(h.v*ar/max(length(e1),1e-6),w*ar/max(length(e2-e1),1e-6),h.u*ar/max(length(e2),1e-6));let k=vec3f(f32(wa&255u),f32((wa>>8u)&255u),f32((wa>>16u)&255u));
+    let near=max(1.-dd/vec3f(.011),vec3f(0.));let o=max(k-128.,vec3f(0.))/127.*near;let i=select(k/127.,vec3f(0.),k>vec3f(127.5))*max(1.-dd/vec3f(.018),vec3f(0.));
+    c.wr=vec4f(max(o.x,max(o.y,o.z)),max(i.x,max(i.y,i.z)),dot(vec3f(f32(wb&255u),f32((wb>>8u)&255u),f32((wb>>16u)&255u)),vec3f(w,h.u,h.v))/255.,f32(wa>>24u));}
+  let m=bitcast<vec4u>(inst[ii+6u]);
   return Geo(c,Ng,matOf(bitcast<u32>(tris[q].w),h.inst),m.w,bitcast<u32>(inst[ii+7u].y),front);}
 fn oct(p:f32)->vec3f{let e=unpack2x16snorm(bitcast<u32>(p));var v=vec3f(e,1.-abs(e.x)-abs(e.y));if(v.z<0.){v=vec3f((1.-abs(v.yx))*select(vec2f(-1.),vec2f(1.),v.xy>=vec2f(0.)),v.z);}return v;}
 

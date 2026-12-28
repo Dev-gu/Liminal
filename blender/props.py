@@ -1,12 +1,12 @@
 # Builds every piece of furniture and scenery. Run: blender -b --factory-startup --python blender/props.py [-- name name ...]
-import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sys, os, re; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import numpy as np
-P = Pack(); want = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []; DONE = []
+P = Pack(); want = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []; NEWER = set(re.findall(r'^def (\w+)\(\):', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'props5.py'), encoding='utf8').read(), re.M)); LAST = False  # remade in props5.py
 def model(tris=9000, **extra):
     def deco(f):
-        if want and f.__name__ not in want: return f
-        wipe(); f(); o = join(f.__name__); reduce(o, tris); P.add(f.__name__, o, extra); os.environ.get('SHOT') and shot(o, os.path.join(os.environ['SHOT'], f.__name__+'.png')); return f
+        if want and f.__name__ not in want or not LAST and f.__name__ in NEWER: return f
+        wipe(); f(); o = join(f.__name__); reduce(o, tris); mod(o, 'WEIGHTED_NORMAL', False, keep_sharp=True, weight=70); P.add(f.__name__, o, extra); os.environ.get('SHOT') and shot(o, os.path.join(os.environ['SHOT'], f.__name__+'.png')); return f
     return deco
 R = random.Random(4)
 def legs(x, y, h, m, r=.022, top=0, turned=False, taper=.6):
@@ -454,6 +454,7 @@ def bush():
     me = bpy.data.meshes.new('lv'); bm.to_mesh(me); bm.free(); obj('lv', me, 'houseleaf')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-for f in ('props2.py', 'props3.py', 'props4.py'):
+for f in ('props2.py', 'props3.py', 'props4.py', 'props5.py'):
+    LAST = f == 'props5.py'
     if os.path.exists(os.path.join(HERE, f)): exec(compile(open(os.path.join(HERE, f), encoding='utf8').read(), f, 'exec'))
 P.save('props.bin' if not want else 'test.bin')

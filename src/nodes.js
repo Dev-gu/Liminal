@@ -25,6 +25,8 @@ export const MAT_NODES = {
   image:{label:'Image Texture',cat:'Texture',in:[v('Vector','@uv')],out:[o('Color','c'),o('Alpha')],prop:{image:'image',space:['sRGB','linear'],wrap:['repeat','clip']},pre:(i,p,C,u,k)=>`let v${u}=imgTex(${C},${i.Vector}.xy,${k.image(p.image)},${p.space==='linear'?'false':'true'},${p.wrap==='clip'?'true':'false'});`,gen:(i,p,C,u)=>[`v${u}.rgb`,`v${u}.a`]},
   // What years do to a wall or floor, over the top of any surface: tide marks, runs from the ceiling, scuffs
   grime:{label:'Grime',cat:'Texture',in:[c('Color'),f('Tide',1,0,2),f('Runs',1,0,2),f('Scuffs',1,0,2),f('Rough',.6)],out:[o('Color','c'),o('Roughness')],prop:{tex:'image'},pre:(i,p,C,u,k)=>`let v${u}=grimeN(${C},${i.Color},${k.image(p.tex)},vec3f(${i.Tide},${i.Runs},${i.Scuffs}),${i.Rough});`,gen:(i,p,C,u)=>[`v${u}.rgb`,`v${u}.a`]},
+  // Use: worn edges, dust on top, dirt in the hollows. Only things made in Blender know where their edges are
+  wear:{label:'Wear',cat:'Texture',in:[c('Color'),f('Rough',.5),f('Edge',.5),f('Dust',.5),f('Grime',.5),c('Under',[.5,.5,.5])],out:[o('Color','c'),o('Roughness'),o('Edge')],pre:(i,p,C,u)=>`let v${u}=wearN(${C},${i.Color},${i.Rough},${i.Edge},${i.Dust},${i.Grime},${i.Under});`,gen:(i,p,C,u)=>[`v${u}.col`,`v${u}.ro`,`v${u}.e`]},
   // A painted surface: colour, normal and roughness. Its vector is the uv in metres, Size is how wide one tile is
   surface:{label:'Surface',cat:'Texture',in:[f('Size',1,.01,20),f('Relief',1,0,3),f('Vary',0),f('Turn',0),f('Shift',0,-2,2)],out:[o('Color','c'),o('Normal','v'),o('Roughness')],prop:{tex:'image'},pre:(i,p,C,u,k)=>`let v${u}=surfTex(${C},${k.image(p.tex)},${i.Size},${i.Relief},${i.Vary},${i.Turn},${i.Shift});`,gen:(i,p,C,u)=>[`v${u}.col`,`v${u}.n`,`v${u}.ro`]},
   // Color
