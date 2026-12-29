@@ -1,7 +1,7 @@
 // Turns the floor plan (plan.js) into rooms: walls that meet at any angle, floors, ceilings, lamps, and what was left behind.
 // Every chunk is worked out by itself and is always the same for the same seed.
 import { Mesh, prim, toTris } from '../mesh.js'; import { meshBVH } from '../bvh.js'; import { rng, M as MM, V } from '../math.js';
-import { MAT, LAMPS, TH, stairwell, shop, hallway } from './worldgen.js'; import { themeOf } from './themes.js'; import { cutOpening } from './cut.js'; import { stuff } from './stuff.js'; import { made } from './made.js'; import { LAMPKIT, lampOf, tableOf, shine } from './lights.js'; import { buildTwist } from './twist.js'; import { warpOf, bendSoup, bendRest } from './warp.js'; import { planOf, STEP, Q, K, SIZE, H, FH, U, hash, inBox, PITS, zoneAt, floorSeed, special, isTwist } from './plan.js';
+import { MAT, LAMPS, TH, stairwell, shop, hallway } from './worldgen.js'; import { themeOf } from './themes.js'; import { cutOpening } from './cut.js'; import { stuff } from './stuff.js'; import { made } from './made.js'; import { LAMPKIT, lampOf, tableOf, shine } from './lights.js'; import { buildTwist } from './twist.js'; import { warpOf, bendSoup, bendRest } from './warp.js'; import { planOf, STEP, Q, K, SIZE, H, FH, hook, U, hash, inBox, PITS, zoneAt, floorSeed, special, isTwist } from './plan.js';
 const t2=TH/2, RND=.007, DIRS=STEP.map(([x,y])=>{const l=Math.hypot(x,y);return[x/l,y/l]}), rot=(v,a)=>{const c=Math.cos(a),s=Math.sin(a);return[v[0]*c-v[1]*s,v[0]*s+v[1]*c]};
 // What a room is papered, carpeted and roofed with
 // Nine kinds of flooded level
@@ -90,11 +90,11 @@ export function genChunk(seed0,cx,cy,mem){ const base=mem.base,fl=mem.fl||0,plan
   if(sp==='loop')hallway({q:rng(hash(base,fl,cx,cy,711)),ox,oy,m,props,gates,box,wall,solid,lamp,mine:look(here)[0]});
   // ---- lamps: panels that lie in the squares of the ceiling, in the pattern each room was given ----
   const keep=sp==='down'||sp==='up'?[3.4*Q,2.4*Q,8.6*Q,9.6*Q]:sp==='loop'?[5.2,1,7.7,14.2]:null, red=fl>1&&!sp&&U(base,fl,cx,cy,89)<.02;
-  for(const R of rms){ if(R.type)continue; const pr=rng(hash(R.id,17)),tall=R.lv>0,hall=!!R.legs&&R.kind==='hall'; const put=(gx,gy,turn)=>{ // gx, gy: the square of the plan the panel starts in
+  for(const R of rms){ if(R.type||R.lamps==='none')continue; const pr=rng(hash(R.id,17)),tall=R.lv>0,hall=!!R.legs&&R.kind==='hall'; const put=(gx,gy,turn)=>{ // gx, gy: the square of the plan the panel starts in
       const x=(gx-X0)*Q+.305,y=(gy-Y0)*Q+.305,w=tall?1.22:turn?.61:1.22,d=tall?1.22:turn?1.22:.61; const mx=x+w/2,my=y+d/2; if(mx<0||mx>=SIZE||my<0||my>=SIZE)return; if(sp==='land'&&pits.some(q=>mx>q[0]-.9&&mx<q[2]+.9&&my>q[1]-.9&&my<q[3]+.9))return; if(!inRoom(R,x-.12,y-.12,x+w+.12,y+d+.12))return; if(keep&&mx>keep[0]&&mx<keep[2]&&my>keep[1]&&my<keep[3])return; if(!clearUp(mx,my,R.made?.62:.35))return;
       const c=k=>U(seed,gx,gy,k),dk=R.dark,offL=c(21)+(n0>2?-.04*n0:0)<(dk?.86:.012+.035*Math.max(0,R.w-1)),flk=!offL&&c(22)<(dk?.5:.012+.01*R.w); let mat=offL?MAT.lampOff:flk?MAT.flickA+Math.floor(c(23)*3):MAT.lamp,k=tall?1.15*(R.H/H)**1.15:R.z===1?1.15:1,E=R.z===1?[9.5,11,11]:[9,8.865,7.74].map(e=>e*.8); if(R.z===1)mat=offL?MAT.lampOff:MAT.poolLamp;else if(mat===MAT.lamp){if(red){mat=MAT.lampRed;E=LAMPS[2]}else if(R.v[4]<.16){mat=MAT.lampB;E=LAMPS[0]}else if(R.w>4||R.v[4]>.93){mat=MAT.lampC;E=LAMPS[1]}}
       const z=R.H; lamp(x+.02,y+.02,x+w-.02,y+d-.02,z-.008,mat,offL?null:E.map(e=>e*k)); box(x-.012,y-.012,z-.02,x+.02,y+d+.012,z,MAT.frame,'t');box(x+w-.02,y-.012,z-.02,x+w+.012,y+d+.012,z,MAT.frame,'t');box(x+.02,y-.012,z-.02,x+w-.02,y+.02,z,MAT.frame,'t');box(x+.02,y+d-.02,z-.02,x+w-.02,y+d+.012,z,MAT.frame,'t'); };
-    if(!R.z&&!R.sp){const kind=lampOf(themeOf(R.pat),s=>U(R.id,s,403),R.H-R.fz,R.kind==='hall'||R.kind==='room'||R.kind==='small',R.w,R.lv);if(kind!=='panel'&&!R.start){fittings(R,pr,kind);continue}}
+    if(!R.z&&!R.sp){const kind0=lampOf(themeOf(R.pat),s=>U(R.id,s,403),R.H-R.fz,R.kind==='hall'||R.kind==='room'||R.kind==='small',R.w,R.lv),kind=R.lamps||kind0;if(kind!=='panel'&&!R.start){fittings(R,pr,kind);continue}}
     if(R.legs){ const step=pr()<.7?2:3; for(const l of R.legs){const[dx,dy]=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]][l.d],st=l.d&1?Math.max(2,step-1):step;for(let s=1;s<l.L;s+=st){const wide=!hall||R.bb[1]-R.bb[0]>99;put(l.x+dx*s-(l.d%4===0?.5:.5)|0,l.y+dy*s-.5|0,l.d%4===2);if(wide){for(const o of[-3,3])put((l.x+dx*s-dy*o-.5)|0,(l.y+dy*s+dx*o-.5)|0,l.d%4===2)}}} }
     else { const w=R.bb[1]-R.bb[0],h=R.bb[3]-R.bb[2],turn=pr()<.3,sx=tall?4:w<=4?2:3,sy=tall?4:h<=4?2:2,fx=w<=3?Math.floor((w-1)/2):1+Math.floor(pr()*(sx-1)),fy=h<=3?Math.floor((h-1)/2):1+Math.floor(pr()*(sy-1)); for(let y=0;y<=K;y++)for(let x=-1;x<=K;x++){const gx=X0+x-1,gy=Y0+y-1,a=gx-R.bb[0]-fx,b=gy-R.bb[2]-fy;if(a%sx||b%sy)continue;put(gx,gy,turn)} } }
   // every other kind of lamp (lights.js): in the ceiling, on a wire, a rod or a chain, or on the walls
@@ -127,9 +127,10 @@ export function genChunk(seed0,cx,cy,mem){ const base=mem.base,fl=mem.fl||0,plan
   if(pits)for(const p of pits){const up=sp==='land';cutOpening(m,{t:up?'ceil':'floor',x:ox+(p[0]+p[2])/2,y:oy+p[1],z:up?H:0,n:[0,0,up?-1:1],u:[0,1,0],hw:.61,hh:1.22,h:hash(base,fl,cx,cy,p[0]*9|0),D:.2,fz:0},ox,oy)}
   for(const[i,hw,hh]of mem.cuts||[]){const g=gates[i];if(g&&!g.loop){Object.assign(g,{hw,hh});cutOpening(m,g,ox,oy)}}
   if(!sp||sp==='show')things({plan,mem,base,fl,cx,cy,ox,oy,m,box,flat,boxes,lights,props,faces,gates,rms,roomAt,inRoom,free,r,sp,n0,seed});
+  hook.tag?.({m,wat,plan,rms,roomAt,here,sp,ox,oy,lights,props,gates,wp,cx,cy,fl});
   if(!m.f.length)flat(m,7,7,7.01,7.01,-.2,MAT.dark); // all solid: the upper part of a tall room from the floor below
   if(wp)bendRest(wp,ox,oy,lights,props);
-  const pack=me=>{let t=toTris(me);if(wp)t=bendSoup(t,wp);return{pos:t.pos,nrm:t.nrm,uv:t.uv,mat:t.mat,n:t.n,bvh:t.n?meshBVH(t.pos):null}}, main=roomAt(SIZE/2,SIZE/2+.01)||{};
+  const pack=me=>{let t=toTris(me);if(hook.tris)hook.tris(t,me===wat,{roomAt,here,sp,wp});if(wp)t=bendSoup(t,wp);return{pos:t.pos,nrm:t.nrm,uv:t.uv,mat:t.mat,n:t.n,bvh:t.n&&!hook.tris?meshBVH(t.pos):null}}, main=roomAt(SIZE/2,SIZE/2+.01)||{};
   return{cx,cy,wp,wrong:main.w||0,sp,oz:0,fl,stair:sp==='down'?0:sp==='up'?FH:null,pits,turn,sites:gates,x0:ox,y0:oy,steps:null,tri,rooms,zone:main.z||0,pat:main.pat||0,style:main.kind,dark:!!main.dark,floor:0,geo:pack(m),water:wat.f.length?pack(wat):null,boxes,lights,props}; }
 // How long the straight wall around a face runs with the same rooms on both sides: whole length, and twice the way to its middle from here
 function stretch(plan,f){ const s=STEP[f.k],u=plan.unit(f.X,f.Y,f.k),ok=n=>{const v=plan.unit(f.X+s[0]*n,f.Y+s[1]*n,f.k);return v&&v.t==='w'&&(v.a===f.R||v.b===f.R)&&!v.in};let b=0,e=0;while(b<9&&ok(-b-1))b++;while(e<9&&ok(e+1))e++;return[b+e+1,(e+1-b)*Q]; }

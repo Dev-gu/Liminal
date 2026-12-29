@@ -82,9 +82,9 @@ export function stuff({base,fl,cx,cy,ox,oy,boxes,lights,props,faces,gates,rms,ro
   for(const R of rms){ if(R.type||R.sp||R.z||!far||R.H-R.fz<.9)continue; const w=R.bb[1]-R.bb[0],d=R.bb[3]-R.bb[2],hall=R.kind==='hall'&&R.legs,share=Math.min(1,w*d/(K*K)),L=Math.min(6,R.w+Math.floor(n0/2)),u=U(R.id,331),th=themeOf(R.pat),list=th.sets||BY[th.by||0]; r=rng(hash(R.id,cx,cy,7));
     if(hall){ if(r()<.10*share){const k=pick(r,LOOSE),P=place(R,1,1);if(P)put(R,P,1)(k,0,0,0,r()*T)} continue }
     // a room holds one memory, if any. Very large rooms may hold another a long way off
-    const big=R.kind==='vast'||R.kind==='big',p=big?.20:.34; if(big?r()<p*share:u<p&&r()<Math.max(.45,share)){const name=list[Math.floor(U(R.id,332,big?cx*7+cy:0)*list.length)],[sw,sd,f]=SETS[name],P=place(R,sw,sd,22);if(P)f(put(R,P,1),r,L,lit(R,P))}
-    else if(r()<(big?.10:.13)*(share+.15)){const k=pick(r,BULKY),b=size(k),P=place(R,b[3]-b[0]+.7,b[4]-b[1]+.7);if(P)put(R,P,1)(k,0,0)}
-    if(r()<.12*(share+.1)){const k=pick(r,LOOSE),P=place(R,.9,.9);if(P)put(R,P,1)(k,0,0,0,r()*T)}
+    const big=R.kind==='vast'||R.kind==='big',more=R.more??1,p=(big?.20:.34)*more; if(big?r()<p*share:u<p&&r()<Math.max(.45,share)){const name=list[Math.floor(U(R.id,332,big?cx*7+cy:0)*list.length)],[sw,sd,f]=SETS[name],P=place(R,sw,sd,22);if(P)f(put(R,P,1),r,L,lit(R,P))}
+    else if(r()<(big?.10:.13)*more*(share+.15)){const k=pick(r,BULKY),b=size(k),P=place(R,b[3]-b[0]+.7,b[4]-b[1]+.7);if(P)put(R,P,1)(k,0,0)}
+    if(r()<.12*more*(share+.1)){const k=pick(r,LOOSE),P=place(R,.9,.9);if(P)put(R,P,1)(k,0,0,0,r()*T)}
     if(r()<(.018+.05*L)*(share+.1))many(R,L);
     if(big&&R.H-R.fz>2.1&&r()<.012+.03*L*share)heap(R);
     if(R.dark&&R.H-R.fz>2.1&&U(R.id,96)>.62&&r()<share){const P=place(R,1.2,1.2);if(P)add(U(R.id,97)<.6?'worklight':'torchiere',P.x,P.y,R.fz,P.a+r(),{fz:R.fz,on:1})}

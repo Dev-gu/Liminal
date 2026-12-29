@@ -1,0 +1,190 @@
+"""What it sounds like there: every lamp hums from where it hangs. Its sound reaches one ear a little sooner and louder than the
+other, gets duller behind walls and swells and fades as the camera walks past. The rooms answer with an echo, and lamps that fail crackle."""
+import math
+import os
+import random
+import wave
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+RATE = 48000
+HUM = ((120, .5), (240, .22), (360, .16), (480, .07), (600, .09), (840, .035), (1200, .022))
+EAR = .0875  # half a head
+
+
+def filt(x, lo=None, hi=None, soft=.35):
+    """Keeps what lies between two pitches."""
+    n = len(x)
+    f = np.fft.rfftfreq(n, 1 / RATE)
+    g = np.ones(len(f))
+    if lo:
+        g *= 1 / (1 + (lo / np.maximum(f, 1e-3)) ** (2 / soft))
+    if hi:
+        g *= 1 / (1 + (f / hi) ** (2 / soft))
+    return np.fft.irfft(np.fft.rfft(x) * g, n)
+
+
+def convolve(x, h):
+    n = 1 << (len(x) + len(h) - 1).bit_length()
+    return np.fft.irfft(np.fft.rfft(x, n) * np.fft.rfft(h, n), n)[:len(x)]
+
+
+def curve(scene, ch):
+    from .volume import bags
+    path = '["liminal_flick_%s"]' % ch
+    ad = scene.animation_data
+    if ad and ad.action:
+        for b in bags(ad.action):
+            for f in b.fcurves:
+                if f.data_path == path:
+                    return f
+    return None
+
+
+def listen(scene, step=2):
+    """Where the ears are, every other picture."""
+    cam, at, out = scene.camera, scene.frame_current, []
+    F = np.unique(np.r_[np.arange(scene.frame_start, scene.frame_end + 1, step), scene.frame_end])
+    for f in F:
+        scene.frame_set(int(f))
+        m = cam.matrix_world
+        out.append((m.translation.copy(), m.to_3x3() @ Vector((1, 0, 0)), m.to_3x3() @ Vector((0, 0, -1))))
+    scene.frame_set(at)
+    return F, out
+
+
+def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1, tell=None):
+    fps = scene.render.fps / scene.render.fps_base
+    N = int((scene.frame_end - scene.frame_start + 1) / fps * RATE)
+    rng = np.random.default_rng(seed)
+    F, ears = listen(scene)
+    tf = (F - scene.frame_start) / fps * RATE
+    T = np.arange(N, dtype=np.float64)
+    L = [o for o in scene.objects if o.get("part_of") == "light" and o.get("now", 0) > 0 and not o.hide_render]
+    P = np.array([o.matrix_world.translation for o in L]).reshape(-1, 3)
+    E = np.array([e[0] for e in ears])
+    dry = np.zeros((2, N))
+    used = 0
+    if len(P):
+        near = np.min(np.linalg.norm(P[:, None] - E[None], axis=2), 1)
+        pick = [k for k in np.argsort(near)[:40] if near[k] < 16]
+        dg = bpy.context.evaluated_depsgraph_get()
+        noise = filt(rng.standard_normal(N), 3800, 7000)
+        noise /= np.abs(noise).max()
+        flick = {}
+        for ch in "abc":
+            c = curve(scene, ch)
+            if c:
+                v = np.array([1 + c.evaluate(f) for f in range(scene.frame_start, scene.frame_end + 2)])
+                k = np.minimum((T / RATE * fps).astype(int), len(v) - 1)
+                flick[ch] = np.convolve(v[k], np.ones(240) / 240, "same")
+        for n, k in enumerate(pick):
+            o, p = L[k], Vector(P[k])
+            r = random.Random(o.name)
+            ch = o.get("flicker")
+            loud = min(1.6, max(.35, (o["now"] / 25) ** .3)) * (1 if o.data.type == "AREA" else .55)
+            gl, gr, dl, dr, cl = [], [], [], [], []
+            for e, right, ahead in ears:
+                d = p - e
+                dist = max(.35, d.length)
+                u = d / d.length if d.length > 1e-4 else Vector((0, 0, 1))
+                hit = scene.ray_cast(dg, e, u, distance=max(.01, dist - .25))
+                own = hit[0] and (hit[4] == o.parent or hit[4].get("part_of") == "lamps" or hit[4].name.startswith("Person"))
+                clear = .28 if hit[0] and not own else 1.
+                side = max(-1., min(1., u.dot(right)))
+                back = .82 + .18 * u.dot(ahead)
+                g = clear * back * loud / (dist + .4)
+                gl.append(g * (1 - .62 * max(0, side)))
+                gr.append(g * (1 - .62 * max(0, -side)))
+                th = math.asin(side)
+                dl.append((dist + EAR * (side + th * max(0, side))) / 343)
+                dr.append((dist - EAR * (side + th * min(0, side) * -1)) / 343)
+                cl.append(clear)
+            w = np.hanning(5)[1:-1]
+            sm = lambda v: np.interp(T, tf, np.convolve(np.pad(v, 1, "edge"), w / w.sum(), "valid"))
+            cl = sm(cl)
+            fm, ph, det = flick.get(ch, 1.), [r.random() * 6.283 for _ in HUM], 1 + (r.random() - .5) * .0009
+            am = 1 + .05 * np.sin(T / RATE * 6.283 * (.13 + r.random() * .3) + r.random() * 6)
+            roll = int(r.random() * N)
+            for e, (g, d) in enumerate(((sm(gl), sm(dl)), (sm(gr), sm(dr)))):
+                t = T / RATE - d
+                s = np.zeros(N)
+                for (f, a), q in zip(HUM, ph):  # high notes do not come through walls
+                    s += a * np.sin(6.283185 * f * det * t + q) * (cl if f > 300 else 1) * (1 if f < 1000 else .6 + .4 * r.random())
+                s = np.tanh(s * 1.5) / 1.5
+                bz = np.interp(T - d * RATE, T, np.roll(noise, roll)) * np.maximum(0, np.sin(6.283185 * 120 * t)) ** 3 * cl
+                dry[e] += g * am * (s * (.25 + .75 * fm) + bz * (.10 + (.9 * np.abs(fm - 1) + .25 if ch else 0)))
+                if ch:  # each time it catches again, a small tick
+                    j = np.flatnonzero(np.diff((fm > .6).astype(np.int8)) > 0)
+                    for x in j:
+                        m = min(900, N - x)
+                        dry[e][x:x + m] += g[x] * .9 * np.exp(-np.arange(m) / 90) * noise[x:x + m]
+            used += 1
+            if tell:
+                tell(n / max(1, len(pick)))
+    mix = dry * .085 * hum
+    # air that moves somewhere far off, different in each ear, and what one feels more than hears
+    a, b, c = (rng.standard_normal(N) for _ in range(3))
+    breath = 1 + .25 * np.sin(T / RATE * 6.283 * .07 + 1)
+    for e, q in enumerate((a, b)):
+        z = filt(.7 * q + .7 * c, 40, 240)
+        y = filt(.4 * q + c, 18, 55)
+        mix[e] += air * breath * (.016 * z / z.std() + .020 * y / y.std())
+    send = mix.copy()
+    if clip and os.path.exists(clip):
+        v = voice(clip, N) * clip_level
+        mix += v * .9
+        send += v * .8
+    if echo:
+        n = int(RATE * 1.5)
+        t = np.arange(n) / RATE
+        for e in range(2):  # hard walls close by first, then a dull tail
+            h = rng.standard_normal(n) * np.exp(-t / .26) * (1 - np.exp(-t / .012))
+            h = .55 * filt(h, 120, 2600) + .45 * filt(h, 120, 900) * np.exp(-t / .5)
+            for k in range(7):
+                h[int(RATE * (.006 + .034 * rng.random()))] += .5 * rng.choice((-1, 1)) * .8 ** k
+            h /= np.sqrt((h ** 2).sum())
+            mix[e] += convolve(send[e] * .7 + send[1 - e] * .3, h) * .42 * echo
+    peak = np.abs(mix).max()
+    mix *= min(1., .89 / max(peak, 1e-6))
+    f = int(RATE * .03)
+    mix[:, :f] *= np.linspace(0, 1, f)
+    mix[:, -f:] *= np.linspace(1, 0, f)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes((mix.T * 32767).astype("<i2").tobytes())
+    return used
+
+
+def voice(path, N):
+    """What the phone recorded itself."""
+    import aud
+    try:
+        s = aud.Sound(path).resample(RATE, 1).data()
+    except (aud.error, OSError, RuntimeError):
+        return np.zeros((2, N))
+    s = s.reshape(len(s), -1).astype(np.float64)
+    s = np.repeat(s[:, :1], 2, 1) if s.shape[1] == 1 else s[:, :2]
+    out = np.zeros((2, N))
+    m = min(N, len(s))
+    out[:, :m] = s[:m].T
+    return np.stack([filt(q, 110, 9000) for q in out])
+
+
+def lay(scene, path, name="Backrooms sound"):
+    """Puts the sound on the timeline, so it plays in Blender and goes into the video."""
+    ed = scene.sequence_editor or scene.sequence_editor_create()
+    st = ed.strips if hasattr(ed, "strips") else ed.sequences
+    for s in [s for s in st if s.name.startswith(name)]:
+        d = s.sound
+        st.remove(s)
+        if d and not d.users:
+            bpy.data.sounds.remove(d)
+    s = st.new_sound(name, path, 1, scene.frame_start)
+    scene.use_audio = False  # not muted
+    return s

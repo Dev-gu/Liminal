@@ -1,0 +1,367 @@
+"""The box you shape: what lies inside it, asking the generator for it, and keeping what you changed by hand."""
+import base64
+import json
+import math
+import os
+import random
+import shutil
+import tempfile
+
+import bpy
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+from . import nodes, world
+
+Q, K, H = 1.22, 12, 3.
+FULL = 400 * 400
+
+
+def node_path():
+    """Where the program is that runs the generator, or None."""
+    own = os.path.join(tools_dir(), "node", "node.exe")
+    for p in (own, shutil.which("node"), r"C:\Program Files\nodejs\node.exe", "/usr/local/bin/node", "/usr/bin/node"):
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def tools_dir():
+    if __package__.startswith("bl_ext."):
+        return bpy.utils.extension_path_user(__package__, path="tools", create=True)
+    return os.path.join(tempfile.gettempdir(), "liminal_tools")
+
+
+def new_box(context):
+    me = bpy.data.meshes.new("Backrooms volume")
+    v = [(x, y, z) for z in (0, 1) for x, y in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))]
+    me.from_pydata(v, [], [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)])
+    ob = bpy.data.objects.new("Backrooms volume", me)
+    ob.scale = (2 * K * Q, 2 * K * Q, H)
+    prepare(ob)
+    ob.liminal.seed = random.randrange(1, 999999)
+    ob.liminal.place = (random.randrange(-900, 900), random.randrange(-900, 900))
+    context.collection.objects.link(ob)
+    for n, at in (("Cube", (0, 0, 0)), ("Light", (4.0762, 1.0055, 5.9039)), ("Camera", (7.3589, -6.9258, 4.9583))):  # what every new Blender file starts with
+        o = context.scene.objects.get(n)
+        if o and (o.location - Vector(at)).length < .001:
+            o.hide_render = o.hide_viewport = True
+    return ob
+
+
+def prepare(ob):
+    ob.display_type = "WIRE"
+    ob.hide_render = True
+    for k in ("camera", "diffuse", "glossy", "transmission", "volume_scatter", "shadow"):
+        setattr(ob, "visible_" + k, False)
+    ob.liminal.is_volume = True
+
+
+def squares(ob, dg):
+    """Which squares of which floors lie inside the shape. Any closed mesh will do. Returns (lowest z, first x, first y, w, h, masks)."""
+    ev = ob.evaluated_get(dg)
+    me = ev.to_mesh()
+    s = Vector([abs(v) for v in ob.matrix_world.to_scale()])
+    co = [Vector((v.co.x * s.x, v.co.y * s.y, v.co.z * s.z)) for v in me.vertices]
+    polys = [tuple(p.vertices) for p in me.polygons]
+    ev.to_mesh_clear()
+    if not polys:
+        raise ValueError("The volume has no faces")
+    tree = BVHTree.FromPolygons(co, polys)
+    lo = [min(c[i] for c in co) for i in range(3)]
+    hi = [max(c[i] for c in co) for i in range(3)]
+    n = max(1, int((hi[2] - lo[2]) / H + .34))
+    x0, y0 = math.floor(lo[0] / Q + .02), math.floor(lo[1] / Q + .02)
+    w, h = math.ceil(hi[0] / Q - .02) - x0, math.ceil(hi[1] / Q - .02) - y0
+    if w * h * n > FULL:
+        raise ValueError("That is %d squares of floor, more than fits in memory. Make the volume smaller." % (w * h * n))
+
+    def crossings(p):  # up through the shape: heights where it is entered or left
+        z, out = lo[2] - 1, []
+        for _ in range(64):
+            hit = tree.ray_cast(Vector((p[0], p[1], z)), Vector((0, 0, 1)))
+            if hit[0] is None:
+                break
+            if not out or hit[0].z - out[-1] > 1e-4:
+                out.append(hit[0].z)
+            z = hit[0].z + 1e-4
+        return out
+
+    masks = [bytearray((w * h + 7) // 8) for _ in range(n)]
+    some = False
+    for j in range(h):
+        for i in range(w):
+            c = crossings(((x0 + i + .5) * Q + 1e-4, (y0 + j + .5) * Q + 2e-4))
+            for k in range(n):
+                m = lo[2] + min(k * H + 1.3, (hi[2] - lo[2]) * (k + .5) / n)
+                if sum(z < m for z in c) % 2:
+                    b = j * w + i
+                    masks[k][b >> 3] |= 1 << (b & 7)
+                    some = True
+    if not some:
+        raise ValueError("Nothing lies inside the volume. It has to be closed and at least 1.3 m wide.")
+    return lo[2], x0, y0, w, h, masks
+
+
+def request(ob, dg):
+    p = ob.liminal
+    z, x, y, w, h, masks = squares(ob, dg)
+    themes = [int(p.theme)] if p.theme != "-1" else []
+    s = {"warp": p.warp, "more": p.more, "stairs": p.stairs, "pits": p.pits, "twists": p.twists, "loops": p.loops,
+         "tall": p.tall, "low": p.low, "made": p.made, "mix": p.mix}
+    if themes:
+        s["themes"] = themes
+    if p.lamps != "any":
+        s["lamps"] = p.lamps
+    rooms = {}
+    for r in p.rooms:
+        o = {}
+        for k in ("theme", "wall", "floor", "ceiling"):
+            if getattr(r, k) != "-1":
+                o[k] = int(getattr(r, k))
+        if r.use_height:
+            o["height"] = r.height
+        if r.age != "-1":
+            o["forgotten"] = int(r.age)
+        if r.dark != "any":
+            o["dark"] = r.dark == "yes"
+        if r.lamps != "any":
+            o["lamps"] = r.lamps
+        if r.built != "any":
+            o["made"] = [] if r.built == "none" else [r.built]
+        if r.more != 1:
+            o["more"] = r.more * p.more
+        if o:
+            rooms[r.id] = o
+    extra = []
+    for e in p.extra:
+        q = {"uid": e.uid, "level": e.level - 1, "x": round(e.x / Q), "y": round(e.y / Q), "w": max(2, round(e.w / Q)), "h": max(2, round(e.h / Q)),
+             "shape": e.shape, "tall": e.tall, "set": {"theme": max(0, int(e.theme)), "forgotten": e.age}}
+        if e.built != "any":
+            q["set"]["made"] = [] if e.built == "none" else [e.built]
+        extra.append(q)
+    return z, {"seed": p.seed, "place": list(p.place), "floor": p.depth + len(masks) - 1, "x": x, "y": y, "w": w, "h": h,
+               "masks": [base64.b64encode(bytes(m)).decode() for m in masks], "settings": s, "rooms": rooms, "extra": extra}
+
+
+def root_of(ob):
+    return next((c for c in bpy.data.objects if c.get("liminal_of") == ob.name), None)
+
+
+def members(root):
+    """Everything that was generated under this root, lamps that hang on other things included."""
+    return [o for o in root.children_recursive] if root else []
+
+
+def differs(ob):
+    home = ob.get("home")
+    return home is not None and max(abs(a - b) for a, b in zip(home, [v for r in ob.matrix_local for v in r])) > 1e-3
+
+
+def remember(root):
+    """What was moved or taken away by hand, so generating again keeps it."""
+    old = json.loads(root.get("edits", "{}"))
+    if not root.get("keys"):
+        return old
+    now = {o["key"]: o for o in members(root) if "key" in o}
+    for k in json.loads(root["keys"]):
+        o = now.get(k)
+        if o is None:
+            old[k] = None
+        elif differs(o):
+            old[k] = [v for r in o.matrix_local for v in r]
+    return old
+
+
+def clear(ob):
+    root = root_of(ob)
+    if not root:
+        return
+    cols = {c for o in [root, *members(root)] for c in o.users_collection if c.get("liminal")}
+    datas = {o.data for o in members(root) if o.data and o.get("part_of")}
+    for o in [*members(root), root]:
+        if o.get("part_of") or o == root:
+            bpy.data.objects.remove(o)
+    for c in sorted(cols | {c for c in bpy.data.collections if c.get("liminal") == ob.name}, key=lambda c: c.get("deep", 0), reverse=True):
+        if not c.all_objects:
+            bpy.data.collections.remove(c)
+    for d in datas:
+        if d.users == 0:
+            (bpy.data.lights if isinstance(d, bpy.types.Light) else bpy.data.meshes).remove(d)
+
+
+def generate(ob, context):
+    node = node_path()
+    if not node:
+        raise RuntimeError("The program that runs the generator is missing. Press Get helper programs first.")
+    p = ob.liminal
+    dg = context.evaluated_depsgraph_get()
+    z, q = request(ob, dg)
+    root = root_of(ob)
+    edits = remember(root) if root and p.keep else {}
+    with tempfile.TemporaryDirectory() as t:
+        a, b = os.path.join(t, "q.json"), os.path.join(t, "r.bin")
+        with open(a, "w") as f:
+            json.dump(q, f)
+        world.run(node, "gen.mjs", a, b)
+        clear(ob)
+        root, head = world.build(b, node, context.scene, ob.name + " rooms", p.objects, p.mirrors, edits, ob.name)
+    root["liminal_of"] = ob.name
+    root.location = (0, 0, z)
+    c = root.constraints.new("CHILD_OF")
+    c.target = ob
+    c.use_scale_x = c.use_scale_y = c.use_scale_z = False
+    c.inverse_matrix = Matrix()
+    root["edits"] = json.dumps(edits)
+    old = {r.id: r for r in p.rooms}
+    kept = {k: {n: getattr(r, n) for n in ROOM_KEEP} for k, r in old.items()}
+    p.busy = True
+    p.rooms.clear()
+    for i, r in enumerate(head["rooms"]):
+        if r["kind"] == "void":
+            continue
+        n = p.rooms.add()
+        n.id, n.index, n.level, n.kind = r["id"], i, r["level"] + 1, r["kind"]
+        n.name = r["name"]
+        n.area, n.mid = r.get("area", 0), (*r.get("mid", (0, 0)), r["level"] * H + r["fz"])
+        n.height = r["H"]
+        for k, v in kept.get(r["id"], {}).items():
+            setattr(n, k, v)
+    p.busy = False
+    p.room = min(p.room, max(0, len(p.rooms) - 1))
+    p.floors.clear()
+    for lv in sorted({r.level for r in p.rooms}):
+        f = p.floors.add()
+        f.level, f.name = lv, "Floor %d" % lv
+    refresh(ob)
+    return root, head
+
+
+ROOM_KEEP = ("theme", "wall", "floor", "ceiling", "use_height", "height", "age", "dark", "lamps", "built", "more", "stops", "dirt", "forgotten", "density", "tint", "tint_on", "lights_on", "open_top", "hidden")
+
+
+def refresh(ob):
+    """Hands the live sliders to everything that was generated: brightness, colour, dirt, how much stands about, what is hidden."""
+    root = root_of(ob)
+    if not root:
+        return
+    p = ob.liminal
+    rooms = {r.index: r for r in p.rooms}
+    floors = {f.level: f for f in p.floors}
+    for o in members(root):
+        part = o.get("part_of")
+        if not part:
+            continue
+        r = rooms.get(o.get("room", -1))
+        f = floors.get(r.level) if r else None
+        own = o.liminal_thing
+        st = p.stops + (f.stops if f else 0) + (r.stops if r else 0)
+        on = (r.lights_on if r else True) and (f.lights_on if f else True) and p.lights_on
+        o["room_stops"], o["stops"] = st, own.stops
+        o["off"] = 0. if on and own.on else 1.
+        o["dirt"] = p.dirt + (f.dirt if f else 0) + (r.dirt if r else 0) + own.dirt
+        o["forgotten"] = p.forgotten + (f.forgotten if f else 0) + (r.forgotten if r else 0)
+        t = own.tint if own.tint_on else r.tint if r and r.tint_on else p.tint if p.tint_on else None
+        o["tint"] = [*t, 1.] if t else [0., 0., 0., 0.]
+        gone = bool(r and r.hidden or f and f.hidden)
+        if part in ("object", "light") and o.get("rank", 0) > 0 and not o.get("lamp_model"):
+            gone = gone or o["rank"] > p.density * (r.density if r else 1)
+        if part == "object" and not p.show_objects and not o.get("lamp_model") or part == "object" and o.get("mirror") and not p.mirrors:
+            gone = True
+        o.hide_render = gone
+        top = part == "ceiling" or part == "lamps" or o.get("lamp_model")
+        o.hide_viewport = gone or bool(top and (p.open_top or r and r.open_top))
+        if part == "light":
+            src = o.parent if o.parent and o.parent.get("part_of") in ("object", "lamps") else None
+            g = src.liminal_thing if src else own
+            k = 2 ** (st + own.stops + (g.stops if src else 0) + context_stops()) * (1 if on and own.on and g.on else 0)
+            c = g.tint if g.tint_on else t
+            o["now"] = o["watts"] * k
+            if not o.get("flicker"):
+                o.data.energy = o["now"]
+            o.data.color = [a * b for a, b in zip(o["glow"], c or (1, 1, 1))]
+            if src:
+                o.hide_render = o.hide_viewport = src.hide_render
+    for o in members(root):
+        o.update_tag()
+
+
+def context_stops():
+    return bpy.context.scene.get("liminal_stops", 0.)
+
+
+def flicker(scene, seed, amount=1.):
+    """The three ways lamps fail in the game, written down as keyframes for the length of the scene."""
+    fps = scene.render.fps / scene.render.fps_base
+    a, b = scene.frame_start, scene.frame_end + 2
+    for n, ch in enumerate("abc"):
+        key = "liminal_flick_" + ch
+        r = random.Random(seed * 31 + n * 977)
+        t, level, keys = -r.random() * 3, 1., []
+        while a + t * fps <= b:
+            if level > .6:
+                level, hold = (.12 + .3 * r.random() if r.random() < .55 else .012), .04 + .1 * r.random()
+            else:
+                level, hold = 1., (.05 + .15 * r.random() if r.random() < .6 else 1.2 + 6 * r.random())
+            keys.append((a + t * fps, (level - 1) * amount))
+            t += hold
+        scene[key] = 0.
+        path = '["%s"]' % key
+        if scene.animation_data and scene.animation_data.action:
+            for bag in bags(scene.animation_data.action):
+                for fc in [f for f in bag.fcurves if f.data_path == path]:
+                    bag.fcurves.remove(fc)
+        if not amount:
+            continue
+        scene.keyframe_insert(path, frame=a)
+        fc = next(f for bag in bags(scene.animation_data.action) for f in bag.fcurves if f.data_path == path)
+        frames = {}
+        for f, v in keys:  # what a whole frame sees, so nothing falls between two of them
+            frames[max(a, math.floor(f))] = v
+        fc.keyframe_points.clear()
+        fc.keyframe_points.add(len(frames))
+        for q, (f, v) in zip(fc.keyframe_points, sorted(frames.items())):
+            q.co, q.interpolation = (f, v), "CONSTANT"
+        fc.update()
+
+
+def bags(action):
+    if hasattr(action, "layers"):
+        return [b for l in action.layers for s in l.strips for b in s.channelbags]
+    return [action]
+
+
+def setup_render(scene, samples=256):
+    scene.render.engine = "CYCLES"
+    c = scene.cycles
+    pr = bpy.context.preferences.addons.get("cycles")
+    if pr:
+        for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+            try:
+                pr.preferences.compute_device_type = kind
+                pr.preferences.get_devices()
+            except TypeError:
+                continue
+            if any(d.type == kind for d in pr.preferences.devices):
+                for d in pr.preferences.devices:
+                    d.use = d.type == kind
+                c.device = "GPU"
+                break
+    c.samples, c.use_adaptive_sampling, c.adaptive_threshold = samples, True, .02
+    c.use_denoising, c.denoiser = True, "OPENIMAGEDENOISE"
+    if hasattr(c, "denoising_use_gpu"):
+        c.denoising_use_gpu = True
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces, c.transmission_bounces, c.transparent_max_bounces = 12, 6, 8, 8, 32
+    c.sample_clamp_indirect = 8
+    c.caustics_reflective = c.caustics_refractive = False
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.exposure = 1.7
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("Dark")
+    w = scene.world
+    if w.node_tree:
+        for n in w.node_tree.nodes:
+            if n.type == "BACKGROUND":
+                n.inputs[1].default_value = 0
+    else:
+        w.color = (0, 0, 0)

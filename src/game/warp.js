@@ -1,7 +1,7 @@
 // Rooms that were remembered crooked. The plan stays straight; what is built from it is pushed out of shape by one smooth field that runs
 // through the whole floor: corridors bend, walls lean, floors rise and sink, ceilings sag. The field grows with how far a stretch has been
 // forgotten and with every floor further down, and it is nothing at all round stairs, pits, openings and tall halls, which must fit exactly.
-import { SIZE, U, special, isTwist, floorSeed, memoryOf, echo, wearAt, roomsOf, poolLevel, zoneAt, K } from './plan.js';
+import { hook, SIZE, U, special, isTwist, floorSeed, memoryOf, echo, wearAt, roomsOf, poolLevel, zoneAt, K } from './plan.js';
 export const NG=24, G=SIZE/NG, RISE=2.6; const W=NG+3, C=18; // nodes along a chunk, with one more row all round; numbers kept per node
 const lim=v=>Math.max(0,Math.min(1,v)), S=(a,b,v)=>{const t=lim((v-a)/(b-a));return t*t*(3-2*t)};
 const vn=(s,x,y,k)=>{const i=Math.floor(x),j=Math.floor(y),f=x-i,g=y-j,a=f*f*f*(f*(6*f-15)+10),b=g*g*g*(g*(6*g-15)+10),q=(p,r)=>U(s,i+p,j+r,k)*2-1;return(q(0,0)*(1-a)+q(1,0)*a)*(1-b)+(q(0,1)*(1-a)+q(1,1)*a)*b};
@@ -11,7 +11,7 @@ function stiff(base,f,x,y){ const k=base+'|'+f+'|'+x+'|'+y; let v=stiffMemo.get(
   if(!v){const X=x*K,Y=y*K;out:for(let g=0;g<3;g++)for(let j=y-5;j<=y+2;j++)for(let i=x-5;i<=x+2;i++)for(const R of roomsOf(base,f+g,i,j))if(R.lv&&R.lv>=g&&R.bb[0]<X+K+1&&R.bb[1]>X-1&&R.bb[2]<Y+K+1&&R.bb[3]>Y-1){v=true;break out}} stiffMemo.set(k,v); return v; }
 // How crooked the place is at the corner (i,j) between four chunks, 0 to 1
 export function corner(base,f,i,j){ const k=base+'|'+f+'|'+i+'|'+j; let v=cornMemo.get(k); if(v!==undefined)return v; if(cornMemo.size>20000)cornMemo.clear(); const n=echo(base,f),mem=memoryOf(floorSeed(base,f)); v=0;
-  if(n||Math.max(Math.abs(i-.5),Math.abs(j-.5))>2.6){ const e=wearAt(base,f,i*K,j*K)[1]; v=S(.30,1.15,.62*e+.045*n+.62*(U(mem,i>>1,j>>1,71)-.32)+.16*(U(mem,i,j,72)-.5)); if(v<.02)v=0; }
+  if(n||Math.max(Math.abs(i-.5),Math.abs(j-.5))>2.6){ const e=wearAt(base,f,i*K,j*K)[1]; v=S(.30,1.15,.62*e+.045*n+.62*(U(mem,i>>1,j>>1,71)-.32)+.16*(U(mem,i,j,72)-.5)); if(hook.warp!==undefined)v=Math.min(1.6,v*hook.warp+(hook.warp>1?(hook.warp-1)*.25:0)); if(v<.02)v=0; }
   if(v&&(stiff(base,f,i-1,j-1)||stiff(base,f,i,j-1)||stiff(base,f,i-1,j)||stiff(base,f,i,j)))v=0; cornMemo.set(k,v); return v; }
 export const straight=(base,f,x,y)=>!corner(base,f,x,y)&&!corner(base,f,x+1,y)&&!corner(base,f,x,y+1)&&!corner(base,f,x+1,y+1);
 // The field at a point of the plan (in metres): sideways, sideways at ceiling height on top of that, floor, ceiling

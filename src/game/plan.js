@@ -3,6 +3,8 @@
 // 1.22 m (two ceiling boards) whose cells are cut into four triangles, so walls run straight or at 45 degrees.
 // All of it is a pure function of the seed, so any piece can be worked out by itself.
 import { rng } from '../math.js'; import { pickTheme, themeOf } from './themes.js';
+// The Blender add-on builds pieces of the same place inside a volume of its own. What it wants to be different it hangs in here (addon/engine/gen.mjs); in the game this stays empty
+export const hook={};
 export const Q=1.22, K=12, SIZE=Q*K, H=2.6, FH=3;
 export function hash(...a){ let h=0x9e3779b9; for(const x of a){h=Math.imul(h^(x|0),0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16} return h>>>0; }
 export const U=(...a)=>hash(...a)/4294967296;
@@ -42,7 +44,8 @@ const tw0=(base,f,x,y)=>U(base,f,x,y,85)<.009;
 function twist(base,f,x,y){ if(!tw0(base,f,x,y)||poolLevel(base,f)||poolLevel(base,f-1)||Math.abs(x)<3&&Math.abs(y+.5)<4)return false; for(const j of[-1,0,1])if(j&&tw0(base,f,x,y+j)||tw0(base,f-1,x,y+j))return false; for(const j of[0,1])for(const g of[f,f-1])if(down(base,g,x,y+j)||pit(base,g,x,y+j))return false; return true; }
 export const isTwist=s=>s==='twist'||s==='twist2';
 export const PITS=[[3,3],[8,7]];
-export function special(base,f,x,y){ const k=base+'|'+f+'|'+x+'|'+y; let v=spMemo.get(k); if(v!==undefined)return v; if(spMemo.size>30000)spMemo.clear(); const sd=floorSeed(base,f),far=Math.max(Math.abs(x),Math.abs(y))>1; v=null;
+export function special(base,f,x,y){ const v=special0(base,f,x,y); return hook.special?hook.special(v,base,f,x,y):v; }
+function special0(base,f,x,y){ const k=base+'|'+f+'|'+x+'|'+y; let v=spMemo.get(k); if(v!==undefined)return v; if(spMemo.size>30000)spMemo.clear(); const sd=floorSeed(base,f),far=Math.max(Math.abs(x),Math.abs(y))>1; v=null;
   if(far&&plain(sd,x,y)){ if(down(base,f,x,y))v='down';else if(down(base,f-1,x,y))v='up'; else if(pit(base,f-1,x,y))v='land'; else if(pit(base,f,x,y))v='pits'; else if(twist(base,f,x,y))v='twist'; else if(twist(base,f,x,y-1))v='twist2'; else { const u=U(base,f,x,y,83); if(u>.992)v='loop'; else if(u>.988)v='show'; } }
   spMemo.set(k,v); return v; }
 
@@ -53,11 +56,12 @@ export function district(seed,i,j){ const k=seed+','+i+','+j; let v=dMemo.get(k)
 
 // How worn and how forgotten the place is at a point (in squares of the plan), both 0 to 1 and both without any hard edge
 const vn=(seed,x,y)=>{const i=Math.floor(x),j=Math.floor(y),f=x-i,g=y-j,a=f*f*(3-2*f),b=g*g*(3-2*g),q=(p,r)=>U(seed,i+p,j+r,55);return(q(0,0)*(1-a)+q(1,0)*a)*(1-b)+(q(0,1)*(1-a)+q(1,1)*a)*b};
-export function wearAt(base,fl,x,y){ const F=aboutFloor(floorSeed(base,fl)),seed=F.mem,deep=Math.min(.16,F.n*.018),i=x/K,j=y/K,a=Math.floor(i/DS),b=Math.floor(j/DS); let bd=1e9; for(let q=-1;q<=1;q++)for(let p=-1;p<=1;p++){const A=a+p,B=b+q,home=!A&&!B;bd=Math.min(bd,Math.hypot(i-.5-(home?0:(A+.2+.6*U(seed,A,B,31))*DS),j-.5-(home?0:(B+.2+.6*U(seed,A,B,32))*DS)))} const n=vn(seed,i/2.6,j/2.6)-.5,m=vn(seed+1,i/6,j/6); const S=(p,q,v)=>{const t=Math.max(0,Math.min(1,(v-p)/(q-p)));return t*t*(3-2*t)};
+export function wearAt(base,fl,x,y){ if(hook.wear)return hook.wear(wear0(base,fl,x,y),fl,x,y); return wear0(base,fl,x,y); }
+function wear0(base,fl,x,y){ const F=aboutFloor(floorSeed(base,fl)),seed=F.mem,deep=Math.min(.16,F.n*.018),i=x/K,j=y/K,a=Math.floor(i/DS),b=Math.floor(j/DS); let bd=1e9; for(let q=-1;q<=1;q++)for(let p=-1;p<=1;p++){const A=a+p,B=b+q,home=!A&&!B;bd=Math.min(bd,Math.hypot(i-.5-(home?0:(A+.2+.6*U(seed,A,B,31))*DS),j-.5-(home?0:(B+.2+.6*U(seed,A,B,32))*DS)))} const n=vn(seed,i/2.6,j/2.6)-.5,m=vn(seed+1,i/6,j/6); const S=(p,q,v)=>{const t=Math.max(0,Math.min(1,(v-p)/(q-p)));return t*t*(3-2*t)};
   bd+=Math.min(5,F.n*.42); const forget=S(5.6,10.5,bd+n*2.4),near=S(2,4,Math.hypot(i-.5,j-.5)+(fl?9:0)),dirt=Math.min(1,(.85*S(.70,.86,m)+.30*S(4.6,8.5,bd+n*3)+deep)*near); return[dirt,forget]; }
 
 // ---- shapes: unions of eight-sided boxes [x0,x1,y0,y1, x+y from,to, x-y from,to] ----
-const INF=1e7, rect=(x0,y0,x1,y1)=>[x0,x1,y0,y1,-INF,INF,-INF,INF];
+const INF=1e7, rect=(x0,y0,x1,y1)=>[x0,x1,y0,y1,-INF,INF,-INF,INF]; export{rect};
 const inOct=(o,x,y)=>x>o[0]&&x<o[1]&&y>o[2]&&y<o[3]&&x+y>o[4]&&x+y<o[5]&&x-y>o[6]&&x-y<o[7];
 const boxOf=o=>{ // the sides of its bounding box, with the slanted sides taken into account
   return[Math.max(o[0],(o[4]+o[6])/2,o[4]-o[3],o[6]+o[2]),Math.min(o[1],(o[5]+o[7])/2,o[5]-o[2],o[7]+o[3]),Math.max(o[2],(o[4]-o[7])/2,o[4]-o[1],o[0]-o[7]),Math.min(o[3],(o[5]-o[6])/2,o[5]-o[0],o[1]-o[6])] };
@@ -117,7 +121,7 @@ export function roomsOf(base,fl,i,j){ const key=base+'|'+fl+'|'+i+'|'+j; let out
   for(const R of out){ R.echo=F.n;R.at=F.at;R.w0=R.w; if(F.n&&!F.wet)R.w=Math.min(6,R.w+Math.floor(F.n*.5+U(R.id,89)*.9)); dress(R,base,fl,floorSeed(base,fl)); }
   rMemo.set(key,out); return out; }
 // What a room is made of: its zone, height, floor level and what stands in it
-function dress(R,base,fl,seed){ const cx=Math.floor((R.bb[0]+R.bb[1])/2/K),cy=Math.floor((R.bb[2]+R.bb[3])/2/K),Z=zoneAt(seed,cx,cy),v=R.v; R.z=Z.z===1?1:0;R.pat=Z.pat; R.lv??=0;
+export function dress(R,base,fl,seed){ const cx=Math.floor((R.bb[0]+R.bb[1])/2/K),cy=Math.floor((R.bb[2]+R.bb[3])/2/K),Z=zoneAt(seed,cx,cy),v=R.v; R.z=Z.z===1?1:0;R.pat=Z.pat; R.lv??=0;
   if(!R.z){ // near the edge of a stretch rooms already borrow the neighbour's floor, or its walls; and now and then one room is from somewhere else altogether
     if(Z.next!==Z.pat){const u=U(R.id,76);if(u<.36)R.mix=[Z.pat,Z.next,Z.pat];else if(u<.5)R.mix=[Z.next,Z.pat,Z.pat]}
     if((R.kind==='room'||R.kind==='small'||R.kind==='big')&&U(R.id,77)<.06+.006*Math.min(20,Math.abs(fl))&&Math.max(Math.abs(cx),Math.abs(cy))>1){R.pat=pickTheme(.35+.65*U(R.id,78),U(R.id,79),R.at??fl);R.mix=null}
@@ -125,7 +129,7 @@ function dress(R,base,fl,seed){ const cx=Math.floor((R.bb[0]+R.bb[1])/2/K),cy=Ma
     const n=R.echo||0; if(n>1&&Math.max(Math.abs(cx),Math.abs(cy))+n>3){ const s=U(R.id,97)*1.25,h=n*.075,p=[0,1,2].map(k=>R.mix?.[k]??R.pat),o=k=>pickTheme(.2+.8*U(R.id,98,k),U(R.id,99,k),(R.at||0)+9); let any=false; [0,1,2].forEach(k=>{if(s<Math.min(.8,h*[1,.62,.4][k])-.05){p[k]=o(U(R.id,100)<.5?0:k);any=true}}); if(any){R.mix=p;R.odd=true} } }
   // a hall that is two or three floors high fills the floors above it, so it can only come back every third floor. In between it is remembered with an ordinary ceiling
   if(R.lv&&R.echo){const o=U(R.id,88)<.6?0:R.id%3;if(((fl-o)%3+3)%3)R.lv=0}
-  if(R.lv){for(let f=1;f<=R.lv&&R.lv;f++)for(let y=Math.floor(R.bb[2]/K);y<=Math.floor(R.bb[3]/K)&&R.lv;y++)for(let x=Math.floor(R.bb[0]/K);x<=Math.floor(R.bb[1]/K);x++)if(special(base,fl-f,x,y)||poolLevel(base,fl-f)!==poolLevel(base,fl)||Math.max(Math.abs(x),Math.abs(y))<2){R.lv=f-1;break}}
+  if(R.lv){for(let f=1;f<=R.lv&&R.lv;f++)for(let y=Math.floor(R.bb[2]/K);y<=Math.floor(R.bb[3]/K)&&R.lv;y++)for(let x=Math.floor(R.bb[0]/K);x<=Math.floor(R.bb[1]/K);x++)if(special(base,fl-f,x,y)||poolLevel(base,fl-f)!==poolLevel(base,fl)||Math.max(Math.abs(x),Math.abs(y))<2){R.lv=f-1;break}} if(R.lv&&hook.tall)R.lv=hook.tall(R,fl);
   const low=R.kind==='hall'?.22:R.kind==='room'||R.kind==='small'?.16:.05; R.H=R.lv?TALL[R.lv]:R.z?H:v[1]<low?2.2:v[1]<low+.05?1.98+.2*v[2]:v[1]>.62&&fl>-99&&!poolLevel(base,fl-1)&&themeOf(R.pat).fam!==0?HIGH:H; R.fz=R.z?-.34:v[2]<.07&&R.kind!=='hall'?-.17:v[2]>.95&&R.kind!=='hall'&&R.H>2.5&&!R.lv?.17:0;
   if(R.H===HIGH)for(let y=Math.floor(R.bb[2]/K);y<=Math.floor(R.bb[3]/K);y++)for(let x=Math.floor(R.bb[0]/K);x<=Math.floor(R.bb[1]/K);x++)if(isTwist(special(base,fl-1,x,y)))R.H=H; // nor a higher ceiling under one
   if(R.fz<0&&!R.z)for(let y=Math.floor(R.bb[2]/K);y<=Math.floor(R.bb[3]/K);y++)for(let x=Math.floor(R.bb[0]/K);x<=Math.floor(R.bb[1]/K);x++)if(isTwist(special(base,fl+1,x,y)))R.fz=0; // no sunken floor over a turning hall
@@ -137,11 +141,11 @@ function dress(R,base,fl,seed){ const cx=Math.floor((R.bb[0]+R.bb[1])/2/K),cy=Ma
   { const u=(v[2]*733+v[5]*389)%1,g=(v[0]*617+v[3]*271)%1,g2=(v[1]*919+v[4]*157)%1,w=R.bb[1]-R.bb[0],d=R.bb[3]-R.bb[2],s=Math.min(w,d),p=R.kind==='vast'?.52:R.kind==='big'?.30:R.kind==='room'&&s>=6?.2:R.kind==='long'&&s>=5?.22:0;
     if(u<p&&!R.z&&R.H-R.fz>2.35&&Math.max(Math.abs(cx),Math.abs(cy))>1){ const T=themeOf(R.pat).n,like={'The Office':'cubicles','The Yellow Rooms':'tunnel,cubicles,forest,nested,zigzag,lowwalls,maze,pile,windows,ceiling','The Washrooms':'stalls','The Bookshop':'aisles','The Tunnels':'arches','The Station':'arches,stalls','The Lodge':'slats','The Den':'slats,lowwalls,ceiling','The Grand Hotel':'rotunda,arches,ceiling,pile','The Gallery':'zigzag,tunnel,nested','The School':'aisles,stalls,ceiling,windows','The Chapel':'arches,rotunda','The Lobby':'rotunda,slats,ceiling,windows','The Cold Store':'aisles','The Pale Rooms':'cubicles','The Sports Hall':'stalls,lowwalls','The Theatre':'rotunda,arches'}[T]?.split(','),all=['arches','cubicles','aisles','tunnel','stairsup','zigzag','rotunda','nested','forest','stalls','lowwalls','slats','maze','windows','ceiling','pile'],ok=k=>!(R.lv&&(k==='stairsup'||k==='tunnel'||k==='nested'))&&!((k==='nested'||k==='rotunda')&&s<9)&&!(k==='pile'&&s<7)&&!(k==='ceiling'&&R.lv)&&!((k==='cubicles'||k==='stairsup'||k==='stalls')&&(s<7||Math.max(w,d)<9))&&!((k==='slats'||k==='zigzag'||k==='aisles')&&Math.max(w,d)<7);
       const pick=q=>{const l=(like&&q<.62?like:all).filter(ok);return l.length?l[Math.floor(q*7919%1*l.length)]:null},a=pick(g),b=g2<(R.kind==='vast'?.45:.18)?pick((g2*13+.31)%1):null; R.made=a==='pile'?[a]:[a,b!==a&&b!=='pile'&&b].filter(Boolean); if(R.made.length)R.inner='none';else R.made=null } }
-  R.dark=v[5]<.05; R.dirt=v[5]>.965; }
+  R.dark=v[5]<.05; R.dirt=v[5]>.965; hook.room?.(R,base,fl); }
 // Which way a corridor or a hall of its own keeps closed
 // Is a point inside a thing that blocks the way, or closer to it than p? Things are boxes along the plan, or turned ones
 export function inBox(b,x,y,p=0){ if(b.length<6)return x>b[0]-p&&x<b[2]+p&&y>b[1]-p&&y<b[3]+p; const dx=x-b[7],dy=y-b[8]; return Math.abs(dx*b[5]+dy*b[6])<b[9]+p&&Math.abs(dy*b[5]-dx*b[6])<.08+p; }
-const flatRoom=(id,o)=>({id,k:0,kind:'open',w:0,v:[.5,.5,.5,.5,.5,.5],tw:.5,z:0,pat:0,lv:0,H,fz:0,inner:'none',gap:4,...o});
+export const flatRoom=(id,o)=>({id,k:0,kind:'open',w:0,v:[.5,.5,.5,.5,.5,.5],tw:.5,z:0,pat:0,lv:0,H,fz:0,inner:'none',gap:4,...o});
 // Rooms fixed to one chunk: the start, stairs, pits
 function fixedOf(base,fl,i,j,out){ const own=floorSeed(base,fl),{mem:seed,n,wet}=aboutFloor(own),X=i*K,Y=j*K,sp=special(base,fl,i,j),Z=zoneAt(own,i,j),R=rect(X,Y,X+K,Y+K),bb=[X,X+K,Y,Y+K]; 
   if(seed===base&&!wet&&!i&&!j)out.push(flatRoom(hash(seed,3),{echo:n,start:!n,w:Math.min(6,Math.floor(n*.6)),kind:'big',pr:8,O:[rect(-4,-3,15,13)],bb:[-4,15,-3,13],inner:'pillars',gap:5}));
@@ -153,10 +157,11 @@ export const M=12, W=K+2*M; // how far round a chunk its plan is worked out
 // Which room every triangle of the plan belongs to. Triangles of a cell: 0 south, 1 east, 2 north, 3 west
 const TC=[[.5,1/6],[5/6,.5],[.5,5/6],[1/6,.5]];
 export function planOf(base,fl,cx,cy){ const X0=cx*K-M,Y0=cy*K-M,X1=X0+W,Y1=Y0+W,R=[],hit=b=>b[0]<X1&&b[1]>X0&&b[2]<Y1&&b[3]>Y0;
-  for(let j=cy-5;j<=cy+1;j++)for(let i=cx-5;i<=cx+1;i++){for(const q of roomsOf(base,fl,i,j))if(hit(q.bb))R.push(q); for(let f=1;f<=2;f++)for(const q of roomsOf(base,fl+f,i,j))if(q.lv>=f&&hit(q.bb))R.push({...q,id:hash(q.id,f),pr:9+q.pr*.01,type:'void'});}
-  for(let j=cy-2;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++){const o=[];fixedOf(base,fl,i,j,o);R.push(...o)} if(Math.abs(cx)<4&&Math.abs(cy)<4&&!(Math.abs(cx)<2&&Math.abs(cy)<2)){const o=[];fixedOf(base,fl,0,0,o);R.push(...o.filter(q=>hit(q.bb)))}
+  for(let j=cy-5;j<=cy+1;j++)for(let i=cx-5;i<=cx+1;i++){for(const q of roomsOf(base,fl,i,j))if(hit(q.bb))R.push(q); for(let f=1;f<=2;f++)for(const q of roomsOf(base,fl+f,i,j))if(q.lv>=f&&hit(q.bb))R.push({...q,id:hash(q.id,f),pr:9+q.pr*.01,type:'void',of:q.id,below:f});}
+  for(let j=cy-2;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++){const o=[];fixedOf(base,fl,i,j,o);R.push(...o)} if(Math.abs(cx)<4&&Math.abs(cy)<4&&!(Math.abs(cx)<2&&Math.abs(cy)<2)){const o=[];fixedOf(base,fl,0,0,o);R.push(...o.filter(q=>hit(q.bb)))} if(hook.extra)R.push(...hook.extra(base,fl).filter(q=>hit(q.bb)));
   R.sort((a,b)=>b.pr-a.pr||a.id-b.id); const L=new Int16Array(W*W*4).fill(-1);
-  for(let n=0;n<R.length;n++)for(const o of R[n].O){ const b=boxOf(o),x0=Math.max(0,Math.floor(b[0])-X0),x1=Math.min(W,Math.ceil(b[1])-X0),y0=Math.max(0,Math.floor(b[2])-Y0),y1=Math.min(W,Math.ceil(b[3])-Y0); for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)for(let t=0;t<4;t++){const c=(y*W+x)*4+t;if(L[c]<0&&inOct(o,x+X0+TC[t][0],y+Y0+TC[t][1]))L[c]=n} }
+  for(let n=0;n<R.length;n++)for(const o of R[n].O){ const b=boxOf(o),x0=Math.max(0,Math.floor(b[0])-X0),x1=Math.min(W,Math.ceil(b[1])-X0),y0=Math.max(0,Math.floor(b[2])-Y0),y1=Math.min(W,Math.ceil(b[3])-Y0); for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)for(let t=0;t<4;t++){const c=(y*W+x)*4+t;if(L[c]<0&&(!hook.fits||hook.fits(R[n],fl,x+X0,y+Y0))&&inOct(o,x+X0+TC[t][0],y+Y0+TC[t][1]))L[c]=n} }
+  hook.cut?.(R,L,fl,X0,Y0,W);
   // slivers left over between rooms join the neighbour they share most of their edge with
   const nb=c=>{const t=c&3,k=c>>2,x=k%W,y=k/W|0,o=[(k<<2)+((t+1)&3),(k<<2)+((t+3)&3)];if(t===0&&y>0)o.push(((k-W)<<2)+2);if(t===2&&y<W-1)o.push(((k+W)<<2));if(t===1&&x<W-1)o.push(((k+1)<<2)+3);if(t===3&&x>0)o.push(((k-1)<<2)+1);return o};
   const seen=new Int32Array(L.length).fill(-1),small=[];let C=0;for(let s=0;s<L.length;s++){if(seen[s]>=0)continue;const q=[s];seen[s]=C;for(let a=0;a<q.length;a++)for(const e of nb(q[a]))if(seen[e]<0&&L[e]===L[s]){seen[e]=C;q.push(e)}if(q.length<16&&!R[L[s]]?.type)small.push([C,q]);C++}

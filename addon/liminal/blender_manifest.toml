@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+id = "liminal"
+version = "1.0.0"
+name = "Liminal"
+tagline = "Endless back rooms inside a box you shape"
+maintainer = "Liminal"
+type = "add-on"
+blender_version_min = "5.0.0"
+license = ["SPDX:GPL-3.0-or-later"]
+tags = ["Add Mesh", "Render", "Camera"]
+platforms = ["windows-x64"]
+
+[permissions]
+files = "Reads clips and writes renders where you ask it to"
+network = "Fetches the helper programs when you press the button for it"
