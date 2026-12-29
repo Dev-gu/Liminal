@@ -18,10 +18,15 @@ def data_path(*p):
     f = os.path.join(os.path.dirname(__file__), "data", *p)
     if not os.path.exists(f) and os.path.exists(f + ".xz"):  # packed tight for the download, unpacked the first time it is needed
         import lzma
-        with lzma.open(f + ".xz") as a, open(f + ".part", "wb") as b:
+        with lzma.open(f + ".xz") as a, open(mine := "%s.%d.part" % (f, os.getpid()), "wb") as b:
             while d := a.read(1 << 22):
                 b.write(d)
-        os.replace(f + ".part", f)
+        try:
+            os.replace(mine, f)
+        except PermissionError:  # another Blender was faster and is reading it
+            if not os.path.exists(f):
+                raise
+            os.remove(mine)
     return f
 
 

@@ -6,8 +6,13 @@ import tempfile
 import bpy
 import numpy as np
 
+from .volume import use_card
 
-def metered(scene, frames, target=.20):
+
+NORMAL = .8
+
+
+def metered(scene, frames, target=.25):
     """Renders a few tiny pictures and says how many stops each is away from being well exposed."""
     r, c = scene.render, scene.cycles
     keep = [(o, k, getattr(o, k)) for o, ks in ((r, ("resolution_x", "resolution_y", "resolution_percentage", "filepath", "use_compositing", "use_sequencer", "use_motion_blur", "use_persistent_data")), (c, ("samples", "use_adaptive_sampling")),
@@ -48,7 +53,9 @@ def metered(scene, frames, target=.20):
 
 def expose(scene, every=24):
     """One brightness for the whole shot, from a few tiny test pictures along the way."""
+    use_card(scene)
     F = sorted({round(v) for v in np.linspace(scene.frame_start, scene.frame_end, min(24, 1 + (scene.frame_end - scene.frame_start) // every))})
     e = float(np.median(metered(scene, F)))
+    e = NORMAL + (e - NORMAL) * .55  # a dark place may look dark
     scene.view_settings.exposure = e
     return e

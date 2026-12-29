@@ -5,16 +5,21 @@ Runs with Blender's own Python, in a process of its own, started by the button i
 Everything goes into that one folder. Each file comes from its own maker, at one fixed version, and is checked before it is used.
 Progress is written to <folder>/progress.json, which the add-on shows.
 """
-import hashlib, io, json, os, shutil, subprocess, sys, time, urllib.request, zipfile
+import hashlib, io, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request, zipfile
 
 HF = "https://huggingface.co/%s/resolve/%s/%s"
 MODELS = {  # name: (repository, version, {file: sha256 of the large ones or None}, licence)
     "matanyone2": ("PeiqingYang/MatAnyone2", "40c894a6f68d1f55c86ab0de838d89dc61587930", ["config.json", "model.safetensors"], "NTU S-Lab License 1.0, not for commercial use"),
+    "sam2matting": ("FudanCVL/SAM2Matting", "4315db9c60d27fde396b09765748a0ca6c97bed5", ["checkpoints/SAM2Matting-SAM2.1Base+.pt"], "CC BY-NC 4.0, not for commercial use"),
     "finder": ("IDEA-Research/grounding-dino-tiny", "a2bb814dd30d776dcf7e30523b00659f4f141c71", ["config.json", "model.safetensors", "preprocessor_config.json", "added_tokens.json", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json", "vocab.txt"], "Apache 2.0"),
     "outline": ("facebook/sam2.1-hiera-base-plus", "b7320756a13354e7530a63935656d35b2f91a290", ["config.json", "model.safetensors", "preprocessor_config.json", "processor_config.json", "video_preprocessor_config.json"], "Apache 2.0"),
     "depth": ("depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf", "d2fc6a93601aabb1139a3bf0ebfcb4e89c67817f", ["config.json", "model.safetensors", "preprocessor_config.json"], "see its page"),
 }
-CODE = ("https://codeload.github.com/pq-yang/MatAnyone2/zip/", "0079197acd6d16a741f71558809c06c586c579e0")
+NAMES = {"checkpoints/SAM2Matting-SAM2.1Base+.pt": "base_plus.pt"}  # kept under a shorter name
+CODE = [  # name, from, version, folder in it, folder here
+    ("MatAnyone 2", "https://codeload.github.com/pq-yang/MatAnyone2/zip/", "0079197acd6d16a741f71558809c06c586c579e0", "matanyone2", "code"),
+    ("SAM2Matting", "https://codeload.github.com/FudanCVL/SAM2Matting/zip/", "73dd721d77b56749248aefe5e8824d7f61b9d13c", "sam2", "code_sam2matting"),
+]
 TORCH = ["torch==2.11.0+cu128", "torchvision==0.26.0+cu128"]
 HELPERS = ["numpy<2.4", "pillow", "opencv-python-headless", "einops", "omegaconf>=2.3", "hydra-core>=1.3.2", "safetensors", "huggingface_hub", "transformers", "imageio", "tqdm", "scipy"]
 
@@ -110,19 +115,20 @@ def main(root):
         info = j.sums(repo, rev)
         for f in files:
             sha, size = info[f]
-            out = os.path.join(to, f)
+            out = os.path.join(to, NAMES.get(f, f))
             if not os.path.exists(out) or size and os.path.getsize(out) != size:
-                j.file(HF % (repo, rev, f), out, sha, size, "Fetching " + name + " " + f, .4 * i / len(names), .4 * (i + 1) / len(names))
-    code = os.path.join(root, "code")
-    if not os.path.exists(os.path.join(code, "matanyone2")):
-        j.say("Fetching the MatAnyone 2 program", .4, step="code")
-        with urllib.request.urlopen(CODE[0] + CODE[1], timeout=120) as r:
+                j.file(HF % (repo, rev, urllib.parse.quote(f)), out, sha, size, "Fetching " + name + " " + f, .4 * i / len(names), .4 * (i + 1) / len(names))
+    for name, url, rev, part, to in CODE:
+        code = os.path.join(root, to)
+        if os.path.exists(os.path.join(code, part)):
+            continue
+        j.say("Fetching the %s program" % name, .4, step="code")
+        with urllib.request.urlopen(url + rev, timeout=120) as r:
             z = zipfile.ZipFile(io.BytesIO(r.read()))
-        top = "MatAnyone2-" + CODE[1] + "/"
         base = os.path.realpath(code + ".new")
         for n in z.namelist():  # only the program itself and its licence
-            s = n[len(top):]
-            if n.endswith("/") or not (s.startswith("matanyone2/") or s in ("LICENSE.txt", "LICENSE", "README.md")):
+            s = n.partition("/")[2]
+            if n.endswith("/") or not (s.startswith(part + "/") or s in ("LICENSE.txt", "LICENSE", "README.md")):
                 continue
             out = os.path.realpath(os.path.join(base, s))
             if not out.startswith(base + os.sep):

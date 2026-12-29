@@ -227,16 +227,21 @@ def generate(ob, context):
         n.height = r["H"]
         for k, v in kept.get(r["id"], {}).items():
             setattr(n, k, v)
-    p.busy = False
     p.room = min(p.room, max(0, len(p.rooms) - 1))
+    kept = {f.level: {n: getattr(f, n) for n in FLOOR_KEEP} for f in p.floors}
     p.floors.clear()
     for lv in sorted({r.level for r in p.rooms}):
         f = p.floors.add()
         f.level, f.name = lv, "Floor %d" % lv
+        for k, v in kept.get(lv, {}).items():
+            setattr(f, k, v)
+    p.busy = False
+    p.floor = min(p.floor, max(0, len(p.floors) - 1))
     refresh(ob)
     return root, head
 
 
+FLOOR_KEEP = ("name", "stops", "lights_on", "dirt", "forgotten", "open_top", "hidden")
 ROOM_KEEP = ("theme", "wall", "floor", "ceiling", "use_height", "height", "age", "dark", "lamps", "built", "more", "stops", "dirt", "forgotten", "density", "tint", "tint_on", "lights_on", "open_top", "hidden")
 
 
@@ -248,6 +253,7 @@ def refresh(ob):
     p = ob.liminal
     rooms = {r.index: r for r in p.rooms}
     floors = {f.level: f for f in p.floors}
+    lid = min((f.level for f in p.floors if f.open_top), default=1 << 30)  # looking into this floor from above: whatever lies over it is in the way
     for o in members(root):
         part = o.get("part_of")
         if not part:
@@ -270,7 +276,7 @@ def refresh(ob):
             gone = True
         o.hide_render = gone
         top = part == "ceiling" or part == "lamps" or o.get("lamp_model")
-        o.hide_viewport = gone or bool(top and (p.open_top or r and r.open_top))
+        o.hide_viewport = gone or bool(top and (p.open_top or f and f.open_top or r and r.open_top)) or bool(r and r.level > lid)
         if part == "light":
             src = o.parent if o.parent and o.parent.get("part_of") in ("object", "lamps") else None
             g = src.liminal_thing if src else own
@@ -281,7 +287,8 @@ def refresh(ob):
                 o.data.energy = o["now"]
             o.data.color = [a * b for a, b in zip(o["glow"], c or (1, 1, 1))]
             if src:
-                o.hide_render = o.hide_viewport = src.hide_render
+                o.hide_render = src.hide_render
+                o.hide_viewport = src.hide_render or bool(r and r.level > lid)
     for o in members(root):
         o.update_tag()
 
@@ -331,10 +338,13 @@ def bags(action):
     return [action]
 
 
-def setup_render(scene, samples=256):
-    scene.render.engine = "CYCLES"
+def use_card(scene):
+    """Lets the graphics card do the rendering. Blender keeps that choice in its own settings, not in the file, so it is made again each time."""
     c = scene.cycles
     pr = bpy.context.preferences.addons.get("cycles")
+    if pr and pr.preferences.compute_device_type != "NONE" and any(d.use and d.type != "CPU" for d in pr.preferences.devices):
+        c.device = "GPU"
+        return
     if pr:
         for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
             try:
@@ -347,6 +357,12 @@ def setup_render(scene, samples=256):
                     d.use = d.type == kind
                 c.device = "GPU"
                 break
+
+
+def setup_render(scene, samples=256):
+    scene.render.engine = "CYCLES"
+    use_card(scene)
+    c = scene.cycles
     c.samples, c.use_adaptive_sampling, c.adaptive_threshold = samples, True, .02
     c.use_denoising, c.denoiser = True, "OPENIMAGEDENOISE"
     if hasattr(c, "denoising_use_gpu"):

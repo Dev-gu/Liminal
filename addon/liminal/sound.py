@@ -31,6 +31,16 @@ def convolve(x, h):
     return np.fft.irfft(np.fft.rfft(x, n) * np.fft.rfft(h, n), n)[:len(x)]
 
 
+def level(h):
+    """A steady tone finds the peaks and holes of an echo and would lean to one ear for good: the lamps' tones pass evenly instead."""
+    n = 1 << (len(h) * 2).bit_length()
+    H, f = np.fft.rfft(h, n), np.fft.rfftfreq(n, 1 / RATE)
+    for t, _ in HUM:
+        g = 1 / max(.05, abs(H[np.argmin(np.abs(f - t))]))
+        H *= 1 + (min(6, g) - 1) * np.exp(-((f - t) / 3) ** 2)
+    return np.fft.irfft(H, n)[:len(h)]
+
+
 def curve(scene, ch):
     from .volume import bags
     path = '["liminal_flick_%s"]' % ch
@@ -84,8 +94,9 @@ def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1,
             o, p = L[k], Vector(P[k])
             r = random.Random(o.name)
             ch = o.get("flicker")
-            loud = min(1.6, max(.35, (o["now"] / 25) ** .3)) * (1 if o.data.type == "AREA" else .55)
-            gl, gr, dl, dr, cl = [], [], [], [], []
+            loud = min(1.6, max(.35, (o["now"] / 25) ** .3)) * (1 if o.data.type == "AREA" else .55) * r.choice((.45, .6, .8, 1., 1.3, 2.))  # some hum louder than others
+            tone = [.45 + 1.1 * r.random() for _ in HUM]
+            gl, gr, hl, hr, dl, dr, cl = [], [], [], [], [], [], []
             for e, right, ahead in ears:
                 d = p - e
                 dist = max(.35, d.length)
@@ -95,9 +106,11 @@ def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1,
                 clear = .28 if hit[0] and not own else 1.
                 side = max(-1., min(1., u.dot(right)))
                 back = .82 + .18 * u.dot(ahead)
-                g = clear * back * loud / (dist + .4)
-                gl.append(g * (1 - .62 * max(0, side)))
-                gr.append(g * (1 - .62 * max(0, -side)))
+                g = clear * back * loud * 2 / (dist + .3) ** 1.6  # a little steeper than in the open, so the nearest ones can be told apart
+                gl.append(g * (1 - .45 * max(0, side)))  # the head is in the way of low notes a little, of high ones a lot
+                gr.append(g * (1 - .45 * max(0, -side)))
+                hl.append(1 - .7 * max(0, side))
+                hr.append(1 - .7 * max(0, -side))
                 th = math.asin(side)
                 dl.append((dist + EAR * (side + th * max(0, side))) / 343)
                 dr.append((dist - EAR * (side + th * min(0, side) * -1)) / 343)
@@ -108,14 +121,14 @@ def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1,
             fm, ph, det = flick.get(ch, 1.), [r.random() * 6.283 for _ in HUM], 1 + (r.random() - .5) * .0009
             am = 1 + .05 * np.sin(T / RATE * 6.283 * (.13 + r.random() * .3) + r.random() * 6)
             roll = int(r.random() * N)
-            for e, (g, d) in enumerate(((sm(gl), sm(dl)), (sm(gr), sm(dr)))):
+            for e, (g, d, far) in enumerate(((sm(gl), sm(dl), sm(hl)), (sm(gr), sm(dr), sm(hr)))):
                 t = T / RATE - d
                 s = np.zeros(N)
-                for (f, a), q in zip(HUM, ph):  # high notes do not come through walls
-                    s += a * np.sin(6.283185 * f * det * t + q) * (cl if f > 300 else 1) * (1 if f < 1000 else .6 + .4 * r.random())
+                for (f, a), q, c in zip(HUM, ph, tone):  # high notes do not come through walls
+                    s += a * c * np.sin(6.283185 * f * det * t + q) * (cl * far if f > 300 else 1)
                 s = np.tanh(s * 1.5) / 1.5
-                bz = np.interp(T - d * RATE, T, np.roll(noise, roll)) * np.maximum(0, np.sin(6.283185 * 120 * t)) ** 3 * cl
-                dry[e] += g * am * (s * (.25 + .75 * fm) + bz * (.10 + (.9 * np.abs(fm - 1) + .25 if ch else 0)))
+                bz = np.interp(T - d * RATE, T, np.roll(noise, roll)) * np.maximum(0, np.sin(6.283185 * 120 * t)) ** 3 * cl * far
+                dry[e] += g * am * (s * (.25 + .75 * fm) + bz * (.22 + (.9 * np.abs(fm - 1) + .25 if ch else 0)))
                 if ch:  # each time it catches again, a small tick
                     j = np.flatnonzero(np.diff((fm > .6).astype(np.int8)) > 0)
                     for x in j:
@@ -124,7 +137,7 @@ def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1,
             used += 1
             if tell:
                 tell(n / max(1, len(pick)))
-    mix = dry * .085 * hum
+    mix = dry * .13 * hum
     # air that moves somewhere far off, different in each ear, and what one feels more than hears
     a, b, c = (rng.standard_normal(N) for _ in range(3))
     breath = 1 + .25 * np.sin(T / RATE * 6.283 * .07 + 1)
@@ -145,7 +158,7 @@ def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1,
             h = .55 * filt(h, 120, 2600) + .45 * filt(h, 120, 900) * np.exp(-t / .5)
             for k in range(7):
                 h[int(RATE * (.006 + .034 * rng.random()))] += .5 * rng.choice((-1, 1)) * .8 ** k
-            h /= np.sqrt((h ** 2).sum())
+            h = level(h / np.sqrt((h ** 2).sum()))
             mix[e] += convolve(send[e] * .7 + send[1 - e] * .3, h) * .42 * echo
     peak = np.abs(mix).max()
     mix *= min(1., .89 / max(peak, 1e-6))

@@ -83,7 +83,8 @@ class Floor(PropertyGroup):
     lights_on: ON("Lamps on", True)
     dirt: F("Dirt", 0, -1, 1)
     forgotten: F("Faded", 0, -1, 1)
-    hidden: ON("Hide", False)
+    open_top: ON("Hide roof", False, "Takes the ceilings and lamps of this floor, and any floors above it, out of the 3D view, so you can look in from above. Press again to bring them back. Renders keep their roof")
+    hidden: ON("Hide floor", False, "Takes the whole floor away, in renders too")
 
 
 class Extra(PropertyGroup):
@@ -365,6 +366,15 @@ class LIMINAL_UL_rooms(UIList):
         r.prop(item, "hidden", text="", icon="HIDE_ON" if item.hidden else "HIDE_OFF", emboss=False)
 
 
+class LIMINAL_UL_floors(UIList):
+    def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
+        r = layout.row(align=True)
+        r.prop(item, "name", text="", emboss=False)
+        r.prop(item, "open_top", text="", icon="TRIA_UP_BAR", emboss=item.open_top)
+        r.prop(item, "lights_on", text="", icon="LIGHT", emboss=False)
+        r.prop(item, "hidden", text="", icon="HIDE_ON" if item.hidden else "HIDE_OFF", emboss=False)
+
+
 class LIMINAL_UL_plain(UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
         layout.prop(item, "name", text="", emboss=False)
@@ -439,11 +449,17 @@ class LIMINAL_PT_plan(NeedsVolume, Panel):
 
 class LIMINAL_PT_floors(NeedsVolume, Panel):
     bl_label = "Floors"
+    bl_options = set()
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
-        c.template_list("LIMINAL_UL_plain", "floors", p, "floors", p, "floor", rows=3)
+        c.template_list("LIMINAL_UL_floors", "floors", p, "floors", p, "floor", rows=3)
         if p.floor < len(p.floors):
+            f = p.floors[p.floor]
+            b = c.row()
+            b.scale_y = 1.4
+            b.use_property_split = False
+            b.prop(f, "open_top", text="Show roof" if f.open_top else "Hide roof", icon="TRIA_UP_BAR", toggle=True)
             for k in ("stops", "lights_on", "dirt", "forgotten", "hidden"):
                 c.prop(p.floors[p.floor], k)
 
@@ -507,7 +523,7 @@ class LIMINAL_PT_thing(Side, Panel):
 
 
 CLASSES = (Room, Floor, Extra, Volume, Thing, LIMINAL_OT_volume, LIMINAL_OT_use, LIMINAL_OT_generate, LIMINAL_OT_clear, LIMINAL_OT_flicker, LIMINAL_OT_extra, LIMINAL_OT_select, LIMINAL_OT_swap, LIMINAL_OT_add,
-           LIMINAL_UL_rooms, LIMINAL_UL_plain, LIMINAL_PT_main, LIMINAL_PT_whole, LIMINAL_PT_plan, LIMINAL_PT_floors, LIMINAL_PT_rooms, LIMINAL_PT_extra, LIMINAL_PT_thing)
+           LIMINAL_UL_rooms, LIMINAL_UL_floors, LIMINAL_UL_plain, LIMINAL_PT_main, LIMINAL_PT_whole, LIMINAL_PT_plan, LIMINAL_PT_floors, LIMINAL_PT_rooms, LIMINAL_PT_extra, LIMINAL_PT_thing)
 
 
 def register():

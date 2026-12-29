@@ -23,6 +23,9 @@ def find(path, into):
                 n = os.path.basename(i.filename)
                 if n.lower().endswith(VIDEO + (".hfcs",)) and not n.startswith("."):  # only these, and never outside the folder
                     os.makedirs(into, exist_ok=True)
+                    there = os.path.join(into, n)
+                    if os.path.exists(there) and os.path.getsize(there) == i.file_size:  # unpacked before
+                        continue
                     with z.open(i) as a, open(os.path.join(into, n), "wb") as b:
                         while chunk := a.read(1 << 20):
                             b.write(chunk)
@@ -98,8 +101,9 @@ def make_camera(track, scene, name="Clip"):
     scene.frame_start, scene.frame_end = 1, n
     base = bpy.data.objects.new(name + " place", None)
     base.empty_display_type, base.empty_display_size = "ARROWS", .6
-    cam = bpy.data.cameras.new(name)
-    ob = bpy.data.objects.new(name, cam)
+    cam = bpy.data.cameras.new(name + " camera")
+    cam.display_size = .4
+    ob = bpy.data.objects.new(name + " camera", cam)
     for o in (base, ob):
         scene.collection.objects.link(o)
     ob.parent = base
@@ -137,6 +141,29 @@ def curves(idb, path, V, start=1):
             fc.update()
 
 
+def roomy(scene, dg, T, people):
+    """Can everybody who was filmed stand there too? people: where the camera was and where they were, in the space of the shot."""
+    for eye, at in people:
+        a, b = T @ eye, T @ at
+        d = Vector((b.x, b.y, T.translation.z + 1)) - a
+        if d.length > .3 and scene.ray_cast(dg, a, d.normalized(), distance=d.length + .3)[0]:
+            return False
+        foot = T.translation.z
+        for h in (.25, 1.1):
+            p = Vector((b.x, b.y, foot + h))
+            if any(scene.ray_cast(dg, p, Vector((math.cos(k * .785), math.sin(k * .785), 0)), distance=.33)[0] for k in range(8)):
+                return False
+        h = scene.ray_cast(dg, Vector((b.x, b.y, foot + .5)), Vector((0, 0, -1)), distance=1.5)
+        if not h[0] or abs(h[1].z - foot) > .2:
+            return False
+    return True
+
+
+def filmed(base):
+    q = list(base.get("liminal_cast") or [])
+    return [(Vector(q[i:i + 3]), Vector(q[i + 3:i + 6])) for i in range(0, len(q), 6)]
+
+
 def settle(base, ob, scene, root, rooms, seed=0, tries=4000):
     """Finds a random spot in the rooms where the whole walk fits: nothing in the way of the camera, the floor where the floor was."""
     import random
@@ -153,7 +180,7 @@ def settle(base, ob, scene, root, rooms, seed=0, tries=4000):
     big = [q for q in rooms if q.area > 25 and q.kind not in ("void", "stairs", "twist") and q.height > 2.3] or list(rooms)
     if not big:
         raise ValueError("There are no rooms yet. Press Generate first.")
-    best, W = None, root.matrix_world.copy()
+    best, W, people = None, root.matrix_world.copy(), filmed(base)
     skip = [o for o in (o for o in members(root)) if o.get("part_of") == "light"]
     hidden = [(o, o.hide_viewport) for o in skip]
     floors = [o for o in members(root) if o.get("part_of") == "floor"]
@@ -193,6 +220,8 @@ def settle(base, ob, scene, root, rooms, seed=0, tries=4000):
             if near < .35:
                 break
         if near < .35:
+            continue
+        if people and not roomy(scene, dg, T, people):
             continue
         far, things = [], 0
         for v in look:

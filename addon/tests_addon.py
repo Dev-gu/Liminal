@@ -14,6 +14,10 @@ L=[o for o in M if o['part_of']=='light'];ok('lights hang on lamps',sum(o.parent
 bpy.context.view_layer.update();ok('inside the box',all(abs(o.matrix_world.translation.x)<14.8 and abs(o.matrix_world.translation.y)<14.8 and -.2<o.matrix_world.translation.z<6 for o in M))
 e=L[0].data.energy;p.stops=1;ok('light slider',abs(L[0].data.energy/e-2)<1e-3);r=p.rooms[[q.index for q in p.rooms].index(L[0]['room'])];r.stops=-1;ok('room light slider',abs(L[0].data.energy/e-1)<1e-3);r.lights_on=False;ok('room lamps off',L[0].data.energy==0);r.lights_on=True;p.stops=0;r.stops=0
 p.density=.4;n=sum(o.hide_render for o in M);p.density=1;ok('density',n>0 and sum(o.hide_render for o in M)==0,n)
+lev={r.index:r.level for r in p.rooms};top=lambda n:[o for o in M if lev.get(o.get('room'))==n and (o['part_of'] in('ceiling','lamps') or o.get('lamp_model'))];f1,f2=p.floors;f2.open_top=True
+ok('roof off, one floor',len(top(2))>0 and all(o.hide_viewport and not o.hide_render for o in top(2)) and not any(o.hide_viewport for o in top(1)),len(top(2)));ok('the rest stays',not any(o.hide_viewport for o in M if o not in top(2)))
+f1.open_top=True;ok('lower floor opens too',all(o.hide_viewport for o in M if lev.get(o.get('room'))==2) and all(o.hide_viewport for o in top(1)) and not any(o.hide_viewport for o in M if lev.get(o.get('room'))==1 and o not in top(1)) and not any(o.hide_render for o in M));f1.open_top=False
+bpy.ops.liminal.generate();root=volume.root_of(v);M=volume.members(root);ok('roof stays off after Generate',p.floors[1].open_top and all(o.hide_viewport for o in top(2)));p.floors[1].open_top=False;ok('roof back',not any(o.hide_viewport for o in M));L=[o for o in M if o['part_of']=='light'];r=p.rooms[[q.index for q in p.rooms].index(L[0]['room'])]
 F=[o for o in L if o['flicker']];s.frame_end=240;bpy.ops.liminal.flicker()
 if F:
     q=set()
