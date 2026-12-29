@@ -1,17 +1,35 @@
 """Liminal: endless back rooms inside a box you shape."""
+import os
+
 import bpy
 from bpy.app.handlers import persistent
 
-from . import film, flashlight, tools, ui, volume
+from . import film, flashlight, tools, ui, vfx, volume, world
 
-PARTS = (ui, tools, film, flashlight)
+PARTS = (ui, tools, film, flashlight, vfx)
 
 
 @persistent
 def opened(*_):
+    found_again()
     for s in bpy.data.scenes:
         if s.render.engine == "CYCLES" and any(o.type == "MESH" and o.liminal.is_volume for o in s.objects):
             volume.use_card(s)
+        film.stow(s.liminal_film, s)
+    for o in bpy.data.objects:  # files from an older version
+        if o.type == "LIGHT" and o.library is None and ("flicker" in o or o.name.startswith("Flashlight beam")):
+            world.short(o.data)
+
+
+def found_again():
+    """The pictures on walls and floors belong to the add-on. A file that was moved, or comes from another computer, no longer knows where they are."""
+    own = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+    for im in bpy.data.images:
+        p = im.filepath.replace("\\", "/")
+        if im.source == "FILE" and im.library is None and not im.packed_file and "/liminal/data/" in p and not os.path.exists(bpy.path.abspath(im.filepath)):
+            here = os.path.join(own, *p.split("/liminal/data/")[-1].split("/"))
+            if os.path.exists(here):
+                im.filepath = here
 
 
 def register():

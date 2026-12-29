@@ -1,0 +1,139 @@
+# How to use Liminal for Blender
+
+From a clip filmed with a phone to a finished video of you in the Backrooms, with one button. Everything can also be done step by step, and every room can be changed by hand.
+
+**Contents:** [What you need](#what-you-need) · [Install](#install) · [First video](#your-first-video) · [Step by step](#step-by-step) · [Rooms from your walk](#rooms-from-your-walk) · [Several clips](#several-clips-in-one-film) · [Rooms and light](#rooms-objects-and-light) · [Moving the shot](#moving-the-shot) · [Flashlight](#flashlight) · [Sound](#sound) · [VFX breakdown](#vfx-breakdown) · [Filming tips](#filming-tips) · [When something goes wrong](#when-something-goes-wrong) · [Licences](#licences)
+
+## What you need
+
+- Blender 5.0 or newer, also from Steam.
+- Windows and an NVIDIA graphics card with 12 GB of memory for cutting people out. Rooms alone work on any computer that runs Blender.
+- 15 GB of free disk space for the AI files.
+- The CamTrack AR app on your phone. It records the video together with the movement of the phone.
+
+## Install
+
+1. Download `liminal-blender.zip` from the [latest release](https://github.com/Dev-gu/Liminal/releases/latest). Do not unzip it.
+2. In Blender choose Edit, Preferences, Get Extensions. Click the arrow at the top right, then Install from Disk, and pick the zip.
+3. Move the mouse over the 3D view and press **N**. Open the tab **Liminal**.
+4. If you see *Get helper programs*, press it. It fetches Node.js, which runs the generator of the rooms.
+5. Press *Get AI files* once. They are 7.4 GB and are kept in the folder `LiminalAI` in your user folder. You only need them for cutting people out.
+
+![The panel Clip and video, with a clip in it](guide/panel.jpg)
+
+## Your first video
+
+1. Film with CamTrack AR and export the clip. The app makes a zip. Copy it to your computer and leave it zipped.
+2. Choose the kind of rooms in the list **Rooms**. *Classic Backrooms (yellow)* is the default.
+3. Drag the zip into the 3D view, or press **Clip to finished video** and pick it.
+4. Wait. The add-on builds the rooms, finds a place where your whole walk fits, cuts everybody out, makes the sound, sets the brightness and renders.
+
+The video is in a new folder beside the zip, called like the clip with *Backrooms* behind it.
+
+Blender opens its own render window. If it is closed by accident, the render goes on after three seconds. To really stop, switch off *Go on if it is stopped* first. *Go on* picks up where it stopped.
+
+## Step by step
+
+All buttons are in the panel **Clip and video**.
+
+| Button | What it does |
+| --- | --- |
+| Import CamTrack clip | Brings in the camera with its lens and frame rate |
+| Another spot | Looks for another place in the rooms where the walk fits |
+| Cut me out | Cuts out everybody in the clip, also when only a hand is in the picture |
+| Make the sound | Hum of the lamps, air, echo and the sound of your clip |
+| Set brightness | Sets the exposure to the rooms you are in |
+| Render video | Renders and joins the pictures and the sound |
+| Look through the clip's camera | Shows the shot in the 3D view |
+
+Settings worth knowing:
+
+- **Camera only, no people** takes just the camera movement. Nobody is cut out. The sound of your clip stays in the video. Set *Sound of the clip* to 0 if you do not want it.
+- **Pictures a second** set to 30 halves the render time of a clip filmed with 60.
+- **Render quality** is the number of rays for each pixel. 128 is clean. Try 32 for a test.
+- **Cutout detail**, **Sharpen** and **Even out light** need another press on *Cut me out*.
+- If you cut a clip out again after the video was rendered, press *Go on*. Only the pictures in which something changed are rendered again. The old ones are kept in the folder `pictures before`.
+- Every person has their own box with *Lit by the room*, *Brightness*, *Nearer or farther* and a button that hides them.
+
+Shadows need no setting. The add-on follows head, arms, hands, legs and feet of everybody and lets a body in the same pose throw the shadow, also where the picture cuts somebody off.
+
+## Rooms from your walk
+
+Switch on **Rooms from your walk** and the rooms are built around the way you walked:
+
+- A hall where you went straight on, a room where you turned or stood around.
+- A wall where you put the phone down at one. The add-on finds that wall when it cuts you out.
+- No wall, column or furniture in your way.
+
+*Another spot* builds other rooms around the same walk. Move the shot by hand and press *Generate*, and the rooms follow it. Everything else can be changed as usual, for one room or for all.
+
+![Rooms built around a walk. The red line is the walk, drawn in for this picture](guide/walk.jpg)
+
+## Several clips in one film
+
+1. Import the first clip.
+2. Press **Add the next clip**. It comes after the first one as a hard cut and starts where the first one ended, looking the same way.
+3. To start somewhere else, click the clip in the list and use *Move*, *Turn* or *Start at 3D cursor* in the panel **Move the shot**.
+
+The arrows change the order and the cross takes a clip out. If the phone was put down at a wall in the clip, the add-on looks for a wall like it in the rooms, and that counts more than starting where the last clip ended. You can also pick or drop several zips at once.
+
+## Rooms, objects and light
+
+1. Press **New volume** and stretch the box. A taller box gets more floors. *Use mesh* takes any closed mesh as the box.
+2. Press **Generate**. *Somewhere else* builds another part of the endless place.
+
+- **Whole volume**, **Floors** and **Rooms** have sliders for light, colour, dirt, how forgotten a place is, and how many objects there are.
+- **Hide roof** and **Hide walls** open a floor or a room so that you can look in. They can be hidden in the render as well.
+- **What gets generated** decides on the style, lamps, stairs, pits, bent rooms and more. Press *Generate* afterwards.
+- **Rooms of your own** puts a room of a certain size, shape and style where you want it.
+- Click an object to swap it for another, or to add one. What you moved by hand stays when you press *Generate* again, as long as *keep* is on.
+- **Flicker** writes the flickering of the lamps as animation.
+
+![Two floors with the roof hidden](guide/rooms.jpg)
+
+## Moving the shot
+
+The camera, the people and their shadows move as one. *Move* and *Turn* work with the mouse, *Start at 3D cursor* puts the start where you clicked. **Add selected** puts your own character, light or shadow catcher into the same group.
+
+## Flashlight
+
+**Add flashlight** gives the camera a beam. The flashlight itself is never seen. *Pull up* and *Put down* animate it from the picture shown now, and *Up* can be keyed by hand.
+
+## Sound
+
+The hum comes from where the lamps hang and moves as you turn. The panel **Sound** has sliders for hum, air, echo and the sound of the clip. After moving a shot the sound is made anew when you render.
+
+## VFX breakdown
+
+A video that shows how the film was made. The film keeps playing while a mask moves slowly through the rooms and uncovers one stage after the other: footage, camera track, cutout, plain gray rooms, lit rooms, final picture.
+
+- Switch off stages you do not want. The footage and the camera track show the place where you filmed.
+- **Mask moves** picks the way it goes. **Seconds for each stage** and **Of that the mask moves** set the speed.
+- **Every clip goes through the stages** (on) lets each clip of a film start with its footage. Switched off, the stages run once over the whole film.
+- **Film and breakdown in one video** also makes one file with the whole film first and the breakdown after it.
+
+![Cutout, gray rooms, light coming in, final picture](guide/vfx.jpg)
+
+## Filming tips
+
+- Good, even light and clothes that stand out from the background give the cleanest edges.
+- Keep hands and arms at least 20 cm from the lens.
+- Walk calmly. Very fast turns smear the picture, and what is smeared is hard to cut out.
+- Start with the floor and some furniture in the picture, so that the app finds its bearings.
+- Leave a little time before and after what you want to show.
+
+## When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| This walk goes through a wall here | Press *Another spot*, move the shot, make the box larger, or switch on *Rooms from your walk* |
+| Somebody looks too near or too far away | Use *Nearer or farther* in their box |
+| Somebody in the background should not be there | Hide them with the button in their box |
+| Too dark or too bright | Press *Set brightness*, or use *Exposure* |
+| Blender was closed while people were cut out | That work goes on by itself. Pick the same clip again and it is taken over |
+| The render was stopped | Press *Go on*. Finished pictures are kept |
+| Out of memory while cutting out | Close other programs and set *Cutout detail* to *Fast* |
+
+## Licences
+
+The add-on is GPL 3 or later. The AI models are not part of it and are fetched from their own sources. MatAnyone 2 (NTU S-Lab License 1.0) and SAM2Matting (CC BY-NC 4.0) are **not for commercial use**. SAM 3D Body is under Meta's SAM License. Grounding DINO and SAM 2.1 are Apache 2.0. Depth Anything V2 has its licence on its page.

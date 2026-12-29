@@ -239,6 +239,12 @@ def place(props, node, link, edits, objects, mirrors, root):
     return out
 
 
+def short(light):
+    """Blender draws a line forty metres long for the way a light shines. This makes the line short. It is only drawn, the light itself stays the same."""
+    if not light.use_custom_distance:
+        light.cutoff_distance = .3
+
+
 # Cycles gives an area light of P watts the brightness P / (pi x area) that a glowing surface would have, see tests_light.py
 def lamp(i, l, link, on, scene):
     a, b, c, e = Vector(l["a"]), Vector(l["b"]), Vector(l["c"]), l["e"]
@@ -258,7 +264,8 @@ def lamp(i, l, link, on, scene):
         x = b.normalized()
         M = Matrix((x, z.cross(x), z)).transposed().to_4x4()
         M.translation = a + b / 2 + c / 2 - z * .002
-    d.color = [v / peak for v in e]
+    short(d)
+    d.color = [v / peak * (g if l["mat"] in nodes.TUBES else 1) for v, g in zip(e, nodes.GREENISH)]
     ob = link(bpy.data.objects.new("Light", d), l["room"], "light", on)
     if on:  # moves with its lamp
         home = on.get("home")
@@ -267,6 +274,7 @@ def lamp(i, l, link, on, scene):
         ob.matrix_basis = M
     ob.visible_camera = ob.visible_glossy = ob.visible_transmission = False  # what one sees is the lamp's own glowing face
     ch = l["mat"][-1].lower() if l["mat"].startswith("flick") else ""
+    ob["down"] = not l["o"] and z.z > .7
     ob["flicker"], ob["watts"], ob["now"], ob["glow"] = ch, d.energy, d.energy, list(d.color)
     if ch:
         dr = d.driver_add("energy").driver

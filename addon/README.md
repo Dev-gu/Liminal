@@ -4,13 +4,27 @@ Endless back rooms inside a box you shape, with the same generator, materials an
 
 **Install:** download [`liminal-blender.zip`](../download/liminal-blender.zip) from this repository. In Blender 5: Edit, Preferences, Get Extensions, arrow at the top right, Install from Disk. The panel is in the 3D view: press N, tab Liminal.
 
-**Rooms:** New volume, stretch the box (taller gives more floors, any closed mesh works too), Generate. Light, dirt and objects have sliders for the whole box, each floor, each room and each object. Hide roof opens one floor in the 3D view so you can look in from above.
+**New here? [The full how-to guide](HOWTO.md) goes through everything step by step.**
+
+**Rooms:** New volume, stretch the box (taller gives more floors, any closed mesh works too), Generate. Light, dirt and objects have sliders for the whole box, each floor, each room and each object. Hide roof opens one floor in the 3D view so you can look in from above. *Light angle* says how wide ceiling lamps throw their light: narrower gives people and furniture clearer shadows, 180 is even light from everywhere.
 
 **Rooms:** the list above the video size says what the one button builds. The classic yellow Backrooms are the default; "As it comes" and every other style of the game are there too.
 
-**Shadows of people:** a clip only shows somebody's front, so the add-on gives them a back as thick as a body, and legs where the picture cuts them off, for the shadow alone. Whoever is filmed standing is stood up straight with their feet on the floor. Nothing to set.
+**Shadows of people:** a clip only shows somebody's front, so the add-on follows arms, hands, fingers, legs and feet of everybody in every picture and builds a body from them, for the shadow alone. It also puts right how far away somebody is, so feet stand on the floor and throw their shadow there, bent down or on their knees too. Nothing to set.
+
+**Edges and blur:** the outline gets as soft as the phone filmed it, and the colour of the place it was filmed in is taken out of the edge. The add-on also measures in the clip how long the shutter was open, so the rooms smear in a fast move exactly as much as the people do.
 
 **Move the shot:** the person, their shadow and the camera move and turn as one, so the walk starts where and in which direction you like. Add selected puts your own character, shadow catcher or camera into the same group.
+
+**Several clips in one film:** *Add the next clip* puts the next clip behind the last one with a hard cut. It starts where the last one ended, and you can put it anywhere else. If the phone lay still near a wall, the clip is put to a wall of the rooms by itself.
+
+**Rooms from your walk:** switch it on and the rooms are built round the way you really walked: halls where you went straight, open floor where you turned, and a wall where the phone was put down. Off by default.
+
+**Camera only:** no people, just the movement of the phone. The sound of the clip stays.
+
+**VFX pass:** a second video that shows the making of the first: the finished picture, and the stages behind it that sweep through the room one after the other. *Film and breakdown in one video* joins it to the film.
+
+**Look inside:** hide the roof of a floor or any side of the walls, only in the view or in the render too.
 
 **Several people in one clip:** everybody is followed on their own and stands in the rooms as their own 3D stand-in, whole people with their feet on the floor. Each has their own sliders and a button that hides them. The light on them is evened out over the clip.
 
@@ -18,6 +32,6 @@ Endless back rooms inside a box you shape, with the same generator, materials an
 
 **Clip to finished video:** pick the zip that the CamTrack AR app exports, or drag it from its folder straight into the 3D view. It does not need to be unzipped. Rooms, camera, cutout without a green screen, sound that comes from where the lamps hang and the video are made by themselves. The pictures come out clean, without grading or grain. Everything can also be done step by step. *Look through the clip's camera* shows the shot in the 3D view. If Blender is closed while people are being cut out, that work goes on; pick the same clip again and it is taken over. A render that was stopped goes on by itself after 3 seconds, unless *Go on if it is stopped* is off.
 
-The generator runs on Node.js and the cutout on free AI models. Two buttons fetch them from their own sources if they are missing: Node.js (nodejs.org), PyTorch (pytorch.org), Grounding DINO and SAM 2.1 (Apache 2.0), Depth Anything V2 (see its page), MatAnyone 2 (NTU S-Lab License 1.0, **not for commercial use**) and SAM2Matting (CC BY-NC 4.0, **not for commercial use**). None of them is part of this add-on. The cutout needs an NVIDIA card to be quick.
+The generator runs on Node.js and the cutout on free AI models. Two buttons fetch them from their own sources if they are missing: Node.js (nodejs.org), PyTorch (pytorch.org), Grounding DINO and SAM 2.1 (Apache 2.0), Depth Anything V2 (see its page), MatAnyone 2 (NTU S-Lab License 1.0, **not for commercial use**) SAM2Matting (CC BY-NC 4.0, **not for commercial use**) and SAM 3D Body by Meta (SAM License, in the [ONNX version by gok11](https://huggingface.co/gok11/sam-3d-body-onnx)). Together they take about 7.4 GB. None of them is part of this add-on. The cutout needs an NVIDIA card to be quick.
 
 Licence of the add-on: GPL 3 or later. How to read CamTrack AR files was learned from the importer FXhome published under the same licence.

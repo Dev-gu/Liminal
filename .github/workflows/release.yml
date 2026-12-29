@@ -1,0 +1,18 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the release with the add-on and its guide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp addon/HOWTO.md how-to-guide.md
+          sed -i "s#](guide/#](https://github.com/$GITHUB_REPOSITORY/raw/$GITHUB_REF_NAME/addon/guide/#g" how-to-guide.md
+          gh release create "$GITHUB_REF_NAME" --title "Liminal for Blender ${GITHUB_REF_NAME#v}" --notes-file how-to-guide.md download/liminal-blender.zip how-to-guide.md

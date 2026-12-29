@@ -53,10 +53,10 @@ def curve(scene, ch):
     return None
 
 
-def listen(scene, step=2):
+def listen(scene, a, b, cam, step=2):
     """Where the ears are, every other picture."""
-    cam, at, out = scene.camera, scene.frame_current, []
-    F = np.unique(np.r_[np.arange(scene.frame_start, scene.frame_end + 1, step), scene.frame_end])
+    at, out = scene.frame_current, []
+    F = np.unique(np.r_[np.arange(a, b + 1, step), b])
     for f in F:
         scene.frame_set(int(f))
         m = cam.matrix_world
@@ -65,12 +65,43 @@ def listen(scene, step=2):
     return F, out
 
 
-def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1, tell=None):
+def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1, tell=None, shots=None):
+    """shots: (first picture, last picture, camera, its clip or None) for each clip of a stack. Without it, the camera of the scene from start to end."""
     fps = scene.render.fps / scene.render.fps_base
-    N = int((scene.frame_end - scene.frame_start + 1) / fps * RATE)
+    shots = shots or [(scene.frame_start, scene.frame_end, scene.camera, clip)]
+    J = int(RATE * .012)  # at a hard cut one sound goes over into the next this quickly, so nothing clicks
+    first = shots[0][0]
+    mix, used = np.zeros((2, int((shots[-1][1] + 1 - first) / fps * RATE))), 0
+    for n, (a, b, cam, own) in enumerate(shots):
+        x, y = int((a - first) / fps * RATE), int((b + 1 - first) / fps * RATE)
+        more = J if n < len(shots) - 1 else 0
+        m, k = hear(scene, a, b, cam, y - x + more, hum, air, echo, own, clip_level, seed + n, tell)
+        if n:
+            m[:, :J] *= np.linspace(0, 1, J)
+        if more:
+            m[:, -J:] *= np.linspace(1, 0, J)
+        mix[:, x:x + m.shape[1]] += m[:, :mix.shape[1] - x]
+        used = max(used, k)
+    peak = np.abs(mix).max()
+    mix *= min(1., .89 / max(peak, 1e-6))
+    f = int(RATE * .03)
+    mix[:, :f] *= np.linspace(0, 1, f)
+    mix[:, -f:] *= np.linspace(1, 0, f)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes((mix.T * 32767).astype("<i2").tobytes())
+    return used
+
+
+def hear(scene, first, last, cam, N, hum, air, echo, clip, clip_level, seed, tell):
+    """What one camera hears from its first to its last picture, N samples of it, and how many lamps there were."""
+    fps = scene.render.fps / scene.render.fps_base
     rng = np.random.default_rng(seed)
-    F, ears = listen(scene)
-    tf = (F - scene.frame_start) / fps * RATE
+    F, ears = listen(scene, first, last, cam)
+    tf = (F - first) / fps * RATE
     T = np.arange(N, dtype=np.float64)
     L = [o for o in scene.objects if o.get("part_of") == "light" and o.get("now", 0) > 0 and not o.hide_render]
     P = np.array([o.matrix_world.translation for o in L]).reshape(-1, 3)
@@ -87,7 +118,7 @@ def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1,
         for ch in "abc":
             c = curve(scene, ch)
             if c:
-                v = np.array([1 + c.evaluate(f) for f in range(scene.frame_start, scene.frame_end + 2)])
+                v = np.array([1 + c.evaluate(f) for f in range(first, last + 2)])
                 k = np.minimum((T / RATE * fps).astype(int), len(v) - 1)
                 flick[ch] = np.convolve(v[k], np.ones(240) / 240, "same")
         for n, k in enumerate(pick):
@@ -102,7 +133,7 @@ def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1,
                 dist = max(.35, d.length)
                 u = d / d.length if d.length > 1e-4 else Vector((0, 0, 1))
                 hit = scene.ray_cast(dg, e, u, distance=max(.01, dist - .25))
-                own = hit[0] and (hit[4] == o.parent or hit[4].get("part_of") == "lamps" or hit[4].name.startswith("Person"))
+                own = hit[0] and (hit[4] == o.parent or hit[4].get("part_of") == "lamps" or hit[4].get("liminal_person"))
                 clear = .28 if hit[0] and not own else 1.
                 side = max(-1., min(1., u.dot(right)))
                 back = .82 + .18 * u.dot(ahead)
@@ -129,7 +160,7 @@ def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1,
                 s = np.tanh(s * 1.5) / 1.5
                 bz = np.interp(T - d * RATE, T, np.roll(noise, roll)) * np.maximum(0, np.sin(6.283185 * 120 * t)) ** 3 * cl * far
                 dry[e] += g * am * (s * (.25 + .75 * fm) + bz * (.22 + (.9 * np.abs(fm - 1) + .25 if ch else 0)))
-                if ch:  # each time it catches again, a small tick
+                if ch in flick:  # each time it catches again, a small tick
                     j = np.flatnonzero(np.diff((fm > .6).astype(np.int8)) > 0)
                     for x in j:
                         m = min(900, N - x)
@@ -160,18 +191,7 @@ def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1,
                 h[int(RATE * (.006 + .034 * rng.random()))] += .5 * rng.choice((-1, 1)) * .8 ** k
             h = level(h / np.sqrt((h ** 2).sum()))
             mix[e] += convolve(send[e] * .7 + send[1 - e] * .3, h) * .42 * echo
-    peak = np.abs(mix).max()
-    mix *= min(1., .89 / max(peak, 1e-6))
-    f = int(RATE * .03)
-    mix[:, :f] *= np.linspace(0, 1, f)
-    mix[:, -f:] *= np.linspace(1, 0, f)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with wave.open(path, "wb") as w:
-        w.setnchannels(2)
-        w.setsampwidth(2)
-        w.setframerate(RATE)
-        w.writeframes((mix.T * 32767).astype("<i2").tobytes())
-    return used
+    return mix, used
 
 
 def voice(path, N):

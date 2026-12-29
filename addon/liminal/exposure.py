@@ -9,10 +9,10 @@ import numpy as np
 from .volume import use_card
 
 
-NORMAL = .8
+NORMAL = 1.
 
 
-def metered(scene, frames, target=.25):
+def metered(scene, frames, target=.3):
     """Renders a few tiny pictures and says how many stops each is away from being well exposed."""
     r, c = scene.render, scene.cycles
     keep = [(o, k, getattr(o, k)) for o, ks in ((r, ("resolution_x", "resolution_y", "resolution_percentage", "filepath", "use_compositing", "use_sequencer", "use_motion_blur", "use_persistent_data")), (c, ("samples", "use_adaptive_sampling")),

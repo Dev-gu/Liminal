@@ -1,5 +1,6 @@
 """From a clip to a finished video: bring it in, cut the person out, find a spot, bake the sound, render, put it together."""
 import json
+import math
 import os
 import random
 import re
@@ -8,8 +9,9 @@ import sys
 import time
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
-from bpy.types import FileHandler, Operator, Panel, PropertyGroup
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
+from bpy.types import FileHandler, Operator, OperatorFileListElement, Panel, PropertyGroup
+from mathutils import Matrix, Vector
 
 from . import camtrack, exposure, person, sound, volume
 from .ui import THEMES, Op, Side, active_volume
@@ -37,7 +39,7 @@ def ai_ready():
     """Everything is there, also what newer versions of the add-on need."""
     try:
         with open(os.path.join(ai_folder(), "ready.json"), encoding="utf8") as f:
-            return "sam2matting" in json.load(f)
+            return {"sam2matting", "body"} <= set(json.load(f))
     except (OSError, ValueError):
         return False
 
@@ -57,7 +59,30 @@ def kinds():
     return KINDS or [("-1", "As it comes", "", 0), ("0", "Classic Backrooms (yellow)", "", 1)]
 
 
+class Shot(PropertyGroup):
+    """One clip of a stack, while another one is being worked on."""
+    clip: StringProperty()
+    folder: StringProperty()
+    video: StringProperty()
+    camera: PointerProperty(type=bpy.types.Object)
+    place: PointerProperty(type=bpy.types.Object)
+    person: PointerProperty(type=bpy.types.Object)
+    spot: IntProperty()
+    start: IntProperty(default=1)
+    length: IntProperty()
+    uid: IntProperty()
+    shutter: FloatProperty()
+
+
 class Film(PropertyGroup):
+    shots: CollectionProperty(type=Shot)
+    shot: IntProperty(update=lambda s, c: picked(s, c))
+    now: IntProperty()
+    start: IntProperty(default=1)
+    length: IntProperty()
+    uid: IntProperty()
+    shutter: FloatProperty()
+    only: BoolProperty(name="Camera only, no people", default=False, update=lambda s, c: shown(s.id_data), description="Takes only the camera movement from the clip. Nobody is cut out or shown. The sound of the clip stays")
     clip: StringProperty(name="Clip", subtype="FILE_PATH")
     folder: StringProperty(name="Folder", subtype="DIR_PATH", description="Where the cutout, the sound and the video go")
     video: StringProperty()
@@ -67,6 +92,7 @@ class Film(PropertyGroup):
     spot: IntProperty()
     kind: EnumProperty(name="Rooms", items=lambda s, c: kinds(), default=1, description="What the one button builds. Rooms that are already there stay as they are")
     rate: EnumProperty(name="Pictures a second", items=[("CLIP", "Like the clip", "Every picture of the recording"), ("30", "30", "Half as many to render if the phone recorded 60"), ("24", "24", "Like cinema")], default="CLIP", description="Used when a clip is imported")
+    along: BoolProperty(name="Rooms from your walk", default=False, update=lambda s, c: walked(s), description="Builds the rooms round the way you walked with the phone: halls where you went straight on, rooms where you turned or stood, and a wall where you put the phone down at one. The walk never goes through a wall. Everything about the rooms can still be changed")
     tall: EnumProperty(name="Video size", items=[("CLIP", "Like the clip", "The size of the recording"), ("1080", "1080 lines", "Same shape, 1080 lines"), ("720", "720 lines", "Same shape, 720 lines")], default="CLIP", description="Used when a clip is imported")
     keep_on: BoolProperty(name="Go on if it is stopped", default=True, description="If the render window is closed or Escape is pressed by accident, the video goes on after 3 seconds. Switch this off first to really stop")
     samples: IntProperty(name="Render quality", default=128, min=8, soft_max=1024, description="Rays per pixel")
@@ -203,33 +229,190 @@ def match(scene, video):
         w, h = round(w * int(f.tall) / h / 2) * 2, int(f.tall)
     r.resolution_x, r.resolution_y, r.resolution_percentage = w, h, 100
     r.pixel_aspect_x = r.pixel_aspect_y = 1
-    own = rate
     rate = rate if f.rate == "CLIP" or float(f.rate) > rate else float(f.rate)
     r.fps = max(1, round(rate))
     r.fps_base = r.fps / rate if abs(r.fps - rate) > .01 else 1
-    # the room smears as long as the pictures of the person do: one picture of the phone, or all that fall into a slower one
-    r.use_motion_blur, r.motion_blur_shutter = True, .9 if own / rate >= 2.3 else .9 * rate / own
+    r.use_motion_blur = True
 
 
-def bring(scene, path):
+OWN = ("clip", "folder", "video", "camera", "place", "person", "spot", "start", "length", "uid", "shutter")
+EXTRA = ("zoom", "settled")
+
+
+def reel(f):
+    """All clips of the film in order. The one being worked on is f itself, the others lie in f.shots."""
+    if len(f.shots):
+        return [f if i == f.now else q for i, q in enumerate(f.shots)]
+    return [f] if f.place else []
+
+
+def stow(f, scene=None):
+    """What is set for the clip being worked on goes back into its place in the row."""
+    if not len(f.shots) and f.place:  # from an older version, which knew one clip only
+        f.shots.add()
+        f.now = 0
+        f.start, f.length = 1, f.length or (scene or bpy.context.scene).frame_end
+    if f.now < len(f.shots):
+        copy(f, f.shots[f.now])
+        f.shots[f.now].name = os.path.splitext(os.path.basename(f.clip.rstrip("\\/")))[0] or "Clip"
+
+
+def copy(a, b):
+    for k in OWN:
+        setattr(b, k, getattr(a, k))
+    for k in EXTRA:
+        if k in a:
+            b[k] = a[k] if isinstance(a[k], (int, float)) else list(a[k])
+        elif k in b:
+            del b[k]
+
+
+def pick(f, i):
+    """Works on another clip of the row from here on."""
+    stow(f)
+    if 0 <= i < len(f.shots):
+        copy(f.shots[i], f)
+        f.now = i
+        if f.shot != i:
+            f.shot = i
+
+
+def picked(f, context):
+    if f.shot != f.now and f.shot < len(f.shots):
+        pick(f, f.shot)
+        if context.screen and not JOB_LAST.get("still"):
+            through(context.scene, True)
+            context.scene.frame_set(f.start)
+
+
+def cut_at(scene, k):
+    """The clip that runs at picture k."""
+    row = reel(scene.liminal_film)
+    return next((q for q in reversed(row) if q.camera and q.start <= k), row[0] if row else None)
+
+
+AWAY = -300.
+
+
+def stage(scene):
+    """Lays all clips one behind the other on the timeline, each a hard cut: the camera changes, and whoever belongs to another clip is out of the way."""
     f = scene.liminal_film
+    stow(f)
+    row, at = [q for q in reel(f) if q.camera], 1
+    if not row:
+        return
+    for q in row:
+        shift(q, at)
+        at += q.length
+    scene.frame_start, scene.frame_end = 1, at - 1
+    for m in [m for m in scene.timeline_markers if m.name.startswith("Liminal clip")]:
+        scene.timeline_markers.remove(m)
+    from .volume import bags
+    for n, q in enumerate(row):
+        a, b = q.start, q.start + q.length - 1
+        keys(q.camera, "delta_location", 2, [(a - 1, AWAY), (a - .5, 0.), (b + .5, AWAY)] if len(row) > 1 else [])
+        for o in cast(q)[0:]:
+            if o.get("liminal_body") and o.animation_data and o.animation_data.action:
+                for c in (c for g in bags(o.animation_data.action) for c in g.fcurves if c.data_path == "delta_location" and c.array_index == 2):
+                    for k in reversed([k for k in c.keyframe_points if not a <= k.co.x <= b]):
+                        c.keyframe_points.remove(k)
+                    for t in (a - 1, b + 1):
+                        c.keyframe_points.insert(t, -60.).interpolation = "CONSTANT"
+                    c.update()
+        if len(row) > 1:
+            scene.timeline_markers.new("Liminal clip %d" % (n + 1), frame=a).camera = q.camera
+    blur = [q.shutter or scene.render.motion_blur_shutter for q in row]
+    keys(scene, "render.motion_blur_shutter", -1, [(q.start - .5, b) for q, b in zip(row, blur)] if len(set(blur)) > 1 else [])
+    if len(set(blur)) == 1:
+        scene.render.motion_blur_shutter = blur[0]
+    through(scene, True)
+    stow(f)
+
+
+def keys(idb, path, index, points):
+    """Writes steps down as keyframes, in place of what was there."""
+    from .volume import bags
+    ad = idb.animation_data
+    if ad and ad.action:
+        for g in bags(ad.action):
+            for c in [c for c in g.fcurves if c.data_path == path and (index < 0 or c.array_index == index)]:
+                g.fcurves.remove(c)
+    if not points:
+        if path == "delta_location":
+            idb.delta_location[index] = 0
+        return
+    idb.keyframe_insert(path, index=index, frame=1)
+    c = next(c for g in bags(idb.animation_data.action) for c in g.fcurves if c.data_path == path and (index < 0 or c.array_index == index))
+    c.keyframe_points.clear()
+    for t, v in points:
+        c.keyframe_points.insert(t, v).interpolation = "CONSTANT"
+    c.update()
+
+
+def shift(q, start):
+    """The clip begins at this picture of the film."""
+    if q.start != start:
+        obs = {q.camera, *(q.place.children_recursive if q.place else ()), *cast(q)}
+        person.later([o for o in obs if o], start - q.start)
+        q.start = start
+
+
+def shown(scene):
+    """Nobody is in the film when only the camera counts, or when somebody was hidden by hand."""
+    f = scene.liminal_film
+    for q in reel(f):
+        who, rest = person.everyone(q.place)
+        for o in who:
+            o.hide_render = o.hide_viewport = f.only or bool(o.get("left_out"))
+        for b in rest:
+            b.hide_render = b.hide_viewport = b["liminal_body"].hide_render
+
+
+def bring(scene, path, stack=False):
+    """stack: goes on after the clips that are there. Otherwise a new film begins with this one."""
+    f = scene.liminal_film
+    stow(f)
     path = bpy.path.abspath(path)
     name = os.path.splitext(os.path.basename(path.rstrip("\\/")))[0]
     folder = os.path.join(os.path.dirname(path.rstrip("\\/")), name + " Backrooms")
     track, video = camtrack.find(path, os.path.join(folder, "clip"))
     t = camtrack.Track(track)
-    drop(f)
-    f.clip, f.folder, f.video = path, folder, video
-    match(scene, video)
-    f.place, f.camera = camtrack.make_camera(t, scene)
+    if stack and len(f.shots):
+        end = max(q.start + q.length for q in reel(f))
+    else:
+        for q in reel(f):
+            drop(q)
+        f.shots.clear()
+        end = 1
+    f.shots.add().uid = max((q.uid for q in f.shots), default=0) + 1
+    f.now = f.shot = len(f.shots) - 1
+    copy(f.shots[f.now], f)
+    f.clip, f.folder, f.video, f.start = path, folder, video, 1
+    if len(f.shots) == 1:
+        match(scene, video)
+    f.shutter = blur(scene, video)
+    f.place, f.camera = camtrack.make_camera(t, scene, "Clip" if len(f.shots) == 1 else "Clip %d" % len(f.shots))
+    f.length = scene.frame_end
     f["zoom"] = t.at(0)[2]
+    stage(scene)
     return t
+
+
+def blur(scene, video):
+    """The room smears as long as the pictures of the person do: one picture of the phone, or all that fall into a slower one."""
+    c = bpy.data.movieclips.load(video)
+    own = c.fps
+    bpy.data.movieclips.remove(c)
+    rate = scene.render.fps / scene.render.fps_base
+    return .9 if own / rate >= 2.3 else min(1., .9 * rate / own)
 
 
 def through(scene, always=False):
     """The clip is seen through its own camera. A click on another camera in the list of objects makes that one the scene's, also
     a hidden one like the camera every new Blender file starts with. A camera somebody added and can see is left alone."""
-    c, now = scene.liminal_film.camera, scene.camera
+    f, now = scene.liminal_film, scene.camera
+    q = cut_at(scene, scene.frame_current) if len(f.shots) > 1 else f
+    c = q.camera if q else None
     if c and c.name in scene.objects and c != now and (always or now is None or now.hide_viewport or now.hide_render):
         scene.camera = c
 
@@ -237,6 +420,9 @@ def through(scene, always=False):
 def look(context):
     """Every 3D view shows the shot, and its camera is selected."""
     s = context.scene
+    f = s.liminal_film
+    if len(f.shots) > 1 and not f.start <= s.frame_current < f.start + f.length:
+        s.frame_set(f.start)
     through(s, True)
     c = s.camera
     c.hide_viewport = False
@@ -302,12 +488,251 @@ def leave(o):
 
 
 def stands(f):
-    return [round(x, 4) for r in f.place.matrix_world for x in r] if f.place else []
+    """Where every clip stands and whether people are in it: what the sound depends on."""
+    return [float(f.only)] + [round(x, 4) for q in reel(f) if q.place for r in q.place.matrix_world for x in r]
 
 
 def moved(f):
     """Has the shot been moved since its sound was made?"""
-    return "heard" in f and f.place is not None and max((abs(a - b) for a, b in zip(f["heard"], stands(f))), default=0) > .01
+    if "heard" not in f or f.place is None:
+        return False
+    was, now = list(f["heard"]), stands(f)
+    return len(was) != len(now) or max((abs(a - b) for a, b in zip(was, now)), default=0) > .01
+
+
+def by_hand(f):
+    """Did somebody put this clip where it is? Then it stays there."""
+    return f.place is not None and ("settled" not in f or max(abs(a - b) for a, b in zip(f["settled"], [x for r in f.place.matrix_basis for x in r])) > .001)
+
+
+def walk(v):
+    """The way the camera takes through the rooms of this volume, for the generator, or None when the rooms do not depend on it. Metres round the middle of the volume."""
+    s = next((q for q in bpy.data.scenes if v.name in q.objects), bpy.context.scene)
+    f = s.liminal_film
+    if not f.along or active_volume(bpy.context) not in (v, None):
+        return None
+    stow(f)
+    bpy.context.view_layer.update()
+    I, out = Matrix.LocRotScale(v.matrix_world.translation, v.matrix_world.to_quaternion(), None).inverted(), {"lines": [], "sight": [], "walls": []}
+    flat = lambda p: [round(p.x, 3), round(p.y, 3)]
+    for q in reel(f):
+        if not q.camera or not q.place:
+            continue
+        T, line = I @ q.place.matrix_world, []
+        for k in range(q.start, q.start + max(1, q.length)):
+            p = flat(T @ camtrack.pose(q.camera, k)[0])
+            if not line or math.dist(p, line[-1]) > .2 or k == q.start + q.length - 1:
+                line.append(p)
+        out["lines"].append(line if len(line) > 1 else line * 2)
+        out["sight"] += [[flat(T @ a), flat(T @ b)] for a, b in camtrack.filmed(q.place)]
+        w = list(q.place.get("liminal_wall") or [])
+        if w:
+            e, _, end = wall_ends(q, w)
+            out["walls"].append([flat(T @ p) for p in e] + [end])
+    return out if out["lines"] else None
+
+
+def wall_ends(q, w):
+    """Both ends of the wall the phone was put down at, in the space of the shot, cut off where the walk goes through beside it. Which way it faces, and which end the walk goes round (0, 1 or None)."""
+    lay, n, off, lo, hi = Vector(w[:3]), Vector((w[3], w[4], 0)).normalized(), w[5], w[6], w[7]
+    side, path = Vector((-n.y, n.x, 0)), [camtrack.pose(q.camera, k)[0] - lay for k in range(q.start, q.start + q.length, 3)]
+    ends = []
+    for a, b in zip(path, path[1:]):
+        x, y = a.dot(n) + off, b.dot(n) + off
+        if x * y < 0:
+            ends.append(a.lerp(b, x / (x - y)).dot(side))
+    left, right = max((s for s in ends if s < 0), default=None), min((s for s in ends if s > 0), default=None)
+    lo, hi = lo if left is None else max(lo, left + .25), hi if right is None else min(hi, right - .25)
+    if right is not None and (left is None or right < -left):
+        turn = 1
+    else:
+        turn = None if left is None else 0
+    foot, way = lay - n * off, [p for p in (q + lay for q in path) if (p - lay).length > .6]
+    near = lambda s: min(((p - foot - side * s).xy.length for p in way), default=9)
+    while hi > .05 and near(hi) < .4:
+        hi -= .05
+    while lo < -.05 and near(lo) < .4:
+        lo += .05
+    return [foot + side * s for s in (min(lo, -.05), max(hi, .05))], n, turn
+
+
+def walked(f):
+    """The setting was switched."""
+    if f.along and f.camera and not bpy.app.background:
+        name = f.id_data.name
+
+        def go():
+            if bpy.data.scenes[name].liminal_film.along and active_volume(bpy.context):
+                try:
+                    along(bpy.context)
+                except (RuntimeError, ValueError) as e:
+                    JOB_LAST["text"] = str(e)
+        bpy.app.timers.register(go, first_interval=.1)
+
+
+STEP, HALF = volume.Q, .08  # the lattice walls stand on, and half of a wall
+
+
+def along(context, again=False):
+    """Puts the walk straight into the box, makes the box large enough and builds the rooms round it. Clips somebody put anywhere by hand stay there, and the rooms come to them."""
+    s = context.scene
+    f, v = s.liminal_film, active_volume(context)
+    if v is None:
+        raise RuntimeError("There are no rooms yet. Press Generate first.")
+    stow(f)
+    now = f.now
+    if again:
+        v.liminal.place = (random.randrange(-9000, 9000), random.randrange(-9000, 9000))
+    context.view_layer.update()
+    B = Matrix.LocRotScale(v.matrix_world.translation, v.matrix_world.to_quaternion(), None)
+    corners = [v.matrix_world @ Vector(c) for c in v.bound_box]
+    B.translation = B.translation + B.to_3x3() @ Vector((0, 0, min((B.inverted() @ c).z for c in corners)))
+    I = B.inverted()
+    for i in range(len(f.shots)):
+        pick(f, i)
+        if "settled" in f and by_hand(f):
+            continue
+        path = [camtrack.pose(f.camera, k)[0] for k in range(f.start, f.start + f.length, 3)]
+        if i == 0:
+            c = sum((abs(d := complex(b.x - a.x, b.y - a.y)) * (d / abs(d)) ** 4 for a, b in zip(path, path[1:]) if math.hypot(b.x - a.x, b.y - a.y) > 1e-4), 0j)
+            T = Matrix.Rotation(-math.atan2(c.imag, c.real) / 4, 4, "Z")  # most of the way runs along the walls
+            P = [T @ p for p in path]
+            T = Matrix.Translation([-(min(p[k] for p in P) + max(p[k] for p in P)) / 2 for k in (0, 1)] + [0]) @ T
+        else:
+            q = f.shots[i - 1]
+            context.view_layer.update()
+            T = I @ camtrack.after((q.place, q.camera), q.start + q.length - 1, f.place, f.camera, f.start)
+            T.translation.z = 0
+        w = list(f.place.get("liminal_wall") or [])
+        if w:  # the wall has to stand where walls can stand: turned to the nearest one, and moved less than a step
+            (a, b), n, end = wall_ends(f, w)
+            m, start = T.to_3x3() @ n, T @ path[0]
+            turn = math.atan2(m.y, m.x)
+            turn = round(turn / (math.pi / 2)) * math.pi / 2 - turn
+            T = Matrix.Translation(start) @ Matrix.Rotation(turn, 4, "Z") @ Matrix.Translation(-start) @ T
+            m, (a, b) = T.to_3x3() @ n, (T @ a, T @ b)
+            x = 0 if abs(m.x) > .5 else 1
+            line = a[x] - HALF * m[x]
+            d = Vector((0, 0, 0))
+            d[x] = round(line / STEP) * STEP - line
+            if end is not None:  # and it ends where the real one did, the walk goes round it
+                e = (a, b)[end]
+                d[1 - x] = round(e[1 - x] / STEP) * STEP - e[1 - x]
+            T = Matrix.Translation(d) @ T
+        f.place.matrix_world = B @ T
+        context.view_layer.update()
+        note_place(f)
+        stow(f)
+    pick(f, now)
+    V = v.matrix_world.inverted()
+    P = [V @ (q.place.matrix_world @ camtrack.pose(q.camera, k)[0]) for q in reel(f) for k in range(q.start, q.start + q.length, 5)]
+    step = 2 * 14.64
+    for i in (0, 1):
+        want = (max(abs(p[i]) for p in P) * abs(v.scale[i]) + 7) * 2
+        if want > abs(v.scale[i]):
+            v.scale[i] = math.ceil(want / step) * step
+    context.view_layer.update()
+    volume.generate(v, context)
+    volume.flicker(s, v.liminal.seed, v.liminal.flicker)
+    context.view_layer.update()
+    return ""
+
+
+def note_place(f):
+    f["settled"] = [round(x, 4) for r in f.place.matrix_basis for x in r]
+
+
+def cleared(scene, v, root):
+    """Nobody of the film and no box is in the way while a walk is tried out, and everything that is only hidden from view is there."""
+    f = scene.liminal_film
+    hide = {o for q in reel(f) for o in (*cast(q), *(q.camera.children_recursive if q.camera else ()))} | {v}
+    was = [(o, o.hide_viewport) for o in hide if o] + [(o, o.hide_viewport) for o in volume.members(root) if o.hide_viewport and not o.get("out") and not o.get("cutaway")]
+    for n, (o, _) in enumerate(was):
+        o.hide_viewport = o in hide
+    return was
+
+
+def goes_on(context):
+    """The clip being worked on starts where the one before it ended, looking the same way. The rooms grow until the walk fits into them.
+    Returns what had to be changed, in words, or an empty text."""
+    s = context.scene
+    f = s.liminal_film
+    stow(f)
+    if f.now == 0:
+        raise ValueError("The first clip has none before it")
+    if f.along and active_volume(context):
+        note_place(f)  # asked for: it need not stay where it is
+        return along(context)
+    q, v = f.shots[f.now - 1], active_volume(context)
+    context.view_layer.update()
+    T = camtrack.after((q.place, q.camera), q.start + q.length - 1, f.place, f.camera, f.start)
+    f.place.matrix_world = T
+    said = ""
+    root = volume.root_of(v) if v else None
+    if root:
+        path = [T @ camtrack.pose(f.camera, k)[0] for k in range(f.start, f.start + f.length, 5)]
+        if grow(v, context, path):
+            said, root = "The rooms reach further now", volume.root_of(v)
+        was = cleared(s, v, root)
+        try:
+            with volume.whole(root):
+                last = f.start + f.length - 1
+                wall = list(f.place.get("liminal_wall") or [])
+                M = camtrack.against(f.place, f.camera, s, root, wall, f.spot, f.start, last, T @ camtrack.pose(f.camera, f.start)[0]) if wall else None
+                got = None if M else camtrack.go_on(T, f.place, f.camera, s, f.start, last)
+        finally:
+            for o, h in was:
+                o.hide_viewport = h
+        if M:
+            f.place.matrix_world = M
+            said = "Put at a wall like the one the phone lay at"
+        elif got:
+            f.place.matrix_world = got[0]
+            if got[1] or got[2]:
+                said = "Moved %.1f m and turned %d degrees so that the walk fits" % (got[1], abs(got[2]))
+        else:
+            said = "This walk goes through a wall here. Move or turn it, or press Another spot"
+    context.view_layer.update()
+    note_place(f)
+    stow(f)
+    return said
+
+
+def grow(v, context, path, room=4.):
+    """Makes the box of rooms larger, the same way to all sides, until this walk lies in it. The rooms that are there stay the same ones. True if it had to."""
+    I = v.matrix_world.inverted()
+    P = [I @ p for p in path]
+    want = [max(abs(q[i]) for q in P) + room / abs(v.scale[i]) for i in (0, 1)]
+    if max(want) <= .5 or max(abs(q[i]) for q in P for i in (0, 1)) < .5 - 1. / max(abs(v.scale[0]), abs(v.scale[1])):
+        return False
+    was = v.scale.copy()
+    for i in (0, 1):
+        if want[i] > .5:
+            step = 2 * 14.64
+            v.scale[i] = was[i] + math.ceil((was[i] * want[i] * 2 - was[i]) / step) * step
+    context.view_layer.update()
+    try:
+        volume.generate(v, context)
+    except ValueError:
+        v.scale = was
+        context.view_layer.update()
+        volume.generate(v, context)
+        return False
+    return True
+
+
+def line_up(context):
+    """The first clip has moved: those after it that nobody put anywhere by hand follow it."""
+    f, said = context.scene.liminal_film, ""
+    if f.along:
+        return said  # they were all put in their places together
+    now = f.now
+    for i in range(1, len(f.shots)):
+        pick(f, i)
+        if not by_hand(f):
+            said = goes_on(context) or said
+    pick(f, now)
+    return said
 
 
 def settle(context, again=False, check=False):
@@ -316,47 +741,101 @@ def settle(context, again=False, check=False):
     root = volume.root_of(v) if v else None
     if not root:
         raise RuntimeError("There are no rooms yet. Press Generate first.")
+    if f.along:
+        if not check:
+            note_place(f)
+        return along(context, again)
     if again:
         f.spot += 1
-    hide = [(o, o.hide_viewport) for o in (*cast(f), *(f.camera.children_recursive if f.camera else ()), v) if o]
-    tops = [(o, o.hide_viewport) for o in volume.members(root) if o.hide_viewport and not o.hide_render]
-    for o, _ in hide:
-        o.hide_viewport = True
-    for o, _ in tops:  # what only the view hides is still in the way
-        o.hide_viewport = False
-    context.view_layer.update()
+    was = cleared(context.scene, v, root)
     try:
-        if check and camtrack.roomy(context.scene, context.evaluated_depsgraph_get(), f.place.matrix_world.copy(), camtrack.filmed(f.place)):
-            return None
-        got = camtrack.settle(f.place, f.camera, context.scene, root, v.liminal.rooms, f.spot)
-        f["settled"] = [round(x, 4) for r in f.place.matrix_basis for x in r]
-        return got
+        with volume.whole(root):
+            if check and camtrack.roomy(context.scene, context.evaluated_depsgraph_get(), f.place.matrix_world.copy(), camtrack.filmed(f.place)):
+                return None
+            got = camtrack.settle(f.place, f.camera, context.scene, root, v.liminal.rooms, f.spot, first=f.start, last=f.start + max(1, f.length) - 1)
+            note_place(f)
+            return got
     finally:
-        for o, h in hide + tops:
+        for o, h in was:
             o.hide_viewport = h
+
+
+def same_blur(scene, f, folder):
+    """The rooms smear exactly as long as the phone's own shutter was open, which was measured in the clip."""
+    try:
+        with open(os.path.join(folder, "clip.json"), encoding="utf8") as t:
+            i = json.load(t)
+        own, open_ = i["source"], i["shutter"]
+    except (OSError, KeyError, ValueError):
+        return
+    if open_:
+        r = scene.render
+        n = own / (r.fps / r.fps_base)
+        f.shutter = min(1, (2 * int(n * .45) + open_) / n)  # and all pictures of a faster clip that fall into one of the video
 
 
 def cut(scene, after=None):
     f = scene.liminal_film
     if not ai_ready():
         raise RuntimeError("The AI files are not there yet. Press Get AI files first.")
-    out, name = os.path.join(f.folder, "cutout"), scene.name
+    stow(f)
+    out, name, uid = os.path.join(f.folder, "cutout"), scene.name, f.uid
 
     def done():
         s = bpy.data.scenes[name]
         g = s.liminal_film
+        seen, me = g.now, next((i for i, q in enumerate(reel(g)) if q.uid == uid), None)
+        if me is None:
+            return  # taken out of the film in the meantime
+        pick(g, me)
         for o in cast(g):
             bpy.data.objects.remove(o)
-        g.person = (person.add(out, s, g.camera) or [None])[0]
-        if g.person and "settled" in g and max(abs(a - b) for a, b in zip(g["settled"], [x for r in g.place.matrix_basis for x in r])) < .001:  # not where somebody put it by hand
+        at = g.start
+        shift(g, 1)
+        g.person = (person.add(out, s, g.camera, "Person" if me == 0 else "Clip %d person" % (me + 1)) or [None])[0]
+        shift(g, at)
+        same_blur(s, g, out)
+        stage(s)
+        shown(s)
+        outdated(s, g, out)
+        if g.person and not by_hand(g):
             try:
-                settle(bpy.context, check=True)
+                if me:
+                    goes_on(bpy.context)
+                else:
+                    settle(bpy.context, check=True)
+                    line_up(bpy.context)
             except (RuntimeError, ValueError) as e:
                 print("Liminal:", e)
+        pick(g, seen)
         if after:
             after()
     fps = scene.render.fps / scene.render.fps_base
-    begin("cutout", [os.path.join(HERE, "ai", "cutout.py"), ai_folder(), f.video, out, str(fps), f.sharp, "%.5f" % f.get("zoom", .75), "%.3f" % f.even, "%.3f" % f.crisp], out, done, (os.path.join(HERE, "ai", "cutout.py"), f.video))
+    os.makedirs(out, exist_ok=True)
+    person.way(f.camera, f.start, max(1, f.length), os.path.join(out, "camera.json"))
+    begin("cutout", [os.path.join(HERE, "ai", "cutout.py"), ai_folder(), f.video, out, str(fps), f.sharp, "%.5f" % f.get("zoom", .75), "%.3f" % f.even, "%.3f" % f.crisp], out, done, (os.path.join(HERE, "ai", "cutout.py"), os.path.join(HERE, "ai", "pose.py"), f.video))
+
+
+def outdated(scene, f, out):
+    """Pictures of the video that show the cutout as it was before are put aside, so Go on renders those and no others again."""
+    p = os.path.join(out, "clip.json")
+    stamp = str(os.path.getmtime(p)) if os.path.exists(p) else ""
+    if f.get("outdated") == stamp:
+        return 0  # this cutout was looked at already, the pictures are from after it
+    f["outdated"], d, n = stamp, os.path.join(out_folder(scene), "pictures"), 0
+    for k in note(p).get("again") or ():
+        p = os.path.join(d, "%04d.png" % (f.start + k - 1))
+        if k <= f.length and os.path.exists(p):
+            os.makedirs(d + " before", exist_ok=True)
+            os.replace(p, os.path.join(d + " before", os.path.basename(p)))
+            n += 1
+        for q in ("body/%04d.png", "where/%04d.exr"):  # the breakdown makes those of the people again too
+            p = os.path.join(out_folder(scene), "vfx", q % (f.start + k - 1))
+            if k <= f.length and os.path.exists(p):
+                os.remove(p)
+    if n:
+        JOB_LAST["text"] = "%d pictures of the video changed. Go on renders only those" % n
+    return n
 
 
 def bake(scene):
@@ -364,7 +843,11 @@ def bake(scene):
     through(scene)
     folder = f.folder or bpy.path.abspath("//") or bpy.app.tempdir
     p = os.path.join(bpy.path.abspath(folder), "backrooms_%d.wav" % int(time.time()))
-    n = sound.bake(scene, p, f.hum, f.air, f.echo, f.video if f.own else None, f.own, f.spot + 1)
+    stow(f)
+    row = [q for q in reel(f) if q.camera]
+    voice = lambda q: q.video if f.own else None  # also when only the camera counts
+    shots = [(q.start, min(scene.frame_end, q.start + q.length - 1), q.camera, voice(q)) for q in row if q.start <= scene.frame_end] if len(row) > 1 else None
+    n = sound.bake(scene, p, f.hum, f.air, f.echo, voice(f), f.own, f.spot + 1, shots=shots)
     old = [s.sound.filepath for s in (scene.sequence_editor.strips if scene.sequence_editor else []) if s.name.startswith("Backrooms sound") and s.sound]
     sound.lay(scene, p)
     f["heard"] = stands(f)
@@ -375,8 +858,8 @@ def bake(scene):
 
 
 def out_folder(scene):
-    f = scene.liminal_film
-    return os.path.join(bpy.path.abspath(f.folder or "//") or bpy.app.tempdir, "video")
+    row = reel(scene.liminal_film)
+    return os.path.join(bpy.path.abspath((row[0].folder if row else "") or "//") or bpy.app.tempdir, "video")
 
 
 def ready_frames(scene, fresh):
@@ -395,27 +878,49 @@ def ready_frames(scene, fresh):
     scene.cycles.samples = scene.liminal_film.samples
 
 
-def join(scene):
-    """Pictures and sound become one video file, with Blender's own encoder."""
-    d = os.path.join(out_folder(scene), "pictures")
-    names = [n for n in ("%04d.png" % k for k in range(scene.frame_start, scene.frame_end + 1)) if os.path.exists(os.path.join(d, n))]
-    if not names:
-        raise RuntimeError("There are no pictures to put together")
+def join(scene, d=None, title="backrooms", texts=(), more=()):
+    """Pictures and sound become one video file, with Blender's own encoder. texts: (words, first picture, the one after the last) to write at the bottom.
+    more: other (folder, texts) that follow in the same video, each with the sound from the start."""
+    parts = []
+    for d, words in ((d or os.path.join(out_folder(scene), "pictures"), texts), *more):
+        names = [n for n in ("%04d.png" % k for k in range(scene.frame_start, scene.frame_end + 1)) if os.path.exists(os.path.join(d, n))]
+        if not names:
+            raise RuntimeError("There are no pictures to put together")
+        parts.append((d, names, words))
     s = bpy.data.scenes.new("Liminal video")
     try:
         ed = s.sequence_editor_create()
         st = ed.strips if hasattr(ed, "strips") else ed.sequences
-        i = st.new_image("pictures", os.path.join(d, names[0]), 1, 1)
-        for n in names[1:]:
-            i.elements.append(n)
         r = s.render
         r.resolution_x, r.resolution_y, r.resolution_percentage = scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage
         r.fps, r.fps_base = scene.render.fps, scene.render.fps_base
-        s.frame_start, s.frame_end = 1, len(names)
+        s.frame_start, s.frame_end = 1, sum(len(q[1]) for q in parts)
         s.view_settings.view_transform = "Standard"
-        for q in (scene.sequence_editor.strips if scene.sequence_editor else []):
-            if q.type == "SOUND" and not q.mute:
-                st.new_sound(q.name, bpy.path.abspath(q.sound.filepath), 2 + q.channel, int(q.frame_start) - scene.frame_start + 1).volume = q.volume
+        face = os.path.join(bpy.utils.system_resource("DATAFILES") or "", "fonts", "Inter.woff2")
+        face = bpy.data.fonts.load(face, check_existing=True) if any(q[2] for q in parts) and os.path.exists(face) else None
+        words_, at = [], 0
+        for d, names, words in parts:
+            i = st.new_image("pictures", os.path.join(d, names[0]), 1, at + 1)
+            for n in names[1:]:
+                i.elements.append(n)
+            for q in (scene.sequence_editor.strips if scene.sequence_editor else []):
+                if q.type == "SOUND" and not q.mute:
+                    k = st.new_sound(q.name, bpy.path.abspath(q.sound.filepath), 2 + q.channel, at + int(q.frame_start) - scene.frame_start + 1)
+                    k.volume = q.volume
+                    end = "right_handle" if hasattr(k, "right_handle") else "frame_final_end"
+                    if getattr(k, end) > at + len(names) + 1:  # it must not run on into the next part
+                        setattr(k, end, at + len(names) + 1)
+            words_ += [(w, at + a, at + b) for w, a, b in words]
+            at += len(names)
+        for words, a, b in words_:
+            t = st.new_effect(words, "TEXT", 1 + max((q.channel for q in st), default=1), int(a), length=max(1, int(b - a))) if bpy.app.version >= (5, 0) else st.new_effect(words, "TEXT", 30, int(a), frame_end=int(b))
+            t.text, t.font_size, t.color, t.use_shadow, t.shadow_color = words, r.resolution_y * r.resolution_percentage / 100 * .034, (1, 1, 1, 1), True, (0, 0, 0, .7)
+            t.location, t.blend_type = (.045, .06), "ALPHA_OVER"
+            if face:
+                t.font = face
+            for k, v in (("anchor_x", "LEFT"), ("anchor_y", "BOTTOM"), ("alignment_x", "LEFT")):
+                if hasattr(t, k):
+                    setattr(t, k, v)
         if hasattr(r.image_settings, "media_type"):
             r.image_settings.media_type = "VIDEO"
         r.image_settings.file_format = "FFMPEG"
@@ -423,7 +928,7 @@ def join(scene):
         f.format, f.codec = "MPEG4", "H264"
         f.constant_rate_factor = "PERC_LOSSLESS"
         f.audio_codec, f.audio_bitrate = "AAC", 256
-        out = os.path.join(out_folder(scene), "backrooms %s.mp4" % time.strftime("%Y-%m-%d %H.%M"))
+        out = os.path.join(out_folder(scene), "%s %s.mp4" % (title, time.strftime("%Y-%m-%d %H.%M")))
         r.filepath, r.use_file_extension, r.use_sequencer = out, False, True
         bpy.ops.render.render(animation=True, scene=s.name)
     finally:
@@ -431,7 +936,21 @@ def join(scene):
     if not os.path.exists(out):
         raise RuntimeError("Blender could not write the video")
     scene["liminal_result"] = out
+    if title == "backrooms":
+        scene["liminal_joined"] = {"file": out, "from": scene.frame_start, "to": scene.frame_end}
     return out
+
+
+def joined(scene):
+    """The film was put together already, and nothing in it has changed since."""
+    q = scene.get("liminal_joined") or {}
+    p, a, b = (q.get(k) for k in ("file", "from", "to"))
+    if not p or not os.path.exists(p) or (a, b) != (scene.frame_start, scene.frame_end):
+        return False
+    d = os.path.join(out_folder(scene), "pictures")
+    parts = [os.path.join(d, "%04d.png" % k) for k in range(a, b + 1)]
+    parts += [bpy.path.abspath(q.sound.filepath) for q in (scene.sequence_editor.strips if scene.sequence_editor else []) if q.type == "SOUND" and not q.mute]
+    return all(os.path.exists(q) for q in parts) and max(map(os.path.getmtime, parts)) < os.path.getmtime(p)
 
 
 def finished(scene, *_):
@@ -484,10 +1003,14 @@ def shoot(context, fresh=True):
     unhook()
     bpy.app.handlers.render_complete.append(finished)
     bpy.app.handlers.render_cancel.append(stopped)
+    open_render(context)
+    JOB_LAST["text"] = "Rendering, see the render window"
+
+
+def open_render(context):
     w = context.window or context.window_manager.windows[0]  # called from a timer there is no window yet
     view = context.preferences.view
     was, view.render_display_type = view.render_display_type, "WINDOW"  # always in Blender's own render window
-    JOB_LAST["text"] = "Rendering, see the render window"
     try:
         with context.temp_override(window=w, screen=w.screen):
             bpy.ops.render.render("INVOKE_DEFAULT", animation=True)
@@ -495,9 +1018,11 @@ def shoot(context, fresh=True):
         view.render_display_type = was
 
 
-def everything(context, path):
-    """One button: rooms if there are none, the clip in them, the person cut out, sound, and the finished video."""
+def everything(context, paths):
+    """One button: rooms if there are none, the clip in them, the person cut out, sound, and the finished video. Several clips become one film, one after the other."""
     s = context.scene
+    if not s.liminal_film.only and not ai_ready():
+        raise RuntimeError("The AI files are not there yet. Press Get AI files first, or switch on Camera only.")
     v = active_volume(context)
     if v is None:
         v = volume.new_box(context)
@@ -506,7 +1031,7 @@ def everything(context, path):
         v.liminal.theme = s.liminal_film.kind
         context.view_layer.update()
     volume.setup_render(s, s.liminal_film.samples)
-    bring(s, path)
+    bring(s, paths[0])
     if not volume.root_of(v):
         volume.generate(v, context)
 
@@ -523,26 +1048,44 @@ def everything(context, path):
                 v.liminal.place = (random.randrange(-9000, 9000), random.randrange(-9000, 9000))
                 volume.generate(v, context)
     fit(context)
+    for p in paths[1:]:
+        bring(s, p, True)
+        goes_on(context)
 
     def rest():
         s, v = bpy.data.scenes[scene], bpy.data.objects[box]
+        pick(s.liminal_film, 0)
+        if not by_hand(s.liminal_film):
+            fit(bpy.context, True)  # now it is known where the people stand
+            line_up(bpy.context)
         through(s, True)
-        fit(bpy.context, True)  # now it is known where the people stand
         volume.flicker(s, v.liminal.seed, v.liminal.flicker)
         bake(s)
         exposure.expose(s)
-        spare = os.path.join(s.liminal_film.folder, "backrooms.blend")
+        spare = os.path.join(reel(s.liminal_film)[0].folder, "backrooms.blend")
         try:  # so that closing Blender in the middle loses nothing: open it and press Go on
             bpy.ops.wm.save_as_mainfile(filepath=spare, copy=True, compress=True)
         except RuntimeError as e:
             print("Liminal: no spare copy,", e)
         shoot(bpy.context)
-    cut(s, rest)
+
+    def each(i=0):  # one clip after the other
+        s = bpy.data.scenes[scene]
+        if i == len(s.liminal_film.shots):
+            return rest()
+        pick(s.liminal_film, i)
+        cut(s, lambda: each(i + 1))
+    if s.liminal_film.only:
+        if bpy.app.background:
+            return rest()
+        bpy.app.timers.register(lambda: rest() and None, first_interval=.5)
+        return
+    each()
 
 
 class LIMINAL_OT_ai(Op, Operator):
-    """Fetches the free AI that cuts people out (about 5.9 GB from pytorch.org, PyPI, GitHub and Hugging Face) into the folder LiminalAI in your user folder. MatAnyone 2 and SAM2Matting are for non-commercial use only"""
-    bl_idname, bl_label = "liminal.fetch_ai", "Get AI files (5.9 GB)"
+    """Fetches the free AI that cuts people out (about 7.4 GB from pytorch.org, PyPI, GitHub and Hugging Face) into the folder LiminalAI in your user folder. MatAnyone 2 and SAM2Matting are for non-commercial use only"""
+    bl_idname, bl_label = "liminal.fetch_ai", "Get AI files (7.4 GB)"
 
     def go(self, context):
         if not bpy.app.online_access:
@@ -551,8 +1094,10 @@ class LIMINAL_OT_ai(Op, Operator):
 
 
 class Pick(Op):
-    filepath: StringProperty(subtype="FILE_PATH")
-    filter_glob: StringProperty(default="*.zip;*.hfcs;*.mp4;*.mov", options={"HIDDEN"})
+    def chosen(self):
+        """All files that were picked or dropped, in the order they were filmed: the app puts date and time into the names."""
+        many = sorted(q.name for q in self.files if q.name)
+        return [os.path.join(self.directory, n) for n in many] if many and self.directory else [self.filepath]
 
     def invoke(self, context, event):
         context.window_manager.fileselect_add(self)
@@ -566,9 +1111,11 @@ def idle(cls):
 
 
 class LIMINAL_OT_clip(Pick, Operator):
-    """Brings in a recording of the CamTrack AR app: the zip it exports, or the .hfcs file or video from it. The camera, its lens and the frame rate are set for you"""
+    """Starts a new film with a recording of the CamTrack AR app: the zip it exports, or the .hfcs file or video from it. The camera, its lens and the frame rate are set for you. Pick several to stack them"""
     bl_idname, bl_label = "liminal.clip", "Import CamTrack clip"
     filepath: StringProperty(subtype="FILE_PATH")
+    directory: StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE"})
+    files: CollectionProperty(type=OperatorFileListElement, options={"SKIP_SAVE"})
     filter_glob: StringProperty(default="*.zip;*.hfcs;*.mp4;*.mov", options={"HIDDEN"})
 
     @classmethod
@@ -576,18 +1123,104 @@ class LIMINAL_OT_clip(Pick, Operator):
         return idle(cls)
 
     def go(self, context):
-        t = bring(context.scene, self.filepath)
-        v = active_volume(context)
+        paths, v = self.chosen(), active_volume(context)
+        n = len(bring(context.scene, paths[0]).pos)
         if v and volume.root_of(v):
             settle(context)
+        for p in paths[1:]:
+            n += len(bring(context.scene, p, True).pos)
+            goes_on(context)
         look(context)
-        self.report({"INFO"}, "%d pictures of camera movement" % len(t.pos))
+        self.report({"INFO"}, "%d pictures of camera movement" % n)
+
+
+class LIMINAL_OT_next(Pick, Operator):
+    """Adds another CamTrack AR clip after the last one, as a hard cut. It starts where the last one ended, looking the same way, and can be moved anywhere afterwards. Pick several to add them all in a row"""
+    bl_idname, bl_label = "liminal.next", "Add the next clip"
+    filepath: StringProperty(subtype="FILE_PATH")
+    directory: StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE"})
+    files: CollectionProperty(type=OperatorFileListElement, options={"SKIP_SAVE"})
+    filter_glob: StringProperty(default="*.zip;*.hfcs;*.mp4;*.mov", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return idle(cls) and context.scene.liminal_film.camera is not None
+
+    def go(self, context):
+        s = context.scene
+        f = s.liminal_film
+        had = any(q.person for q in reel(f))
+        new, said = [], ""
+        for p in self.chosen():
+            bring(s, p, True)
+            new.append(f.now)
+            said = goes_on(context) or said
+        v = active_volume(context)
+        if v:
+            volume.flicker(s, v.liminal.seed, v.liminal.flicker)
+        look(context)
+        if said:
+            JOB_LAST["text"] = said
+        self.report({"INFO"}, said or "It goes on where the last clip ended")
+        if had and not f.only and ai_ready():  # the others are cut out already
+            name = s.name
+
+            def each(i=0):
+                q = bpy.data.scenes[name]
+                if i < len(new):
+                    pick(q.liminal_film, new[i])
+                    cut(q, lambda: each(i + 1))
+            each()
+
+
+class LIMINAL_OT_row(Op, Operator):
+    """Changes the order of the clips"""
+    bl_idname, bl_label = "liminal.row", "Clip order"
+    how: EnumProperty(items=[("UP", "Earlier", "This clip comes earlier in the film"), ("DOWN", "Later", "This clip comes later in the film"),
+                             ("REMOVE", "Take out", "Takes this clip out of the film, with its people. The files stay"),
+                             ("JOIN", "Start where the last clip ended", "Puts the start of this clip where the one before it ended, looking the same way")], options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return idle(cls) and len(context.scene.liminal_film.shots) > 0
+
+    @classmethod
+    def description(cls, context, p):
+        return next(i.description for i in p.bl_rna.properties["how"].enum_items if i.identifier == p.how)
+
+    def go(self, context):
+        s = context.scene
+        f = s.liminal_film
+        stow(f)
+        i, n = f.now, len(f.shots)
+        if self.how == "JOIN":
+            self.report({"INFO"}, goes_on(context) or "It goes on where the last clip ended")
+            return
+        if self.how == "REMOVE":
+            drop(f)
+            f.shots.remove(i)
+            f.now = f.shot = max(0, min(i, n - 2))
+            if len(f.shots):
+                copy(f.shots[f.now], f)
+            else:
+                for k in ("clip", "folder", "video"):
+                    setattr(f, k, "")
+                f.length = 0
+        else:
+            j = i + (1 if self.how == "DOWN" else -1)
+            if not 0 <= j < n:
+                return
+            f.shots.move(i, j)
+            f.now = f.shot = j
+        stage(s)
 
 
 class LIMINAL_OT_all(Pick, Operator):
-    """Pick a clip and wait: rooms, camera, cutout, sound and the finished video, all by itself"""
+    """Pick a clip and wait: rooms, camera, cutout, sound and the finished video, all by itself. Pick several and they become one film, one after the other"""
     bl_idname, bl_label = "liminal.all", "Clip to finished video"
     filepath: StringProperty(subtype="FILE_PATH")
+    directory: StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE"})
+    files: CollectionProperty(type=OperatorFileListElement, options={"SKIP_SAVE"})
     filter_glob: StringProperty(default="*.zip;*.hfcs;*.mp4;*.mov", options={"HIDDEN"})
 
     @classmethod
@@ -595,7 +1228,7 @@ class LIMINAL_OT_all(Pick, Operator):
         return idle(cls)
 
     def go(self, context):
-        everything(context, self.filepath)
+        everything(context, self.chosen())
         look(context)
 
 
@@ -603,18 +1236,28 @@ class LIMINAL_OT_drop(Operator):
     """A CamTrack AR zip was dropped into the 3D view"""
     bl_idname, bl_label, bl_options = "liminal.drop", "CamTrack AR clip", {"INTERNAL"}
     filepath: StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})
+    directory: StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE"})
+    files: CollectionProperty(type=OperatorFileListElement, options={"SKIP_SAVE"})
 
     def invoke(self, context, event):
-        path = self.filepath
+        path, folder, names = self.filepath, self.directory, sorted(q.name for q in self.files if q.name)
+        more = context.scene.liminal_film.camera is not None
+
+        def give(o):
+            o.filepath, o.directory = path, folder
+            for n in names:
+                o.files.add().name = n
 
         def draw(menu, _):
             c = menu.layout.column()
             if JOB:
                 c.label(text="Another clip is still being worked on: " + JOB["text"], icon="INFO")
             c.operator_context = "EXEC_DEFAULT"  # the file is known, nothing to pick
-            c.operator("liminal.all", icon="FILE_MOVIE").filepath = path
-            c.operator("liminal.clip", text="Only import the clip", icon="CAMERA_DATA").filepath = path
-        context.window_manager.popup_menu(draw, title=os.path.basename(path), icon="FILE_MOVIE")
+            give(c.operator("liminal.all", icon="FILE_MOVIE"))
+            if more:
+                give(c.operator("liminal.next", text="Add after the last clip", icon="ADD"))
+            give(c.operator("liminal.clip", text="Only import, as a new film" if more else "Only import the clip", icon="CAMERA_DATA"))
+        context.window_manager.popup_menu(draw, title="%d clips" % len(names) if len(names) > 1 else os.path.basename(path or (names or [""])[0]), icon="FILE_MOVIE")
         return {"FINISHED"}
 
     def execute(self, context):
@@ -642,6 +1285,7 @@ class LIMINAL_OT_spot(HasClip, Operator):
 
     def go(self, context):
         settle(context, True)
+        stow(context.scene.liminal_film)
 
 
 class LIMINAL_OT_move(Op, Operator):
@@ -713,10 +1357,8 @@ class LIMINAL_OT_hide_person(Op, Operator):
 
     def go(self, context):
         o = bpy.data.objects[self.name]
-        o.hide_render = o.hide_viewport = not o.hide_render
-        for b in person.everyone(context.scene.liminal_film.place)[1]:
-            if b["liminal_body"] == o:
-                b.visible_shadow = b.visible_diffuse = not o.hide_render
+        o["left_out"] = not o.get("left_out")
+        shown(context.scene)
 
 
 class LIMINAL_OT_cut(HasClip, Operator):
@@ -796,17 +1438,38 @@ class LIMINAL_PT_film(Side, Panel):
             c.label(text=JOB_LAST["text"], icon="INFO")
         if f.camera:
             c.operator("liminal.look", icon="VIEW_CAMERA")
+        r = c.row()
+        r.scale_y = 1.3
+        r.use_property_split = False
+        r.prop(f, "only", toggle=True, icon="CON_CAMERASOLVER")
+        row = reel(f)
+        if row:
+            k = c.box().column()
+            k.label(text="Clips of this film")
+            for i, q in enumerate(f.shots):
+                r = k.row(align=True)
+                r.operator("liminal.show_clip", text="%d  %s" % (i + 1, q.name), icon="RADIOBUT_ON" if i == f.now else "RADIOBUT_OFF").index = i
+                r.label(text="%.1f s" % (q.length * context.scene.render.fps_base / max(1, context.scene.render.fps)))
+            r = k.row(align=True)
+            r.operator("liminal.next", icon="ADD")
+            if len(f.shots) > 1:
+                for how, icon in (("UP", "TRIA_UP"), ("DOWN", "TRIA_DOWN"), ("REMOVE", "X")):
+                    r.operator("liminal.row", text="", icon=icon).how = how
+                if f.now:
+                    k.operator("liminal.row", text="Start where the last clip ended", icon="SNAP_ON").how = "JOIN"
         c.prop(f, "kind")
+        c.prop(f, "along")
         c.prop(f, "tall")
         c.prop(f, "rate")
         c.separator()
         c.label(text="Or step by step")
         c.operator("liminal.clip", icon="CAMERA_DATA")
         c.operator("liminal.spot", icon="FILE_REFRESH")
-        for k in ("sharp", "crisp", "even"):
-            c.prop(f, k)
-        c.operator("liminal.cut", icon="OUTLINER_OB_ARMATURE")
-        for o in person.everyone(f.place)[0]:
+        if not f.only:
+            for k in ("sharp", "crisp", "even"):
+                c.prop(f, k)
+            c.operator("liminal.cut", icon="OUTLINER_OB_ARMATURE")
+        for o in person.everyone(f.place)[0] if not f.only else ():
             k = c.box().column(align=True)
             r = k.row(align=True)
             r.prop(o, "name", text="", icon="OUTLINER_OB_ARMATURE")
@@ -824,12 +1487,26 @@ class LIMINAL_PT_film(Side, Panel):
         r.operator("liminal.render", text="Go on", icon="PLAY").go_on = True
 
 
+class LIMINAL_OT_show_clip(Op, Operator):
+    """Works on this clip from here on, and shows its first picture"""
+    bl_idname, bl_label = "liminal.show_clip", "Work on this clip"
+    index: IntProperty()
+
+    def go(self, context):
+        f = context.scene.liminal_film
+        pick(f, self.index)
+        context.scene.frame_set(f.start)
+        look(context)
+
+
 class LIMINAL_PT_place(Side, Panel):
     bl_label = "Move the shot"
 
     def draw(self, context):
         c, f = self.head(), context.scene.liminal_film
         b = f.place
+        if b and len(f.shots) > 1:
+            c.label(text="Clip %d: %s" % (f.now + 1, f.shots[f.now].name), icon="FILE_MOVIE")
         if b:
             r = c.row(align=True)
             r.scale_y = 1.4
@@ -864,7 +1541,7 @@ class LIMINAL_PT_sound(Side, Panel):
         c.operator("liminal.sound", icon="SPEAKER")
 
 
-CLASSES = (Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
+CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
 
 
 def register():

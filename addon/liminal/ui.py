@@ -75,6 +75,10 @@ class Room(PropertyGroup):
     density: F("Objects shown", 1, 0, 1)
     open_top: ON("Look in from above", False, "Hides ceiling and lamps in the 3D view, not in the render")
     hidden: ON("Hide room", False)
+    wall_front: ON("Front", False, "Takes the walls at the front away, the side you see in Blender's front view, so you can look in from there. What hangs on them goes too. Press again to bring them back")
+    wall_back: ON("Back", False, "Takes the walls at the back away, so you can look in from there. Press again to bring them back")
+    wall_left: ON("Left", False, "Takes the walls on the left away, so you can look in from there. Press again to bring them back")
+    wall_right: ON("Right", False, "Takes the walls on the right away, so you can look in from there. Press again to bring them back")
 
 
 class Floor(PropertyGroup):
@@ -85,6 +89,10 @@ class Floor(PropertyGroup):
     forgotten: F("Faded", 0, -1, 1)
     open_top: ON("Hide roof", False, "Takes the ceilings and lamps of this floor, and any floors above it, out of the 3D view, so you can look in from above. Press again to bring them back. Renders keep their roof")
     hidden: ON("Hide floor", False, "Takes the whole floor away, in renders too")
+    wall_front: ON("Front", False, "Takes the walls at the front away, the side you see in Blender's front view, so you can look in from there. What hangs on them goes too. Press again to bring them back")
+    wall_back: ON("Back", False, "Takes the walls at the back away, so you can look in from there. Press again to bring them back")
+    wall_left: ON("Left", False, "Takes the walls on the left away, so you can look in from there. Press again to bring them back")
+    wall_right: ON("Right", False, "Takes the walls on the right away, so you can look in from there. Press again to bring them back")
 
 
 class Extra(PropertyGroup):
@@ -126,12 +134,21 @@ class Volume(PropertyGroup):
     mirrors: ON("Mirrors", True)
     density: F("Objects shown", 1, 0, 1)
     stops: F("Light", 0, -6, 6, "In stops: 1 is twice as bright, -1 half")
+    beam: F("Light angle", 130, 60, 180, "How wide ceiling lamps throw their light, in degrees. Narrower gives people and furniture clearer shadows, 180 is even light from everywhere")
     lights_on: ON("Lamps on", True)
     tint_on: ON("Tint", False)
     tint: C("Light colour")
+    paper: F("Wallpaper print", 1, 0, 3, "How clearly the print on the yellow wallpaper shows. 0: plain yellow walls")
     dirt: F("Dirt", 0, -1, 1)
     forgotten: F("Faded", 0, -1, 1)
     open_top: ON("Look in from above", False, "Hides ceilings and lamps in the 3D view, not in the render")
+    wall_front: ON("Front", False, "Takes the walls at the front away, the side you see in Blender's front view, so you can look in from there. What hangs on them goes too. Press again to bring them back")
+    wall_back: ON("Back", False, "Takes the walls at the back away, so you can look in from there. Press again to bring them back")
+    wall_left: ON("Left", False, "Takes the walls on the left away, so you can look in from there. Press again to bring them back")
+    wall_right: ON("Right", False, "Takes the walls on the right away, so you can look in from there. Press again to bring them back")
+    wall_far: F("How far in", 0, 0, 40, "Cuts this much off on the open sides, walls and things, to look at rooms that lie deeper inside", unit="LENGTH", min=0)
+    wall_render: ON("Renders without these walls", True, "For cutaway pictures from the side. Off: only the 3D view is open, renders keep all walls")
+    roof_render: ON("Renders without the roof", False, "For pictures from above. The lamps still shine. Off: a hidden roof is only out of the way in the 3D view")
     flicker: FloatProperty(name="Flicker", default=1, min=0, max=1, description="How deep failing lamps drop. Press Generate or Flicker to write it down")
     rooms: CollectionProperty(type=Room)
     room: IntProperty()
@@ -424,14 +441,27 @@ class LIMINAL_PT_main(Side, Panel):
         c.operator("liminal.clear", icon="TRASH")
 
 
+def wall_buttons(c, q):
+    """Four buttons, one for each side."""
+    c.label(text="Hide walls")
+    r = c.row(align=True)
+    r.scale_y = 1.4
+    r.use_property_split = False
+    for s in volume.WALLS:
+        r.prop(q, s, toggle=True)
+
+
 class LIMINAL_PT_whole(NeedsVolume, Panel):
     bl_label = "Whole volume"
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
-        for k in ("stops", "lights_on", "tint_on", "tint", "dirt", "forgotten", "density", "show_objects", "mirrors", "open_top"):
+        for k in ("stops", "beam", "lights_on", "tint_on", "tint", "paper", "dirt", "forgotten", "density", "show_objects", "mirrors", "open_top"):
             if k != "tint" or p.tint_on:
                 c.prop(p, k)
+        wall_buttons(c, p)
+        for k in ("wall_far", "wall_render", "roof_render"):
+            c.prop(p, k)
         r = c.row(align=True)
         r.prop(p, "flicker")
         r.operator("liminal.flicker", text="", icon="KEYTYPE_KEYFRAME_VEC")
@@ -460,6 +490,12 @@ class LIMINAL_PT_floors(NeedsVolume, Panel):
             b.scale_y = 1.4
             b.use_property_split = False
             b.prop(f, "open_top", text="Show roof" if f.open_top else "Hide roof", icon="TRIA_UP_BAR", toggle=True)
+            wall_buttons(c, f)
+            if any(getattr(q, w) for q in (p, f) for w in volume.WALLS):
+                c.prop(p, "wall_far")
+                c.prop(p, "wall_render")
+            if f.open_top:
+                c.prop(p, "roof_render")
             for k in ("stops", "lights_on", "dirt", "forgotten", "hidden"):
                 c.prop(p.floors[p.floor], k)
 
@@ -479,6 +515,7 @@ class LIMINAL_PT_rooms(NeedsVolume, Panel):
         for k in ("stops", "tint_on", "tint", "dirt", "forgotten", "density", "open_top"):
             if k != "tint" or q.tint_on:
                 c.prop(q, k)
+        wall_buttons(c, q)
         b = c.box().column()
         b.label(text="After Generate")
         for k in ("theme", "wall", "floor", "ceiling", "lamps", "built", "more", "age", "dark", "use_height", "height"):

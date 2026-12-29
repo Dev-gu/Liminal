@@ -3,7 +3,7 @@
 // The request says which squares of which floors lie inside the volume (Python works that out from the shape it is given) and what should be different.
 // The result: "LIMV", length of a JSON head, the head, then arrays of numbers. Everything is in metres round the volume's origin; the lowest floor is at z = 0.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { hook, Q, K, SIZE, FH, H, TALL, HIGH, U, hash, floorSeed, special, dress, flatRoom, rect, wearAt, poolLevel } from './src/game/plan.js';
+import { hook, Q, K, SIZE, FH, H, TALL, HIGH, U, hash, floorSeed, special, dress, flatRoom, rect, wearAt, poolLevel, STEP } from './src/game/plan.js';
 import { genChunk, look } from './src/game/build.js'; import { MAT } from './src/game/worldgen.js'; import { themeOf, THEMES } from './src/game/themes.js';
 const q = JSON.parse(readFileSync(process.argv[2], 'utf8')), S = q.settings || {}, base = q.seed | 0, [PX, PY] = q.place, FL0 = q.floor, N = q.masks.length, W = q.w, D = q.h, X0 = PX * K + q.x, Y0 = PY * K + q.y;
 const NAME = []; for (const k in MAT) NAME[MAT[k]] = k;
@@ -12,17 +12,32 @@ const inside = (fl, x, y) => { const k = FL0 - fl, i = x - X0, j = y - Y0; if (k
 const all = (fl, x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (!inside(fl, x, y)) return false; return true; };
 const whole = (fl, x, y) => all(fl, x * K, y * K, x * K + K, y * K + K), core = (fl, x, y) => all(fl, x * K + 3, y * K + 1, x * K + 9, y * K + 11);
 
+// ---- rooms round a walk: the way a camera took, cut into stretches, each with a hall or a room of its own round it. Nothing stands on the way ----
+const walk = q.walk ? shaped(q.walk) : null;
+function shaped(w) { const L = v => [v[0] / Q + PX * K, v[1] / Q + PY * K], fl = FL0 - (w.level || 0), lines = w.lines.map(l => l.map(L)), sight = (w.sight || []).map(l => l.map(L)), walls = (w.walls || []).map(l => [L(l[0]), L(l[1]), l[2]]), rooms = [];
+  const seg = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t); };
+  const corners = (l, a, b) => { let m = 0, at = -1; for (let i = a + 1; i < b; i++) { const d = seg(l[i], l[a], l[b]); if (d > m) { m = d; at = i; } } return m > 1.3 ? [...corners(l, a, at), at, ...corners(l, at, b)] : []; };
+  const box = P => [Math.min(...P.map(p => p[0])), Math.max(...P.map(p => p[0])), Math.min(...P.map(p => p[1])), Math.max(...P.map(p => p[1]))], R0 = .72;
+  for (const l of lines) { const c = [0, ...corners(l, 0, l.length - 1), l.length - 1]; let open = null; // long stretches become halls, what lies between them one room
+    for (let i = 1; i < c.length; i++) { const P = l.slice(c[i - 1], c[i] + 1), b = box(P), long = Math.max(b[1] - b[0], b[3] - b[2]) >= 4.5 && Math.min(b[1] - b[0], b[3] - b[2]) < 2.2; if (long) { open = null; rooms.push({ P: [...P], hall: true }); } else if (open) open.P.push(...P); else rooms.push(open = { P: [...P], hall: false }); } }
+  for (const [e, a] of sight) { let b = null, bd = 1e9; for (const r of rooms) for (const p of r.P) { const d = Math.hypot(p[0] - e[0], p[1] - e[1]); if (d < bd) { bd = d; b = r; } } if (b) (b.S ||= []).push(e, a); }
+  const out = rooms.map((r, n) => { const b = box([...r.P, ...(r.S || [])]), u = k => U(base, 7005, n, k), more = k => r.hall ? (u(k) < .25 ? 1 : 0) : 1 + Math.floor(u(k) * 3.5); return { n, hall: r.hall, b: [Math.floor(b[0] - R0) - more(1), Math.ceil(b[1] + R0) + more(2), Math.floor(b[2] - R0) - more(3), Math.ceil(b[3] + R0) + more(4)] }; });
+  const near = (p, r) => lines.some(l => l.some((a, i) => i && seg(p, l[i - 1], a) < r)) || sight.some(([a, b]) => seg(p, a, b) < r);
+  const cells = new Set(); for (const r of out) for (let y = r.b[2]; y < r.b[3]; y++) for (let x = r.b[0]; x < r.b[1]; x++) cells.add(Math.floor(x / K) + ',' + Math.floor(y / K));
+  return { fl, rooms: out, near, walls, has: (f, x, y) => f === fl && cells.has(x + ',' + y), lines, sight }; }
+
 // ---- stairs, pits, halls that turn: only where the volume has room for all of them ----
 const natural = new Map(), forced = new Map(), at = (f, x, y) => f + '|' + x + '|' + y;
 const chunks = []; for (let y = Math.floor(Y0 / K); y <= Math.floor((Y0 + D) / K); y++) for (let x = Math.floor(X0 / K); x <= Math.floor((X0 + W) / K); x++) chunks.push([x, y]);
-const keep = (v, f, x, y) => { switch (v) {
+const taken = (v, f, x, y) => { if (!walk) return false; const h = walk.has; if (h(f, x, y)) return true; switch (v) { case 'down': case 'pits': return h(f + 1, x, y); case 'up': case 'land': return h(f - 1, x, y); case 'twist': return h(f, x, y + 1); case 'twist2': return h(f, x, y - 1); } return false; };
+const keep = (v, f, x, y) => { if (taken(v, f, x, y)) return false; switch (v) {
   case 'down': return S.stairs !== 'none' && core(f, x, y) && core(f + 1, x, y); case 'up': return S.stairs !== 'none' && core(f, x, y) && core(f - 1, x, y);
   case 'pits': return S.pits !== false && whole(f, x, y) && whole(f + 1, x, y); case 'land': return S.pits !== false && whole(f, x, y) && whole(f - 1, x, y);
   case 'twist': return S.twists !== false && whole(f, x, y) && whole(f, x, y + 1); case 'twist2': return S.twists !== false && whole(f, x, y) && whole(f, x, y - 1);
   case 'loop': return S.loops === true && whole(f, x, y); case 'show': return whole(f, x, y); } return false; };
 const real = (f, x, y) => { const k = at(f, x, y); if (forced.has(k)) return forced.get(k); const v = special(base, f, x, y); return v && keep(v, f, x, y) ? v : null; };
 if (S.stairs !== 'none') for (let k = 1; k < N; k++) { const f = FL0 - k; if (S.stairs !== 'always' && chunks.some(([x, y]) => real(f, x, y) === 'down')) continue; // every floor gets a way down
-  const ok = chunks.filter(([x, y]) => core(f, x, y) && core(f + 1, x, y) && !real(f, x, y) && !real(f + 1, x, y)); if (!ok.length || chunks.some(([x, y]) => real(f, x, y) === 'down')) continue; const [x, y] = ok[hash(base, f, 4401) % ok.length]; forced.set(at(f, x, y), 'down'); forced.set(at(f + 1, x, y), 'up'); }
+  const ok = chunks.filter(([x, y]) => !taken('down', f, x, y) && core(f, x, y) && core(f + 1, x, y) && !real(f, x, y) && !real(f + 1, x, y)); if (!ok.length || chunks.some(([x, y]) => real(f, x, y) === 'down')) continue; const [x, y] = ok[hash(base, f, 4401) % ok.length]; forced.set(at(f, x, y), 'down'); forced.set(at(f + 1, x, y), 'up'); }
 hook.special = (v, b, f, x, y) => { const k = at(f, x, y); if (forced.has(k)) return forced.get(k); return v && keep(v, f, x, y) ? v : null; };
 
 // ---- what the volume and the person change about the rooms ----
@@ -39,6 +54,17 @@ const spawned = new Map(); for (const e of q.extra || []) { const f = FL0 - e.le
   let L = [O]; const a = Math.max(1, Math.round(w * .36)), d = Math.max(1, Math.round(h * .36)); if (e.shape === 'cut') { O[4] = x + y + c; O[5] = x + y + w + h - c; O[6] = x - y + c - h; O[7] = x - y + w - c; } else if (e.shape === 'L') L = [rect(x, y, x + a, y + h), rect(x, y, x + w, y + d)]; else if (e.shape === 'cross') L = [rect(x + ((w - a) >> 1), y, x + ((w - a) >> 1) + a, y + h), rect(x, y + ((h - d) >> 1), x + w, y + ((h - d) >> 1) + d)]; else if (e.shape === 'T') L = [rect(x + ((w - a) >> 1), y, x + ((w - a) >> 1) + a, y + h), rect(x, y + h - d, x + w, y + h)]; else if (e.shape === 'U') L = [rect(x, y, x + a, y + h), rect(x + w - a, y, x + w, y + h), rect(x, y, x + w, y + d)];
   const R = flatRoom(id, { pr: 8, kind: e.kind || (Math.min(w, h) >= 14 ? 'vast' : Math.min(w, h) >= 8 ? 'big' : Math.min(w, h) <= 3 ? 'hall' : 'room'), O: L, bb: [x, x + w, y, y + h], v: [1, 2, 3, 4, 5, 6].map(k => U(id, k)), w: 0, lv: Math.max(0, Math.min(2, e.tall || 0)), mine: e.uid, echo: 0 });
   over[id + '@' + f] = { theme: 0, ...e.set, ...(over[id + '@' + f] || {}) }; dress(R, base, f, floorSeed(base, f)); (spawned.get(f) || spawned.set(f, []).get(f)).push(R); for (let g = 1; g <= R.lv; g++) (spawned.get(f - g) || spawned.set(f - g, []).get(f - g)).push({ ...R, id: hash(id, g), pr: 9.5, type: 'void', of: id, below: g }); }
+if (walk) { const list = spawned.get(walk.fl) || spawned.set(walk.fl, []).get(walk.fl);
+  for (const r of walk.rooms) { const b = r.b, id = hash(base, 7004, r.n), w = b[1] - b[0], h = b[3] - b[2], m = Math.min(w, h), R = flatRoom(id, { pr: 7.9 - r.n * .01, kind: r.hall ? 'hall' : m >= 14 ? 'vast' : m >= 8 ? 'big' : 'room', O: [rect(b[0], b[2], b[1], b[3])], bb: b, v: [1, 2, 3, 4, 5, 6].map(k => U(id, k)), echo: 0 });
+    dress(R, base, walk.fl, floorSeed(base, walk.fl)); const o = over[id + '@' + walk.fl] || {}; R.lv = 0; R.fz = 0; R.made = null; R.inner = 'none'; R.dark = !!o.dark; if (!(o.height > 0) && R.H < H) R.H = H; R.low = false; list.push(R); }
+  // no wall across the way, and one where the camera was put down at a wall
+  hook.edge = (plan, X, Y, k, A, B) => { if (plan.fl !== walk.fl || A.out || B.out || A.type || B.type) return null; const s = STEP[k], a = [X / 2, Y / 2], b = [(X + s[0]) / 2, (Y + s[1]) / 2], c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    for (const [p, q, end] of walk.walls) { const i = Math.abs(p[0] - q[0]) < Math.abs(p[1] - q[1]) ? 0 : 1, j = 1 - i; if (k !== (i ? 0 : 2)) continue; if (Math.abs(c[i] - p[i]) < .3 && c[j] > Math.min(p[j], q[j]) && c[j] < Math.max(p[j], q[j])) return 'w'; // and it goes on, away from the walk, as walls do
+      if (Math.abs(c[i] - p[i]) < .3) for (const [e, o, k] of [[p, q, 0], [q, p, 1]]) { const d = (c[j] - e[j]) * Math.sign(e[j] - o[j]); if (end !== k && d > 0 && d < 7 && [0, 1, 2, 3, 4, 5, 6, 7].every(t => t > d + .5 || !walk.near([0, 1].map(a => a === i ? p[i] : e[j] + Math.sign(e[j] - o[j]) * t), .95))) return 'w'; } }
+    return walk.near(a, .75) || walk.near(b, .75) || walk.near(c, .75) ? 'o' : null; };
+  hook.still = (f, x, y) => walk.has(f, x, y);
+  hook.keepfree = (boxes, under, { fl, cx, cy }) => { if (fl !== walk.fl) return; const at = v => [(v[0] - PX * K) * Q, (v[1] - PY * K) * Q], x0 = cx * K - 2, y0 = cy * K - 2, x1 = x0 + K + 4, y1 = y0 + K + 4;
+    for (const l of [...walk.lines, ...walk.sight]) for (let i = 1; i < l.length; i++) { const [a, b] = [l[i - 1], l[i]]; if (Math.max(a[0], b[0]) < x0 || Math.min(a[0], b[0]) > x1 || Math.max(a[1], b[1]) < y0 || Math.min(a[1], b[1]) > y1) continue; const p = at(a), r = at(b), g = .45, n = [Math.min(p[0], r[0]) - g, Math.min(p[1], r[1]) - g, Math.max(p[0], r[0]) + g, Math.max(p[1], r[1]) + g, 1]; boxes.push(n); under.add(n); } }; }
 hook.extra = (b, fl) => spawned.get(fl) || [];
 hook.fits = (R, fl, x, y) => inside(fl, x, y) && (R.type !== 'void' || inside(fl + R.below, x, y));
 const OUT = flatRoom(1, { type: 'void', out: true, H: 0 });

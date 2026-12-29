@@ -199,6 +199,9 @@ def uv(b):
 
 
 # ---- a painted surface: colour, normal and roughness from its pictures ----
+FAINT = {"yellowA": .7177, "yellowB": .7412}  # wallpapers whose print all but vanishes in the light of a room, and how bright they are on average
+
+
 def surface(tex, vary, turn):
     has_n = os.path.exists(data_path("tex", tex + "_n.webp"))
 
@@ -213,6 +216,15 @@ def surface(tex, vary, turn):
             v = b.xyz(s[1], b.mul(s[0], -1), 0)
         q = b.vec("DIVIDE", v, b.xyz(i["Size"], i["Size"], 1))
         col = b.tex(tex + "_c", q).outputs[0]
+        if tex in FAINT:  # the print comes out as clearly as on a real wall; the slider in the menu takes it further or away
+            off = b.sub(b.mul(b.vec("DOT_PRODUCT", col, (.2126, .7152, .0722), out=1), 1 / FAINT[tex]), 1)
+            off = b.mul(off, b.sub(b.mul(b.add(1, b.attr("print", "OBJECT").outputs["Fac"]), 4.6), 1))
+            off = b.math("MAXIMUM", b.math("MINIMUM", off, .15), -.6)
+            col = b.mix(1, col, b.xyz(b.add(1, b.mul(off, 1.04)), b.add(1, off), b.add(1, b.mul(off, .72))), "MULTIPLY")
+        if tex == "carpet":  # trodden and hoovered: some of it lies one way, some the other
+            at = b.new("ShaderNodeNewGeometry").outputs["Position"]
+            lie = b.add(b.mul(b.noise(b.vec("SCALE", at, scale=.5), 1, 3, .55, .6), .65), b.mul(b.noise(b.vec("ADD", b.vec("MULTIPLY", at, (2.6, .8, 1)), (3, 7, 0)), 1, 3, .6), .35))
+            col = b.mix(1, col, b.range(b.smooth(.36, .64, lie), 0, 1, .87, 1.05), "MULTIPLY")
         if not has_n:
             return col, b.new("ShaderNodeNewGeometry").outputs["Normal"], .6
         ns = b.sep(b.tex(tex + "_n", q, True).outputs[0])
@@ -453,6 +465,9 @@ def waves():
     return make_group("Waves", [("Vector", "v", (0, 0, 0)), ("Scale", "f", 2.), ("Speed", "f", .5), ("Detail", "f", .5), ("Seed", "f", 0.)], [("Height", "f")], build)
 
 
+TUBES, GREENISH = ("lamp", "flickA", "flickB", "flickC"), (.95, 1., .84)  # the tubes over the yellow rooms are old: a little green, as in the film
+
+
 def lamp_power(channel):
     """What a glowing thing is multiplied by: its own stops, its room's, and the flicker it follows."""
     def build(b, i):
@@ -667,7 +682,7 @@ def material(name):
             q = b.new("ShaderNodeEmission")
             ch = {"flickA": "a", "flickB": "b", "flickC": "c"}.get(name)
             p = b.group(lamp_power(ch))
-            b.put(q.inputs[0], b.mix(1, a("Color", (1, 1, 1)), p.outputs["Tint"], "MULTIPLY"))
+            b.put(q.inputs[0], b.mix(1, b.mix(1, a("Color", (1, 1, 1)), GREENISH, "MULTIPLY") if name in TUBES else a("Color", (1, 1, 1)), p.outputs["Tint"], "MULTIPLY"))
             b.put(q.inputs[1], b.mul(a("Strength", 5), p.outputs["Strength"]))
             return q.outputs[0]
         if k == "mixshader":

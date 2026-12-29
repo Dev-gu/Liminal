@@ -6,6 +6,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
+from . import world
 from .ui import Op, Side
 from .volume import bags
 
@@ -76,6 +77,7 @@ def add(context):
 
     l = bpy.data.lights.new("Flashlight beam", "SPOT")
     l.shadow_soft_size, l.spot_blend, l.energy = .014, .02, 1
+    world.short(l)
     drive(l, "spot_size", rig, "radians(min(2*(37+w*.3)+8,170))", w="width")
     for i in range(3):
         d = l.driver_add("color", i).driver

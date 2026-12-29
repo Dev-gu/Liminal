@@ -14,6 +14,7 @@ MODELS = {  # name: (repository, version, {file: sha256 of the large ones or Non
     "finder": ("IDEA-Research/grounding-dino-tiny", "a2bb814dd30d776dcf7e30523b00659f4f141c71", ["config.json", "model.safetensors", "preprocessor_config.json", "added_tokens.json", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json", "vocab.txt"], "Apache 2.0"),
     "outline": ("facebook/sam2.1-hiera-base-plus", "b7320756a13354e7530a63935656d35b2f91a290", ["config.json", "model.safetensors", "preprocessor_config.json", "processor_config.json", "video_preprocessor_config.json"], "Apache 2.0"),
     "depth": ("depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf", "d2fc6a93601aabb1139a3bf0ebfcb4e89c67817f", ["config.json", "model.safetensors", "preprocessor_config.json"], "see its page"),
+    "body": ("gok11/sam-3d-body-onnx", "d7a99c031fb335b86c0b29e1a44906ccc233c225", ["sam-3d-body-vith-body.onnx", "LICENSE"], "SAM License (Meta), a copy lies beside it"),
 }
 NAMES = {"checkpoints/SAM2Matting-SAM2.1Base+.pt": "base_plus.pt"}  # kept under a shorter name
 CODE = [  # name, from, version, folder in it, folder here
@@ -22,6 +23,7 @@ CODE = [  # name, from, version, folder in it, folder here
 ]
 TORCH = ["torch==2.11.0+cu128", "torchvision==0.26.0+cu128"]
 HELPERS = ["numpy<2.4", "pillow", "opencv-python-headless", "einops", "omegaconf>=2.3", "hydra-core>=1.3.2", "safetensors", "huggingface_hub", "transformers", "imageio", "tqdm", "scipy"]
+RUNNER = ["onnxruntime-directml==1.24.4", "flatbuffers", "protobuf"]  # runs the one that follows arms and legs, on any graphics card
 
 
 class Job:
@@ -140,6 +142,7 @@ def main(root):
     if not os.path.exists(os.path.join(root, "python", "torch", "version.py")):
         j.pip(TORCH, "Fetching PyTorch (about 3 GB, this takes a while)", .42, .8, ["--index-url", "https://download.pytorch.org/whl/cu128"])
     j.pip(HELPERS, "Fetching the helper packages", .8, .98, ["--no-binary=antlr4-python3-runtime"])  # that one only comes as source
+    j.pip(RUNNER, "Fetching what follows arms and legs", .98, .99, ["--no-deps"])
     shutil.rmtree(os.path.join(root, "cache"), ignore_errors=True)
     with open(mark, "w", encoding="utf8") as f:
         json.dump({k: {"from": v[0], "version": v[1], "licence": v[3]} for k, v in MODELS.items()}, f, indent=1)

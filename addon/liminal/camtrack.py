@@ -164,23 +164,187 @@ def filmed(base):
     return [(Vector(q[i:i + 3]), Vector(q[i + 3:i + 6])) for i in range(0, len(q), 6)]
 
 
-def settle(base, ob, scene, root, rooms, seed=0, tries=4000):
+def pose(ob, k):
+    """Where the camera is at picture k and how it is turned, in the space of the shot."""
+    from .volume import bags
+    fc = {(c.data_path, c.array_index): c for b in bags(ob.animation_data.action) for c in b.fcurves}
+    return Vector([fc["location", i].evaluate(k) for i in range(3)]), Quaternion([fc["rotation_quaternion", i].evaluate(k) for i in range(4)])
+
+
+def heading(q):
+    """Which way somebody goes who holds the camera like this. Straight down, it is where the top of the picture points."""
+    v, up = q @ Vector((0, 0, -1)), q @ Vector((0, 1, 0))
+    v = Vector((v.x, v.y)) if abs(v.z) < .85 else Vector((up.x, up.y)) * (1 if v.z < 0 else -1)
+    return math.atan2(v.y, v.x)
+
+
+def clear(scene, dg, T, path, floor, spot=None):
+    """How much room there is along the walk, 0 if something is in the way or the floor is missing. spot: where the phone was put down at a wall, there it may be as near as it was."""
+    pts = [T @ p for p in path]
+    for a, b in zip(pts, pts[1:]):
+        d = b - a
+        more = .25 if spot is None or (b - spot).length > 1.5 else .06
+        h = scene.ray_cast(dg, a, d.normalized(), distance=d.length + more) if d.length > 1e-4 else [False]
+        if h[0] and (h[2].z < .7 or (h[1] - a).length <= d.length):  # a phone may be put down on the floor
+            return 0.
+    near = 3.
+    for p in pts[::6]:  # room to breathe all round, and something under the feet
+        close = spot is not None and (p - spot).length < 1.5
+        for k in range(8):
+            h = scene.ray_cast(dg, p, Vector((math.cos(k * .785), math.sin(k * .785), 0)), distance=3)
+            if close:
+                if h[0] and (h[1] - p).length < (.06 if p.z - floor < .4 else .16):
+                    return 0.
+                continue
+            near = min(near, (h[1] - p).length if h[0] else 3)
+        h = scene.ray_cast(dg, p, Vector((0, 0, -1)), distance=4)
+        if not h[0] or abs(h[1].z - floor) > .25 or near < .35:
+            return 0.
+    return near
+
+
+def after(prev, last, base, ob, first):
+    """Where the next clip goes on: its first picture is taken where the last one was, looking the same way. prev, last: camera and its last picture."""
+    q, r = prev
+    P = q.matrix_world.copy()
+    at, turn = pose(r, last)
+    way = P.to_quaternion() @ turn
+    at = P @ at
+    here, now = pose(ob, first)
+    yaw = heading(way) - heading(now)
+    R = Matrix.Rotation(yaw, 4, "Z")
+    s = R @ here
+    return Matrix.Translation((at.x - s.x, at.y - s.y, P.translation.z)) @ R
+
+
+def go_on(T, base, ob, scene, first, last, tries=(0, .35, .8, 1.5, 2.5, 4)):
+    """The spot nearest to T where the walk fits, turned as little as possible. Returns it and how far off it is, or None."""
+    dg, people = bpy.context.evaluated_depsgraph_get(), filmed(base)
+    path = [pose(ob, f)[0] for f in np.linspace(first, last, 40)]
+    pivot = T @ path[0]
+    for far in tries:
+        spots = [Vector((far * math.cos(k * math.tau / 12), far * math.sin(k * math.tau / 12), 0)) for k in range(12)] if far else [Vector()]
+        good = []
+        for deg in (0, 8, -8, 16, -16, 28, -28, 45, -45, 65, -65, 90, -90, 125, -125, 160, -160, 180):
+            for s in spots:
+                M = Matrix.Translation(pivot + s) @ Matrix.Rotation(math.radians(deg), 4, "Z") @ Matrix.Translation(-pivot) @ T
+                if s.length and scene.ray_cast(dg, pivot, s.normalized(), distance=s.length + .3)[0]:
+                    continue  # never through a wall
+                n = clear(scene, dg, M, path, T.translation.z)
+                if n and (not people or roomy(scene, dg, M, people)):
+                    good.append((abs(deg) / 30 - min(n, 1.), M, far, deg))
+            if good and min(q[0] for q in good) < abs(deg) / 30 - 1:
+                break
+        if good:
+            return min(good, key=lambda q: q[0])[1:]
+    return None
+
+
+def against(base, ob, scene, root, wall, seed=0, first=1, last=None, to=None, tries=9000, seconds=25.):
+    """The phone was put down at a wall: finds a wall in the rooms where it lies just the same, as far off and at the same angle, and the whole walk fits.
+    to: a place in the rooms, the nearer the better. Returns where the shot has to be, or None."""
+    import random
+    import time
+    from .volume import members
+    r, dg, end = random.Random(seed), bpy.context.evaluated_depsgraph_get(), time.time() + seconds
+    lay, n, off, lo, hi = Vector(wall[:3]), Vector((wall[3], wall[4], 0)), wall[5], wall[6], wall[7]
+    path = [pose(ob, f)[0] for f in np.linspace(first, last, 60)]
+    people, turn = filmed(base), math.atan2(n.y, n.x)
+    cells, W = [], root.matrix_world.copy()
+    for o in members(root):
+        if o.get("part_of") == "floor":
+            cells += [(W @ o.matrix_local @ p.center) for p in o.data.polygons if p.area > .05]
+    if not cells:
+        return None
+    if to is not None:
+        cells.sort(key=lambda c: (c - to).length)
+    # where the walk goes through between the end of that wall and the next one: the wall has to end before it there too
+    along, through = Vector((-n.y, n.x, 0)), []
+    fine = [pose(ob, f)[0] - lay for f in np.linspace(first, last, 400)]
+    for a, b in zip(fine, fine[1:]):
+        x, y = a.dot(n) + off, b.dot(n) + off
+        if x * y < 0:
+            through.append((a.lerp(b, x / (x - y))).dot(along))
+    least, most = max([s for s in through if s < 0], default=None), min([s for s in through if s > 0], default=None)
+    lo, hi = max(lo, least + .3) if least is not None else lo, min(hi, most - .3) if most is not None else hi
+    best, look = None, []
+    for f in np.linspace(first, last, 200):
+        at, q = pose(ob, f)
+        if (at - lay).length < .25:
+            v = q @ Vector((0, 0, -1))
+            look.append(Vector((v.x, v.y, max(.02, v.z))).normalized())
+    look = look[::max(1, len(look) // 5)]
+    for i in range(tries):
+        if time.time() > end or best and i > 2500 and to is None:
+            break
+        c = cells[min(len(cells) - 1, int(len(cells) * r.random() ** 2.5))] if to is not None else r.choice(cells)
+        c = c + Vector((r.uniform(-.8, .8), r.uniform(-.8, .8), 0))
+        h = scene.ray_cast(dg, c + Vector((0, 0, .5)), Vector((0, 0, -1)), distance=1)
+        if not h[0] or h[4] is None or h[4].get("part_of") != "floor":
+            continue
+        floor, a = h[1].z, r.uniform(0, math.tau)
+        up = Vector((0, 0, 1))
+        h = scene.ray_cast(dg, Vector((c.x, c.y, floor + 1)), Vector((math.cos(a), math.sin(a), 0)), distance=4)
+        if not h[0] or h[4].get("part_of") != "walls" or abs(h[2].z) > .05:
+            continue
+        N = Vector((h[2].x, h[2].y, 0)).normalized()
+        N = N if N.x * math.cos(a) + N.y * math.sin(a) < 0 else -N
+        side = up.cross(N)
+        foot = Vector((h[1].x, h[1].y, floor))
+
+        def wall_at(s):
+            q = scene.ray_cast(dg, foot + side * s + up + N * .15, -N, distance=.3)
+            return q[0] and abs((q[1] - foot).dot(N)) < .03
+        if least is not None or most is not None:  # slid along until its end is where the real one ended
+            way = 1 if most is not None else -1
+            e = next((s for s in np.arange(.05, 4, .1) if not wall_at(way * s)), None)
+            if e is None:
+                continue
+            foot += side * way * (e - .05 - r.uniform(max(.06, (hi if way > 0 else -lo) - .15), (hi if way > 0 else -lo) + .1))
+        T = Matrix.Translation(foot + N * off) @ Matrix.Rotation(math.atan2(N.y, N.x) - turn, 4, "Z") @ Matrix.Translation((-lay.x, -lay.y, 0))
+        spot = T @ lay
+        # the wall is behind the phone, right down to the floor, and goes on as far as the real one did
+        real, much = [s for s in np.linspace(lo + .08, hi - .08, 7)], 0
+        for s in real:
+            for z in (.12, 1.2):
+                q = scene.ray_cast(dg, Vector((spot.x, spot.y, floor + z)) + side * s + N * .15, -N, distance=off + .25)
+                much += bool(q[0] and abs((q[1] - foot).dot(N)) < .03)
+        behind = scene.ray_cast(dg, Vector((spot.x, spot.y, floor + .1)), -N, distance=off + .05)
+        if not behind[0] or much < 9:
+            continue
+        near = clear(scene, dg, T, path, floor, spot)
+        if not near or people and not roomy(scene, dg, T, people):
+            continue
+        far = [(q[1] - spot).length if q[0] else 12. for q in (scene.ray_cast(dg, spot + up * .15, T.to_3x3() @ v, distance=12) for v in look)]
+        score = much / 7 + min(near, 1.) * 2 + min(8, float(np.mean(far or [0]))) * .4 - ((spot - to).length * .2 if to is not None else 0) + r.random() * .3
+        if best is None or score > best[0]:
+            best = score, T
+    return best and best[1]
+
+
+def settle(base, ob, scene, root, rooms, seed=0, tries=4000, first=1, last=None):
     """Finds a random spot in the rooms where the whole walk fits: nothing in the way of the camera, the floor where the floor was."""
     import random
     from .volume import members
     r = random.Random(seed)
     dg = bpy.context.evaluated_depsgraph_get()
-    n = scene.frame_end
+    n = last or scene.frame_end
     path = []
     fc = {(c.data_path, c.array_index): c for b in __import__(__package__ + ".volume", fromlist=["bags"]).bags(ob.animation_data.action) for c in b.fcurves}
-    for f in np.linspace(1, n, 40):
+    for f in np.linspace(first, n, 40):
         path.append(Vector([fc["location", i].evaluate(f) for i in range(3)]))
-    look = [Quaternion([fc["rotation_quaternion", i].evaluate(f) for i in range(4)]) @ Vector((0, 0, -1)) for f in np.linspace(1, n, 16)]
+    look = [Quaternion([fc["rotation_quaternion", i].evaluate(f) for i in range(4)]) @ Vector((0, 0, -1)) for f in np.linspace(first, n, 16)]
     look = [Vector((v.x, v.y, max(-.12, min(.12, v.z)))).normalized() for v in look if Vector((v.x, v.y)).length > .2] or [Vector((0, 1, 0))]  # what lies ahead, not the bit of floor in front of it
     big = [q for q in rooms if q.area > 25 and q.kind not in ("void", "stairs", "twist") and q.height > 2.3] or list(rooms)
     if not big:
         raise ValueError("There are no rooms yet. Press Generate first.")
     best, W, people = None, root.matrix_world.copy(), filmed(base)
+    wall = list(base.get("liminal_wall") or [])
+    if wall:
+        T = against(base, ob, scene, root, wall, seed, first, n)
+        if T:
+            base.matrix_world = T
+            return 1.
     skip = [o for o in (o for o in members(root)) if o.get("part_of") == "light"]
     hidden = [(o, o.hide_viewport) for o in skip]
     floors = [o for o in members(root) if o.get("part_of") == "floor"]
@@ -201,25 +365,8 @@ def settle(base, ob, scene, root, rooms, seed=0, tries=4000):
         c.z = hit[1].z
         yaw = r.uniform(0, math.tau)
         T = Matrix.Translation(c) @ Matrix.Rotation(yaw, 4, "Z")
-        pts, ok = [T @ p for p in path], True
-        for a, b in zip(pts, pts[1:]):
-            d = b - a
-            if d.length > 1e-4 and scene.ray_cast(dg, a, d.normalized(), distance=d.length + .25)[0]:
-                ok = False
-                break
-        if not ok:
-            continue
-        near = 99.
-        for p in pts[::6]:  # room to breathe all round, and something under the feet
-            for k in range(8):
-                h = scene.ray_cast(dg, p, Vector((math.cos(k * .785), math.sin(k * .785), 0)), distance=3)
-                near = min(near, (h[1] - p).length if h[0] else 3)
-            h = scene.ray_cast(dg, p, Vector((0, 0, -1)), distance=4)
-            if not h[0] or abs(h[1].z - c.z) > .25:
-                near = 0
-            if near < .35:
-                break
-        if near < .35:
+        pts, near = [T @ p for p in path], clear(scene, dg, T, path, c.z)
+        if not near:
             continue
         if people and not roomy(scene, dg, T, people):
             continue

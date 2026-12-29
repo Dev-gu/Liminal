@@ -7,7 +7,7 @@ const lim=v=>Math.max(0,Math.min(1,v)), S=(a,b,v)=>{const t=lim((v-a)/(b-a));ret
 const vn=(s,x,y,k)=>{const i=Math.floor(x),j=Math.floor(y),f=x-i,g=y-j,a=f*f*f*(f*(6*f-15)+10),b=g*g*g*(g*(6*g-15)+10),q=(p,r)=>U(s,i+p,j+r,k)*2-1;return(q(0,0)*(1-a)+q(1,0)*a)*(1-b)+(q(0,1)*(1-a)+q(1,1)*a)*b};
 // Chunks that have to stay straight
 const stiffMemo=new Map(), cornMemo=new Map();
-function stiff(base,f,x,y){ const k=base+'|'+f+'|'+x+'|'+y; let v=stiffMemo.get(k); if(v!==undefined)return v; if(stiffMemo.size>20000)stiffMemo.clear(); v=!!special(base,f,x,y)||isTwist(special(base,f-1,x,y))||isTwist(special(base,f+1,x,y))||poolLevel(base,f)||!!zoneAt(floorSeed(base,f),x,y).z;
+function stiff(base,f,x,y){ const k=base+'|'+f+'|'+x+'|'+y; let v=stiffMemo.get(k); if(v!==undefined)return v; if(stiffMemo.size>20000)stiffMemo.clear(); v=!!hook.still?.(f,x,y)||!!special(base,f,x,y)||isTwist(special(base,f-1,x,y))||isTwist(special(base,f+1,x,y))||poolLevel(base,f)||!!zoneAt(floorSeed(base,f),x,y).z;
   if(!v){const X=x*K,Y=y*K;out:for(let g=0;g<3;g++)for(let j=y-5;j<=y+2;j++)for(let i=x-5;i<=x+2;i++)for(const R of roomsOf(base,f+g,i,j))if(R.lv&&R.lv>=g&&R.bb[0]<X+K+1&&R.bb[1]>X-1&&R.bb[2]<Y+K+1&&R.bb[3]>Y-1){v=true;break out}} stiffMemo.set(k,v); return v; }
 // How crooked the place is at the corner (i,j) between four chunks, 0 to 1
 export function corner(base,f,i,j){ const k=base+'|'+f+'|'+i+'|'+j; let v=cornMemo.get(k); if(v!==undefined)return v; if(cornMemo.size>20000)cornMemo.clear(); const n=echo(base,f),mem=memoryOf(floorSeed(base,f)); v=0;

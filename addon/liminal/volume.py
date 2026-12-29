@@ -140,7 +140,8 @@ def request(ob, dg):
         if e.built != "any":
             q["set"]["made"] = [] if e.built == "none" else [e.built]
         extra.append(q)
-    return z, {"seed": p.seed, "place": list(p.place), "floor": p.depth + len(masks) - 1, "x": x, "y": y, "w": w, "h": h,
+    from . import film
+    return z, {"walk": film.walk(ob), "seed": p.seed, "place": list(p.place), "floor": p.depth + len(masks) - 1, "x": x, "y": y, "w": w, "h": h,
                "masks": [base64.b64encode(bytes(m)).decode() for m in masks], "settings": s, "rooms": rooms, "extra": extra}
 
 
@@ -241,8 +242,121 @@ def generate(ob, context):
     return root, head
 
 
-FLOOR_KEEP = ("name", "stops", "lights_on", "dirt", "forgotten", "open_top", "hidden")
-ROOM_KEEP = ("theme", "wall", "floor", "ceiling", "use_height", "height", "age", "dark", "lamps", "built", "more", "stops", "dirt", "forgotten", "density", "tint", "tint_on", "lights_on", "open_top", "hidden")
+SIDES = ("front", "back", "left", "right")  # as Blender names them: the front view looks from below on the map, the right view from the right
+WALLS = tuple("wall_" + s for s in SIDES)
+FLOOR_KEEP = ("name", "stops", "lights_on", "dirt", "forgotten", "open_top", "hidden", *WALLS)
+ROOM_KEEP = ("theme", "wall", "floor", "ceiling", "use_height", "height", "age", "dark", "lamps", "built", "more", "stops", "dirt", "forgotten", "density", "tint", "tint_on", "lights_on", "open_top", "hidden", *WALLS)
+
+
+def open_walls():
+    """Takes the walls on some sides away without touching the mesh. A wall counts to the side one would have to look through it from: the front wall of every room, seen from the front.
+    The walls behind it stay, and so do the backs of the rooms. Far in: that much of the place is cut off on this side, whole."""
+    g = bpy.data.node_groups.get("Liminal open walls")
+    if g:
+        return g
+    g = bpy.data.node_groups.new("Liminal open walls", "GeometryNodeTree")
+    g.is_modifier = True
+    sock = lambda n, k, way="INPUT": g.interface.new_socket(n, in_out=way, socket_type="NodeSocket" + k)
+    sock("Geometry", "Geometry")
+    sock("Geometry", "Geometry", "OUTPUT")
+    for s in SIDES:
+        sock(s, "Float")
+    for s in ("far", "x0", "y0", "x1", "y1"):
+        sock(s, "Float")
+    b = nodes.B(g)
+    gi, go, gone = b.new("NodeGroupInput"), b.new("NodeGroupOutput"), b.new("GeometryNodeDeleteGeometry", domain="FACE")
+    normal = b.new("GeometryNodeInputNormal")
+    n, p = b.sep(next((o for o in normal.outputs if o.name == "True Normal"), normal.outputs[0])), b.sep(b.new("GeometryNodeInputPosition").outputs[0])
+    total = 0.
+    for s, away, edge in (("front", n[1], b.sub(p[1], gi.outputs["y0"])), ("back", b.mul(n[1], -1), b.sub(gi.outputs["y1"], p[1])),
+                          ("left", n[0], b.sub(p[0], gi.outputs["x0"])), ("right", b.mul(n[0], -1), b.sub(gi.outputs["x1"], p[0]))):
+        total = b.add(total, b.mul(gi.outputs[s], b.math("MAXIMUM", b.math("GREATER_THAN", away, .35), b.math("LESS_THAN", edge, gi.outputs["far"]))))
+    b.put(gone.inputs["Geometry"], gi.outputs["Geometry"])
+    b.put(gone.inputs["Selection"], b.math("GREATER_THAN", total, .5))
+    b.put(go.inputs[0], gone.outputs[0])
+    return g
+
+
+def reach(root):
+    """How far the rooms go, in their own space: x0, y0, x1, y1."""
+    if "reach" not in root:
+        c = [v for o in members(root) if o.get("part_of") == "floor" and o.data and len(o.data.vertices) for v in o.bound_box]
+        root["reach"] = [min(v[0] for v in c), min(v[1] for v in c), max(v[0] for v in c), max(v[1] for v in c)] if c else [0., 0., 0., 0.]
+    return list(root["reach"])
+
+
+def sides(p, f, r):
+    return [any(q is not None and getattr(q, w) for q in (p, f, r)) for w in WALLS]
+
+
+def open_side(o, on, far, box, render):
+    """Puts the opened sides on one object with walls, or takes them off again."""
+    md = o.modifiers.get("Open walls")
+    if not any(on):
+        if md:
+            o.modifiers.remove(md)
+        return
+    if md is None:
+        md = o.modifiers.new("Open walls", "NODES")
+        md.node_group = open_walls()
+    ids = {s.name: s.identifier for s in md.node_group.interface.items_tree if s.in_out == "INPUT"}
+    for n, v in (*zip(SIDES, on), ("far", far), *zip(("x0", "y0", "x1", "y1"), box)):
+        if hasattr(md, "properties"):
+            getattr(md.properties.inputs, ids[n]).value = float(v)
+        else:
+            md[ids[n]] = float(v)
+    md.show_render = render
+
+
+def hanging(walls, box):
+    """What hangs on a wall that was taken away would be left in the air. Gives a test for the things of one room. walls: (object, which sides are open, how far in)."""
+    V, P, far = [], [], 0.
+    for o, on, deep in walls:
+        far, at = deep, len(V)
+        V += [v.co.copy() for v in o.data.vertices]
+        for q in o.data.polygons:
+            n = q.normal
+            if on[0] and n.y > .35 or on[1] and n.y < -.35 or on[2] and n.x > .35 or on[3] and n.x < -.35:
+                P.append([at + i for i in q.vertices])
+        sides_ = on
+    tree = BVHTree.FromPolygons(V, P) if P else None
+
+    def test(o, floor):
+        M = o.matrix_local
+        c = [M @ Vector(v) for v in o.bound_box]
+        mid = sum(c, Vector()) / 8
+        d = (mid.y - box[1], box[3] - mid.y, mid.x - box[0], box[2] - mid.x)
+        if any(s and e < far for s, e in zip(sides_, d)):
+            return True
+        hit = tree.find_nearest(mid, .6) if tree else (None,)
+        if hit[0] is None:
+            return False
+        off = [abs((v - hit[0]).dot(hit[1])) for v in c]
+        return min(off) < .06 and min(v.z for v in c) > floor + .25 or max(off) < .3  # hangs there, or is flat against it, like a mirror as big as the wall
+    return test
+
+
+class whole:
+    """While something is measured, walls that were only taken away to look inside are back."""
+
+    def __init__(self, root):
+        self.root, self.was = root, []
+
+    def __enter__(self):
+        for o in members(self.root):
+            md = o.modifiers.get("Open walls") if o.type == "MESH" else None
+            if md:
+                self.was.append((md, "show_viewport", md.show_viewport))
+                md.show_viewport = False
+            if o.get("cutaway"):
+                self.was += [(o, "hide_viewport", o.hide_viewport), (o, "hide_render", o.hide_render)]
+                o.hide_viewport = o.hide_render = False
+        bpy.context.view_layer.update()
+
+    def __exit__(self, *_):
+        for o, k, v in self.was:
+            setattr(o, k, v)
+        bpy.context.view_layer.update()
 
 
 def refresh(ob):
@@ -254,6 +368,16 @@ def refresh(ob):
     rooms = {r.index: r for r in p.rooms}
     floors = {f.level: f for f in p.floors}
     lid = min((f.level for f in p.floors if f.open_top), default=1 << 30)  # looking into this floor from above: whatever lies over it is in the way
+    box, by_room, tests = reach(root), {}, {}
+    for o in members(root):
+        if o.get("part_of") == "walls":
+            r = rooms.get(o.get("room", -1))
+            on = sides(p, floors.get(r.level) if r else None, r)
+            open_side(o, on, p.wall_far, box, p.wall_render)
+            if any(on):
+                by_room.setdefault(o.get("room", -1), []).append((o, on, p.wall_far))
+    for k, w in by_room.items():
+        tests[k] = hanging(w, box)
     for o in members(root):
         part = o.get("part_of")
         if not part:
@@ -266,6 +390,8 @@ def refresh(ob):
         o["room_stops"], o["stops"] = st, own.stops
         o["off"] = 0. if on and own.on else 1.
         o["dirt"] = p.dirt + (f.dirt if f else 0) + (r.dirt if r else 0) + own.dirt
+        if part == "walls":
+            o["print"] = p.paper - 1
         o["forgotten"] = p.forgotten + (f.forgotten if f else 0) + (r.forgotten if r else 0)
         t = own.tint if own.tint_on else r.tint if r and r.tint_on else p.tint if p.tint_on else None
         o["tint"] = [*t, 1.] if t else [0., 0., 0., 0.]
@@ -274,21 +400,30 @@ def refresh(ob):
             gone = gone or o["rank"] > p.density * (r.density if r else 1)
         if part == "object" and not p.show_objects and not o.get("lamp_model") or part == "object" and o.get("mirror") and not p.mirrors:
             gone = True
-        o.hide_render = gone
         top = part == "ceiling" or part == "lamps" or o.get("lamp_model")
-        o.hide_viewport = gone or bool(top and (p.open_top or f and f.open_top or r and r.open_top)) or bool(r and r.level > lid)
+        roof = bool(top and (p.open_top or f and f.open_top or r and r.open_top)) or bool(r and r.level > lid)
+        o["out"] = gone or bool(r and r.level > lid and p.roof_render)
+        air = bool(not gone and part == "object" and not o.get("lamp_model") and o.parent == root and r and r.index in tests and tests[r.index](o, r.mid[2]))
+        if air:
+            o["cutaway"] = True
+        elif "cutaway" in o:
+            del o["cutaway"]
+        o.hide_render = gone or air and p.wall_render or roof and p.roof_render
+        o.hide_viewport = gone or roof or air
         if part == "light":
             src = o.parent if o.parent and o.parent.get("part_of") in ("object", "lamps") else None
             g = src.liminal_thing if src else own
             k = 2 ** (st + own.stops + (g.stops if src else 0) + context_stops()) * (1 if on and own.on and g.on else 0)
             c = g.tint if g.tint_on else t
             o["now"] = o["watts"] * k
+            if o.get("down"):
+                o.data.spread = math.radians(p.beam)
             if not o.get("flicker"):
                 o.data.energy = o["now"]
             o.data.color = [a * b for a, b in zip(o["glow"], c or (1, 1, 1))]
             if src:
-                o.hide_render = src.hide_render
-                o.hide_viewport = src.hide_render or bool(r and r.level > lid)
+                o.hide_render = bool(src.get("out"))  # a lamp that is only out of the way still shines
+                o.hide_viewport = bool(src.get("out")) or bool(r and r.level > lid)
     for o in members(root):
         o.update_tag()
 
