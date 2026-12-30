@@ -5,6 +5,7 @@
 - **A new VFX breakdown.** Pick the points where the film stops: a click adds one, another takes it away, and in the timeline you can drag them. At each point the picture goes back to the footage and through every stage, then the film goes on. Sound stops and starts with it.
 - **A flight over your rooms** in the breakdown, on by default. The camera rises out of its place, ceiling panels and the walls in the way lift off one after the other, the view turns slowly over black, and everything goes back together on the way in.
 - **Calmer cutouts.** Every new cutout now ends with a pass that takes flicker off the edges and closes holes in a cheek beside a hand. For a cutout that is finished already, press *Calm the edges*: nothing is cut out again, and *Go on* renders only the pictures that changed.
+- **1.5.2:** ceiling and walls lift off and come back smoothly from the first picture of the flight to the last. Before, they jumped half open. Flights made with 1.5.0 or 1.5.1 are rendered again when you press the button.
 - **1.5.1:** in the flight, narrow strips of wall go and come back with the wall they belong to, and no scraps are left hanging in the air.
 - **Breaking walls open is about twice as fast** in big volumes. The holes look exactly the same.
 - **Loose ceiling tiles.** Here and there a tile is pushed up, turned or tilted a little. The slider is under *What gets generated*.

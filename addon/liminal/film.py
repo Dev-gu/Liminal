@@ -908,8 +908,11 @@ def outdated(scene, f, out, little=False):
     if f.get("outdated") == stamp:
         return 0  # this cutout was looked at already, the pictures are from after it
     f["outdated"], d, n = stamp, os.path.join(out_folder(scene), "pictures"), 0
+    since = os.path.getmtime(p) if stamp else 0
     for k in note(p).get("again") or ():
         p = os.path.join(d, "%04d.png" % (f.start + k - 1))
+        if k <= f.length and os.path.exists(p) and os.path.getmtime(p) > since:
+            continue  # was rendered with the new cutout already
         if k <= f.length and os.path.exists(p):
             os.makedirs(d + " before", exist_ok=True)
             os.replace(p, os.path.join(d + " before", os.path.basename(p)))

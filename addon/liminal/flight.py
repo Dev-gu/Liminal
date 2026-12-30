@@ -15,7 +15,7 @@ CELL = 1.22  # two ceiling tiles
 WIDE = 24.  # metres round the camera that are shown at most
 LENS = 70.
 LIFT = .85  # seconds one panel needs
-VERSION = 1  # pictures made by another one are made again
+VERSION = 2  # pictures made by another one are made again
 KINDS = {"FLOAT": ("value", 1, np.float32), "INT": ("value", 1, np.int32), "INT8": ("value", 1, np.int32), "BOOLEAN": ("value", 1, bool), "FLOAT_VECTOR": ("vector", 3, np.float32), "FLOAT2": ("vector", 2, np.float32), "FLOAT_COLOR": ("color", 4, np.float32), "BYTE_COLOR": ("color", 4, np.float32)}
 
 
@@ -523,6 +523,7 @@ class Flight:
                 j = int(wide * 1.1)
                 for a in hit:
                     on[max(0, a - j):a + j + 1] = True
+            on[:wide // 2 + 2] = on[-(wide // 2 + 2):] = False  # everything starts and ends in its place, without a jump
             g = np.convolve(np.concatenate([np.zeros(wide), on.astype(float), np.zeros(wide)]), kernel, "same")[wide:-wide]
             g[0] = g[-1] = 0
             q.g = soft(g).astype(np.float32)

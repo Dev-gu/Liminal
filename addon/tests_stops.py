@@ -27,7 +27,7 @@ def cam(at,e):
 for seed,size,hi,rot in ((7,24,3,(1.5,.1,2.)),(12,30,3,(.3,0,-1.)),(5,24,7,(2.2,-.2,.4))):
     v=world(seed,size,hi);r=volume.root_of(v);z=min((flight.plate(o)[1].z for o in volume.members(r) if o.get('part_of')=='floor'),default=0);fl=[o for o in volume.members(r) if o.get('part_of')=='floor'];a,b=flight.plate(fl[0]);c=cam(((a.x+b.x)/2,(a.y+b.y)/2,b.z+1.4),rot);s.render.resolution_x,s.render.resolution_y=1920,1440
     names=sorted(o.name for o in bpy.data.objects);hid={o.name:o.hide_render for o in bpy.data.objects};nm=len(bpy.data.meshes);en={l.name:l.energy for l in bpy.data.lights}
-    K=vfx.Kept();t=time.time();F=flight.Flight(s,v,1,8,60,K);n='%d %d m:'%(seed,size);ok(n+' taken apart',len(F.pieces)>50,'%.1f s'%(time.time()-t),len(F.pieces),{k:sum(q.kind==k for q in F.pieces) for k in ('ceiling','wall','up')})
+    K=vfx.Kept();t=time.time();F=flight.Flight(s,v,1,8,60,K);n='%d %d m:'%(seed,size);ok(n+' taken apart',len(F.pieces)>50,'%.1f s'%(time.time()-t),len(F.pieces),{k:sum(q.kind==k for q in F.pieces) for k in ('ceiling','wall','up')});ok(n+' no jump at the start or end',max(max(float(abs(q.g[1:]-q.g[:-1]).max()) for q in F.pieces),0)<2.2/round(flight.LIFT*F.fps) and max(float(max(q.g[1],q.g[-2])) for q in F.pieces)<.01)
     # nothing is lost: the surface of the copies is the surface of the originals
     dg=bpy.context.evaluated_depsgraph_get()
     def area(obs):return sum(p.area for o in obs for p in o.evaluated_get(dg).to_mesh().polygons)
