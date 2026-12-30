@@ -23,6 +23,8 @@ FLOW, EDGE = 640, 960  # how wide the pictures are in which movement is followed
 REACH = 15  # so many dots of the small picture round a spot say what is inside and what is outside there
 AROUND = [(y, x) for y in range(-REACH, REACH + 1, 2) for x in range(-REACH, REACH + 1, 2) if 4 <= y * y + x * x <= REACH ** 2]
 FAINT = .42  # with a larger share of half see-through dots around it, it is hair or blur
+CLEAR = 10  # how different inside and outside must look before a colour proves anything: shade and dark hair do not
+LONGER = 1.5  # a change whose new edge is so many times as long as the old one is none
 mine = local()
 
 
@@ -78,8 +80,8 @@ def alike(film, a, other=None, again=1):
         far.append(d[3])  # the fourth nearest: one odd dot proves nothing
     i, o = far
     known, out = (i < 900) & (o < 900), a.astype(np.float32)
-    for sure, maybe, to in ((known & (o < 5) & (i > 2.2 * o + 3) & (a[ys, xs] > 60), known & (o < 12) & (i > 1.2 * o), 0.),
-                            (known & (i < 4) & (o > 2.5 * i + 3) & (a[ys, xs] < 200), known & (i < 8) & (o > 1.5 * i), 255.)):
+    for sure, maybe, to in ((known & (o < 5) & (i > 2.2 * o + CLEAR) & (a[ys, xs] > 60), known & (o < 12) & (i > 1.2 * o), 0.),
+                            (known & (i < 4) & (o > 2.5 * i + CLEAR) & (a[ys, xs] < 200), known & (i < 8) & (o > 1.5 * i), 255.)):
         z, near = np.zeros((h, w), np.uint8), np.zeros((h, w), np.uint8)
         z[ys, xs], near[ys, xs] = sure, maybe
         z = cv2.morphologyEx(z, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
@@ -87,7 +89,7 @@ def alike(film, a, other=None, again=1):
             z |= cv2.dilate(z, np.ones((3, 3), np.uint8)) & near
         t = np.clip(cv2.GaussianBlur(z.astype(np.float32), (0, 0), .8) * 1.4, 0, 1)
         out = out * (1 - t) + to * t
-    out = out.round().astype(np.uint8)
+    out = calmer(a, out.round().astype(np.uint8))
     # what came loose by that was hanging on what went
     n, l, st, _ = cv2.connectedComponentsWithStats((out > 60).astype(np.uint8), connectivity=8)
     was, _, big, _ = cv2.connectedComponentsWithStats((a > 60).astype(np.uint8), connectivity=8)
@@ -97,6 +99,27 @@ def alike(film, a, other=None, again=1):
         go = np.isin(l, np.unique(l[loose])[np.unique(l[loose]) > 0])
         out[cv2.dilate(go.astype(np.uint8), np.ones((3, 3), np.uint8)) * ((out <= 60) | go) > 0] = 0
     return alike(film, out, other, again - 1) if again else out  # what lay behind it is at the edge now
+
+
+def calmer(a, b):
+    """Takes back every change from a to b that makes the outline longer: that is no crumb, that is a bite out of somebody whose shadow has the colour of the wall."""
+    was, now, near = a > 127, b > 127, np.ones((3, 3), np.uint8)
+    keep = np.zeros(a.shape, np.uint8)
+    for side in (was & ~now, now & ~was):
+        n, l, st, _ = cv2.connectedComponentsWithStats(side.astype(np.uint8), connectivity=8)
+        from_ = ~was if side[was].any() else was  # the side the changed spot goes over to
+        for j in range(1, n):
+            x, y, w, h = st[j, :4]
+            cut = np.s_[max(y - 2, 0):y + h + 2, max(x - 2, 0):x + w + 2]
+            one = l[cut] == j
+            rim = (cv2.dilate(one.astype(np.uint8), np.uint8([[0, 1, 0], [1, 1, 1], [0, 1, 0]])) > 0) & ~one
+            joined = (rim & from_[cut]).sum()
+            if rim.sum() - joined > LONGER * joined:
+                keep[cut][one] = 1
+    if not keep.any():
+        return b
+    t = np.clip(cv2.GaussianBlur(cv2.dilate(keep, near, iterations=2).astype(np.float32), (0, 0), .8) * 1.4, 0, 1)
+    return (b * (1 - t) + a * t).round().astype(np.uint8)
 
 
 class Film:

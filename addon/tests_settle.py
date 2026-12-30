@@ -75,5 +75,14 @@ with tempfile.TemporaryDirectory() as d:
     info = json.load(open(os.path.join(out, "clip.json")))
     check("what changed is noted", info["settled"] and info["again"] == sorted(got))
     check("a second time does nothing", S.settle(out, threads=2) == {})
+# a shadow on somebody, in the colour of the wall and touching the edge: the cutout is right there and stays whole
+m, s = np.zeros((480, 640), np.uint8), np.zeros((480, 640), np.uint8)
+cv2.circle(m, (300, 240), 120, 255, -1, cv2.LINE_AA)
+cv2.ellipse(s, (419, 240), (6, 4), 0, 0, 360, 255, -1)
+f = np.where(((m > 127) & (s == 0))[..., None], np.uint8((150, 180, 225)), np.uint8((40, 80, 120)))
+lost = lambda: (S.alike(f, m).astype(int) - m < -100).sum()
+whole, S.LONGER = lost(), 1e9
+bitten, S.LONGER = lost(), 1.5
+check("a shadow in the colour of the wall is no bite", bitten > 15 and whole < .2 * bitten, "%d dots gone without the rule, %d with it" % (bitten, whole))
 print("done, %d bad" % bad)
 sys.exit(bad > 0)
