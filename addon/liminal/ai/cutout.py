@@ -553,26 +553,6 @@ def everybody(fr, fps):
     return people
 
 
-TRUST = {}
-
-
-def decided(one, two):
-    """Where the better outline is only half sure over a wide patch, a leg that goes dim in a fast turn, and the first is quite sure, the first counts."""
-    h, w = one.shape
-    s = 480 / h
-    a, b = (cv2.resize(q, (round(w * s), 480), interpolation=cv2.INTER_AREA) for q in (one, two))
-    ker = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
-    u = cv2.morphologyEx(((a > 240) & (b > 5) & (b < 225)).astype(np.uint8), cv2.MORPH_OPEN, ker(4))
-    if u.any():  # the soft side of a fast hand is half sure too, but it is never far from what is sure
-        far, n = cv2.distanceTransform((b < 225).astype(np.uint8), cv2.DIST_L2, 5), cv2.connectedComponents(u)[1]
-        u *= np.isin(n, [j for j in range(1, n.max() + 1) if np.percentile(far[n == j], 95) > 22])
-    if not u.any():
-        return two.astype(np.float32)
-    t = cv2.GaussianBlur((cv2.dilate(u, ker(9)) & (cv2.dilate(a, ker(1)) > 60)).astype(np.float32), (0, 0), 2)
-    two = two.astype(np.float32)
-    return two + np.clip(one.astype(np.float32) - two, 0, None) * cv2.resize(t, (w, h))
-
-
 def halves(b):
     """Wide patches that are neither in nor out, in an outline 480 lines high. The soft side of something fast is unsure too, but only a little way from what is sure."""
     ker = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
@@ -744,197 +724,294 @@ def steady(two, fps, again=1):
     return sorted({*done, *(steady(two, fps, again - 1) if again and done else ())})  # what is whole now helps its neighbours
 
 
-def together(fr, one, two, every, other, ids, fps, base, share):
-    """Joins both outlines for the pictures in ids. The second is the better one. The first still keeps parts that it loses; they count where the place behind,
-    put together from the pictures before and after, is known and looks different from what is seen: there somebody is.
-    other: outlines of the other people, picture number -> list; what belongs to them is never taken.
-    Gives back what to paint over: a fast hand is filmed half see-through, so it is made firm and the place behind is taken out of its colour."""
-    H, W = fr[0].shape[:2]
-    w = min(W, 800)
-    h = round(w * H / W)
+def witness(fr, ids, size=640):
+    """A third opinion, one picture at a time: which pixels are a person and which are a couch, a curtain, a floor (EoMT on DINOv3, taught with the 133 things and surroundings of COCO).
+    Its edges are coarse, but it knows what things are, and the two that follow outlines do not. Gives picture number, 0..255 how surely it is somebody, and who: the same number is the same person."""
+    from transformers import AutoModelForUniversalSegmentation
+    m = AutoModelForUniversalSegmentation.from_pretrained(M("people")).to(DEV).eval()  # half the digits are not enough for it, everything comes out empty
+    off, by = (torch.tensor(v, device=DEV)[None, :, None, None] for v in ((.485, .456, .406), (.229, .224, .225)))
+    for i in ids:
+        h, w = fr[i].shape[:2]
+        z = size / max(h, w)
+        x = torch.from_numpy(rgb(fr[i])).to(DEV).permute(2, 0, 1)[None].float() / 255
+        x = (torch.nn.functional.interpolate(x, (round(h * z), round(w * z)), mode="bilinear", antialias=True, align_corners=False) - off) / by
+        x = torch.nn.functional.pad(x, (0, size - x.shape[3], 0, size - x.shape[2]))
+        with torch.inference_mode(), torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
+            y = m(pixel_values=x)
+        what, where = y.class_queries_logits.float().softmax(-1)[0], y.masks_queries_logits.float().sigmoid()[0]
+        q = where.shape[1:]
+        where = where[:, :round(q[0] * h * z / size), :round(q[1] * w * z / size)]
+        each = what[:, 0, None, None] * where
+        us = each.sum(0)
+        else_ = ((what[:, 1:-1].max(1)[0] * (what[:, :-1].argmax(1) != 0))[:, None, None] * where).max(0)[0]
+        yield i, (us / (us + else_).clamp(min=.15)).clamp(0, 1).mul(255).round().byte().cpu().numpy(), (each.argmax(0) + 1).byte().cpu().numpy()
+    del m
+    torch.cuda.empty_cache()
+
+
+SEEN, WHO = {}, {}  # picture number -> how surely every pixel is somebody, and who, by the third model
+
+
+def hung(ask, fr, soft):
+    """Is it somebody in a photo on the wall? Then a picture frame is round them, picture after picture."""
+    ks, yes = [i for i in sorted(soft) if (soft[i] > 127).mean() > .0005], []
+    for i in sorted({ks[int(len(ks) * (n + .5) / 7)] for n in range(7)}) if ks else ():
+        a = soft[i] > 127
+        yes.append(any(a[max(0, b[1]):b[3] + 1, max(0, b[0]):b[2] + 1].sum() > .9 * a.sum() and (b[2] - b[0]) * (b[3] - b[1]) < .4 * a.size for _, b in ask(fr[i], "a picture frame. a framed photo.", .25)))
+    return bool(yes) and np.mean(yes) >= .5
+
+
+def missed(fr, people, fps):
+    """An arm swung in front of a face, somebody half behind a cupboard: both models can leave them out for a whole second. What the third one is sure of and nobody follows is followed now.
+    What belongs to somebody already there is added to them, anybody else becomes somebody new. Gives the new list."""
+    from PIL import Image
+    from transformers import Sam2Model, Sam2Processor
+    if not SEEN:
+        return people
+    h, w = fr[0].shape[:2]
+    H, W = next(iter(SEEN.values())).shape
     ker = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
-    step = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
-    tiny = lambda p: cv2.resize(p, (w, h), interpolation=cv2.INTER_AREA)
-    gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
-    lag = max(1, round(fps / 30))
-    lags = sorted({max(1, round(fps * t)) for t in (.1, .17, .27, .37, .5, .67)})
-    none = np.zeros((H, W), np.uint8)
-    differ = lambda k: float((cv2.absdiff(one.get(k, none), two.get(k, none)) > 50).mean()) > .0004
-    ids = [k for k in ids if k in one and k in two]
-    astray = {k for k in ids if ((one[k] > 127) & (two[k] < 40)).sum() > .35 * (two[k] > 127).sum()}  # the first has wandered off to something else
-    hard = [k for k in ids if differ(k) and k not in astray]
-    need = {j for k in hard for j in [k] + [k + s * l for l in lags for s in (-1, 1)] if 0 <= j < len(fr)}
-    P = {j: tiny(fr[j]) for j in need}
-    A = {j: tiny(every.get(j, none)).astype(np.float32) / 255 for j in need}  # everybody hides the place behind
-    G = {j: cv2.cvtColor(p, cv2.COLOR_BGR2GRAY) for j, p in P.items()}
-    lk = dict(winSize=(31, 31), maxLevel=5)
+    low = lambda a: cv2.resize(a, (W, H), interpolation=cv2.INTER_AREA)
+    ids, have = sorted(SEEN), {}
+    step = max(1, ids[1] - ids[0]) if len(ids) > 1 else 1
 
-    def theirs(k):
-        """Where somebody else is, and close by. The better outline alone tells two people apart."""
-        q = [tiny(p[k]) for p in other if k in p]
-        return cv2.dilate(np.max(q, 0), ker(14)) / 255. if q else np.zeros((h, w))
+    def cover(d):
+        for i, a in d.items():
+            if i in SEEN:
+                have[i] = np.maximum(have[i], low(a)) if i in have else low(a)
+    for q in people:
+        cover(q["other"])  # the one whose outline counts in the end
 
-    def firm(k, a, B, ok, spread):
-        """Outline, colour and where to use it, for the see-through parts of a fast hand."""
-        I, sure = P[k].astype(np.float32) / 255, cv2.erode((a > .96).astype(np.float32), ker(4))
-        near = [tiny(two[j]) for j in (k - lag, k + lag) if j in two]  # only what moves fast is filmed half see-through, a head of hair is not
-        now, fast = tiny(two[k]), np.zeros((h, w), np.uint8)
-        for q in near:
-            fast |= cv2.morphologyEx((cv2.absdiff(now, q) > 110).astype(np.uint8), cv2.MORPH_OPEN, ker(5))
-        if sure.sum() < 200 or not fast.any():
-            return None
-        fast = cv2.GaussianBlur(cv2.dilate(fast, ker(45)).astype(np.float32), (0, 0), 6)
-        blur = lambda x, r: cv2.GaussianBlur(x.astype(np.float32), (0, 0), r)
-        f = blur(fill(I, sure, 25), 6)  # the skin beside it
-        v = f - B
-        far = np.linalg.norm(v, axis=-1)
-        c0 = ((I - B) * v).sum(-1) / np.maximum(far ** 2, 2e-3)
-        c = np.clip(c0, 0, 1.2)  # how much of it is skin, how much is the place behind
-        off = np.linalg.norm(I - B - c[..., None] * v, axis=-1)  # what is no mixture of both is something else
-        g = cv2.cvtColor(B, cv2.COLOR_BGR2GRAY)
-        e = cv2.dilate(np.hypot(cv2.Sobel(g, 5, 1, 0), cv2.Sobel(g, 5, 0, 1)) / 8, ker(1))
-        q = (ok * step(.14, .28, far) * np.exp(-(e / .04) ** 2 - (spread / .05) ** 2 - (off / .09) ** 2) + 1e-5).astype(np.float32)
-        q1, q2 = blur(q, 1.5), blur(q, 4)
-        t = step(.15, .45, q1)
-        c = blur(c * q, 1.5) / np.maximum(q1, 1e-4) * t + (1 - t) * blur(c * q, 4) / np.maximum(q2, 1e-4)
-        c = np.clip((c - .1) / .8, 0, 1) * step(.1, .35, q2)
-        else_ = theirs(k) > .3
-        c[else_] = 0
-        skin = (f[..., 2] > f[..., 1] * 1.08) & (f[..., 1] > f[..., 0] * .95)  # only next to skin, never next to a shirt
-        big = cv2.morphologyEx(((c > .13) & skin).astype(np.uint8), cv2.MORPH_OPEN, ker(5))
-        big = cv2.morphologyEx(big, cv2.MORPH_CLOSE, ker(7))
-        big = big & cv2.dilate(cv2.morphologyEx((big & (a < .3)).astype(np.uint8), cv2.MORPH_OPEN, ker(5)), ker(9))  # whole fingers, no crumbs along an arm
-        hand = (a > .5).astype(np.uint8)
-        n, l = cv2.connectedComponents(cv2.dilate(big, ker(4)) | hand)
-        touch = np.zeros(n, bool)
-        touch[np.unique(l[hand > 0])] = True
-        touch[0] = False
-        b = np.maximum(a, cv2.morphologyEx(c.astype(np.float32), cv2.MORPH_CLOSE, ker(6)) * blur(big & touch[l], 2.5))
-        wide = cv2.morphologyEx(((b > .12) & (b < .93)).astype(np.uint8), cv2.MORPH_OPEN, ker(4))
-        wide = cv2.dilate(wide, ker(4)) * skin
-        out = np.clip(b + blur(wide, 2.5) * (step(.06, .5, b) - b), 0, 1)  # wide half see-through parts become firm, thin soft edges stay
-        out = np.maximum(out, a)
-        m = blur(np.clip(c0, .25, 1), 2)[..., None]
-        U = np.clip(B + (I - B) / np.maximum(m, .4), f - .16, f + .16)  # never far from the skin beside it
-        U = .65 * blur(U, 2.2) + .35 * f
-        thin = cv2.morphologyEx(((b > .1) & (m[..., 0] < .88) & ~else_).astype(np.uint8), cv2.MORPH_OPEN, ker(4))
-        t = blur(cv2.dilate(thin, ker(3)) * skin, 2.5) * ok * np.exp(-(spread / .08) ** 2)
-        if t.max() < .05 and np.abs(out - a).max() < .05:
-            return None
-        p8 = lambda x: (np.clip(x, 0, 1) * 255).round().astype(np.uint8)
-        # where both outlines agree they are right, like the gaps between hairs: a patch counts only if most of it is something that one or both miss
-        x, y = tiny(one[k]).astype(np.float32) / 255, tiny(two[k]).astype(np.float32) / 255
-        miss = (np.abs(x - y) > .15) | (np.maximum(x, y) < .08)
-        patch = cv2.dilate(((out - a > .08) | (t > .1)).astype(np.uint8), ker(2))
-        n, l, st, _ = cv2.connectedComponentsWithStats(patch)
-        size = st[:, cv2.CC_STAT_AREA]
-        good = np.bincount(l[miss], minlength=n) > .6 * size
-        good &= np.bincount(l.ravel(), (c * (out - a > .08)).ravel(), n) > .3 * np.maximum(np.bincount(l.ravel(), (out - a > .08).ravel(), n), 1)  # fingers, not the soft edge of a blurred hand
-        good[0] = False
-        fast = fast * blur(cv2.dilate(good[l].astype(np.uint8), ker(3)), 1.5)
-        return p8((out - a) * fast), p8(U), p8(t * fast)
+    def left(i):
+        """What nobody follows in one picture: mask, and how much of it there is."""
+        m = (SEEN[i] > 200).astype(np.uint8)
+        if i in have:
+            m &= 1 - cv2.dilate((have[i] > 90).astype(np.uint8), ker(2))
+        n, l, box, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(m, cv2.MORPH_OPEN, ker(2)))
+        far = cv2.distanceTransform(m, cv2.DIST_L2, 5)
+        return [(l == j, int(box[j][4])) for j in range(1, n) if box[j][4] > .003 * m.size and far[l == j].max() > .025 * H]
+    lost, bad = {i: left(i) for i in ids}, set()
+    if not any(lost.values()):
+        return people
+    pr, one, net = Sam2Processor.from_pretrained(M("outline")), Sam2Model.from_pretrained(M("outline")).to(DEV).eval(), tracker()
+    ask = Finder()
 
-    def empty(k):
-        """0..1: how surely nobody is there; and the firm hand."""
-        I, free = P[k].astype(np.float32) / 255, cv2.dilate(A[k], ker(18)) < .05
-        p = cv2.goodFeaturesToTrack(G[k], 900, .004, 6, mask=free.astype(np.uint8))
-        if p is None or len(p) < 25:
-            return None
-        got = []
-        for j in [k + s * l for l in lags for s in (-1, 1)]:
-            if j not in P:
-                continue
-            q, o1, _ = cv2.calcOpticalFlowPyrLK(G[k], G[j], p, None, **lk)
-            b, o2, _ = cv2.calcOpticalFlowPyrLK(G[j], G[k], q, None, **lk)
-            g = (o1[:, 0] > 0) & (o2[:, 0] > 0) & (np.linalg.norm((b - p)[:, 0], axis=1) < 1)
-            if g.sum() < 25:
-                continue
-            X, sure = cv2.findHomography(p[g], q[g], cv2.USAC_MAGSAC, 2.5)
-            if X is None or sure.sum() < 20:
-                continue
-            z = np.stack([gx, gy, np.ones_like(gx)], -1) @ X.T.astype(np.float32)
-            mx, my = z[..., 0] / z[..., 2], z[..., 1] / z[..., 2]
-            wide = cv2.remap(P[j], mx, my, cv2.INTER_LINEAR)
-            o = cv2.remap((cv2.dilate(A[j], ker(10)) < .05).astype(np.float32), mx, my, cv2.INTER_LINEAR, borderValue=0) > .98
-            # near and far things shift differently: measured next to the person, carried over behind them
-            f = np.clip(cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST).calc(G[k], cv2.cvtColor(wide, cv2.COLOR_BGR2GRAY), None), -12, 12)
-            f = cv2.GaussianBlur(fill(f, (free & o).astype(np.float32), 21).astype(np.float32), (0, 0), 5)
-            x, y = gx + f[..., 0], gy + f[..., 1]
-            c = cv2.remap(P[j], cv2.remap(mx, x, y, 1), cv2.remap(my, x, y, 1), cv2.INTER_LINEAR).astype(np.float32) / 255
-            o = cv2.remap(o.astype(np.float32), x, y, 1) > .98
-            u = free & o
-            if u.sum() < .006 * w * h:
-                continue
-            c = np.clip(c * np.exp(np.median(np.log((I[u] + .02) / (c[u] + .02)), 0)), 0, 1).astype(np.float32)
-            c[~o] = np.nan
-            got.append(c)
-            if len(got) == 8:
+    def known(i, p):
+        e = SEEN.get(i)
+        p = low(p.astype(np.uint8) * 255) > 127
+        return e is None or p.any() and (e[p] > 127).mean() > .6
+    def same(got, them):
+        """In how many of their common pictures the third model takes both for one person."""
+        yes = []
+        for j in got:
+            if j in them and j in WHO:
+                a, b = low(got[j]) > 127, low(them[j]) > 127
+                a &= ~b
+                if a.sum() > 8 and b.sum() > 8:
+                    yes.append(np.bincount(WHO[j][a]).argmax() == np.bincount(WHO[j][b]).argmax())
+        return float(np.mean(yes)) if len(yes) > .5 * len([j for j in got if j in WHO]) else 0.
+    for _ in range(60):
+        best = None
+        for i in ids:
+            for m, n in lost[i]:
+                key = i, int(np.flatnonzero(m)[n // 2])
+                beside = [max([(m & o).sum() for o, _ in lost.get(i + d, ())] or [0]) for d in (-step, step)]
+                if key not in bad and max(beside) > .3 * n:  # one picture alone is most likely a mistake
+                    v = n * (1 + min(beside) / n) / (1 + 2 * (m[0].sum() + m[:, 0].sum() + m[:, -1].sum()) / n ** .5)
+                    if best is None or v > best[0]:
+                        best = v, i, m, key
+        if best is None:
+            break
+        _, i, m, key = best
+        bad.add(key)
+        far, pts = cv2.distanceTransform(np.pad(m.astype(np.uint8), 1), cv2.DIST_L2, 5)[1:-1, 1:-1], []
+        for _ in range(4):  # its deepest spots, away from each other
+            y, x = np.unravel_index(far.argmax(), far.shape)
+            if far[y, x] < 2:
                 break
-        if len(got) < 2:
-            return None
-        x, y = tiny(one[k]), tiny(two[k])  # only round the places where the outlines disagree
-        zone = cv2.dilate(((cv2.absdiff(x, y) > 25) | (cv2.absdiff(x, y) > 8) & (np.maximum(x, y) < 230)).astype(np.uint8), ker(26)) > 0
-        S = np.stack([c[zone] for c in got])
-        many = np.isfinite(S[..., 0]).sum(0)
+            pts.append([(x + .5) * w / W, (y + .5) * h / H])
+            cv2.circle(far, (int(x), int(y)), int(2.5 * far[y, x]) + 2, 0, -1)
+        near, pick, more = cv2.dilate(m.astype(np.uint8), ker(3)) > 0, None, {}
+        y, x = np.nonzero(m)
+        box = [float(v) for v in (x.min() * w / W, y.min() * h / H, (x.max() + 1) * w / W, (y.max() + 1) * h / H)]
+        for _ in range(2):  # with a few spots first; if that is only a finger of it, with the box and the rough shape too
+            q = pr(images=Image.fromarray(rgb(fr[i])), input_points=[[pts]], input_labels=[[[1] * len(pts)]], return_tensors="pt", **({"input_boxes": [[box]]} if more else {})).to(DEV)
+            with torch.inference_mode():
+                q2 = one(**q, multimask_output=not more, **more)
+            for k in pr.post_process_masks(q2.pred_masks.cpu(), q["original_sizes"].cpu())[0].reshape(-1, h, w).numpy() > 0:
+                t = low(k.astype(np.uint8) * 255) > 127
+                if not t.any() or (SEEN[i][t] > 127).mean() < .85:
+                    continue
+                new = t & ~(have[i] > 127) if i in have else t
+                fit = (new & near).sum() / max(1, (new | m).sum())
+                if pick is None or fit > pick[0]:
+                    pick = fit, k
+            if pick and pick[0] > .8:
+                break
+            rough = cv2.resize(cv2.GaussianBlur(m.astype(np.float32), (0, 0), 1), (256, 256)) * 16 - 8
+            more = {"input_masks": torch.from_numpy(rough)[None, None].to(DEV)}
+        k = pick[1] if pick and pick[0] > .75 else cv2.resize(cv2.GaussianBlur(m.astype(np.float32), (0, 0), 1), (w, h), interpolation=cv2.INTER_CUBIC) > .5  # a hand so blurred that only its rough shape is known
+        mine = np.maximum.reduce([q["other"][i] for q in people if i in q["other"]] or [np.zeros((h, w), np.uint8)])
+        k = cv2.morphologyEx((k & (mine < 127)).astype(np.uint8), cv2.MORPH_OPEN, ker(3))
 
-        def median(v):  # without the unknown ones, which are sorted to the end
-            v = np.sort(v, 0)
-            n = many if v.ndim == 2 else many[:, None]
-            pick = lambda i: np.take_along_axis(v, np.broadcast_to(np.maximum(i, 0), v.shape[1:])[None], 0)[0]
-            return np.nan_to_num((pick((n - 1) // 2) + pick(n // 2)) / 2)
-        b = median(S)
-        t = np.where(many > 0, median(np.abs(S - b).max(-1)), 1)
-        ok, B, spread = np.zeros((h, w), bool), I.copy(), np.ones((h, w), np.float32)
-        ok[zone], B[zone], spread[zone] = many >= 2, b, t
-        d = cv2.GaussianBlur(np.abs(I - B).max(-1), (0, 0), 1.3)
-        g = cv2.cvtColor(B, cv2.COLOR_BGR2GRAY)
-        e = cv2.dilate(np.hypot(cv2.Sobel(g, 5, 1, 0), cv2.Sobel(g, 5, 0, 1)) / 8, ker(1))
-        know = (ok * np.exp(-(e / .05) ** 2 - (spread / .05) ** 2)).astype(np.float32) + 1e-5
-        n = cv2.GaussianBlur(know, (0, 0), 2.5)
-        none_ = (cv2.GaussianBlur(((1 - step(.03, .085, d)) * know).astype(np.float32), (0, 0), 2.5) / np.maximum(n, 1e-4) * step(.1, .4, n)).astype(np.float32)
-        # does the rebuilt place look like the picture where surely nobody is? If not, as in a fast turn, it is not used
-        ring = zone & ok & (cv2.dilate(A[k], ker(6)) < .05)
-        off_ = float(np.median(d[ring])) if ring.sum() > 400 else 1.
-        trust = float(1 - step(.016, .03, off_))
-        TRUST[k] = off_
-        sure = cv2.GaussianBlur((trust * (theirs(k) < .3)).astype(np.float32), (0, 0), 1.5)
-        x, y = tiny(one[k]).astype(np.float32), tiny(two[k]).astype(np.float32)
-        a = np.clip(((np.maximum(x, y) * (1 - none_) + np.minimum(x, y) * none_) * sure + y * (1 - sure) - 13) / 234, 0, 1)
-        p8 = lambda x: (x * 255).round().astype(np.uint8)
-        return (p8(none_), p8(sure)), firm(k, a, B, ok, spread) if trust > .5 else None
-    import warnings
-    warnings.simplefilter("ignore")
-    off, paint, hard_ = {}, {}, set(hard) | astray
-    TRUST.clear()
+        def busy(j, p):
+            p = p[::4, ::4] > 127
+            n = p.sum()
+            return any(j in q["other"] and ((q["other"][j][::4, ::4] > 127) & p).sum() > .6 * n for q in people) if n else False
+        got = trail(net, fr, i, k > 0, fps, busy, known, step)
+        good = {j for j in got if j in SEEN and known(j, got[j] > 127)}
+        steadily = len(good) / max(1, sum(j in SEEN and (got[j] > 127).mean() > .0005 for j in got))
+        got = {j: a for j, a in got.items() if j in good or j - 1 in good or j + 1 in good}
+        if len(got) < 3:
+            continue
+        if hung(ask, fr, got):
+            cover(got)
+            for j in got:
+                if j in lost:
+                    lost[j] = left(j)
+            continue
+        sure = somebody(ask, fr, got)
+        if sure <= (.05 if steadily < .75 else -.1):  # the back of a chair can look like a dark sleeve to the third one too, but not all the time. A blurred hand is a person every time
+            for j in got:
+                if j in lost:
+                    lost[j] = [(q, n) for q, n in lost[j] if (q & (low(got[j]) > 90)).sum() < .5 * n]
+            continue
+        cover(got)
+        whose = [same(got, q["other"]) for q in people]
+        if whose and max(whose) > .5:
+            q = people[int(np.argmax(whose))]
+            for d in ("soft", "other"):
+                for j, a in got.items():
+                    if j in q[d]:
+                        a = np.maximum(q[d][j], a)
+                        if j in SEEN:  # a line between the arm that was found and the body behind it: both stop a little early
+                            b = cv2.resize(a, (round(w * 480 / h), 480), interpolation=cv2.INTER_AREA)
+                            shut = cv2.morphologyEx(np.pad(b, 20, mode="edge"), cv2.MORPH_CLOSE, ker(9))[20:-20, 20:-20]
+                            shut = np.where(cv2.resize(SEEN[j], b.shape[::-1]) > 230, shut, b)
+                            a = np.maximum(a, cv2.resize(np.where(shut > b.astype(int) + 40, shut, 0).astype(np.uint8), (w, h)))
+                    q[d][j] = a
+        else:
+            people.append({"start": i, "mask": k > 0, "soft": got, "other": dict(got)})
+        for j in got:
+            if j in lost:
+                lost[j] = left(j)
+    del net, one, ask
+    torch.cuda.empty_cache()
+    return people
+
+
+def together(fr, one, two, other, ids, fps, base, share):
+    """Joins both outlines for the pictures in ids. The second has the better edges and is taken as it is. The third model tells where it is wrong:
+    a gap in the middle of people is closed, and a piece of furniture that only the second has goes away.
+    other: outlines of the other people, picture number -> list; what belongs to them is never taken."""
+    H, W = two[ids[0]].shape if ids and ids[0] in two else fr[0].shape[:2]
+    ker = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
+    low = lambda q: cv2.resize(q, (round(W * 480 / H), 480), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+    wide = lambda g: cv2.resize(cv2.GaussianBlur(g.astype(np.float32), (0, 0), 1.5), (W, H))
+
+    def solid(m, r=3):
+        return cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_OPEN, ker(r))
+
+    def join(k):
+        a, b = one[k], two[k].astype(np.float32)
+        if k in SEEN:
+            x, y, e = low(a), low(two[k]), cv2.resize(SEEN[k], (round(W * 480 / H), 480)).astype(np.float32) / 255
+            theirs = np.max([low(p[k]) for p in other if k in p] or [np.zeros_like(y)], 0)
+            half = cv2.morphologyEx(((y > .08) & (y < .88)).astype(np.uint8), cv2.MORPH_CLOSE, ker(2))
+            n, l = cv2.connectedComponents(solid(half) * (theirs < .5).astype(np.uint8))
+            half = np.zeros(y.shape, np.uint8)
+            for j in range(1, n):  # fingers and what is between them, all half there: the first tells them apart, so it counts. Along the soft edge of a fast arm it sees no openings
+                v = x[l == j]
+                if len(v) > 80 and (v > .9).mean() > .3 and (v < .1).mean() > .03 and ((v >= .1) & (v <= .9)).mean() < .45 and e[l == j].mean() > .6:
+                    half |= (l == j).astype(np.uint8)
+            if half.any():
+                t = wide(cv2.dilate(half, ker(3)) & (theirs < .5))
+                b = b * (1 - t) + a * t
+                y, half = low(b), cv2.dilate(half, ker(6))
+            anyone = np.maximum(y, theirs)
+            gap, open_ = np.zeros(y.shape, np.uint8), (e > .85) & (anyone < .5)
+            closed = lambda q, r=18: cv2.morphologyEx(np.pad(q, 24, mode="edge"), cv2.MORPH_CLOSE, ker(r))[24:-24, 24:-24]
+            between_ = closed(anyone) > .9  # people on both sides: the soft edge of a fast arm is no gap
+            for g, narrow in ((open_ & (x > .5), False), (open_, True)):
+                n, l = cv2.connectedComponents(solid(g, 2))
+                for j in range(1, n):  # a gap with people all round it that two of the three do not see, like a finger in front of a face. What lies next to the room is not touched: there the second is right
+                    m = (l == j).astype(np.uint8)
+                    rim = (cv2.dilate(m, ker(4)) > 0) & (m == 0)
+                    inside = (anyone[rim] > .5).mean()
+                    if narrow and (inside < .8 or half[m > 0].any() or cv2.distanceTransform(np.pad(m, 1), cv2.DIST_L2, 5).max() > 10):  # if the first sees a gap too, only a line in the middle of somebody: between two ankles there is a real one
+                        continue
+                    if e[l == j].mean() > .95 and e[rim].mean() > .88 and inside > .66 and y[rim].mean() >= theirs[rim].mean():
+                        gap |= m
+            dim = solid((x > .5) & (y > .08) & (y < .7) & (e > .9) & (theirs < .5), 2)
+            pure = cv2.dilate(y, ker(16)) < .7  # dim all over. The wide soft edge of a fast arm has the arm right beside it, and is not as thick
+            n, l = cv2.connectedComponents(dim)
+            deep = cv2.distanceTransform(dim, cv2.DIST_L2, 5)
+            dim = np.isin(l, [j for j in range(1, n) if deep[l == j].max() > 2.5 and np.median(y[l == j]) > .2 and (deep[l == j].max() > 8.6 or pure[l == j].mean() > .25 or between_[l == j].mean() > .6)]).astype(np.uint8)
+            if dim.any():  # somebody in a fast turn who is there as a ghost only
+                b = np.maximum(b, a * wide(cv2.dilate(dim, ker(4)) & (theirs < .5)))
+            tear = (closed(anyone, 7) - anyone > .12) & (x > .8) & (e > .8) & (theirs < .5)
+            if tear.any():  # a thin break that both others do not see: an ankle between trousers and shoe
+                b = np.maximum(b, a * wide(cv2.dilate(tear.astype(np.uint8), ker(2)) & (theirs < .5)))
+            if gap.any():
+                b = np.maximum(b, 255 * wide(cv2.dilate(gap, ker(4)) & (theirs < .5)))
+            # a streak that is only half there, in the middle of somebody and nowhere near a real opening
+            full = closed(np.maximum(anyone, gap))
+            streak = (full - np.maximum(anyone, gap) > .06) & (full > .9) & (x > .3) & (anyone > .45) & (y > theirs) & (cv2.erode(e, ker(8)) > .9) & (cv2.dilate(((anyone < .25) & (gap == 0)).astype(np.uint8), ker(6)) == 0)
+            if streak.any():
+                b = np.maximum(b, 255 * wide(cv2.dilate(streak.astype(np.uint8), ker(2)) & (theirs < .5)))
+            off = solid((y > .4) & (x < .3) & (e < .25))
+            n, l = cv2.connectedComponents((y > .4).astype(np.uint8))
+            for j in np.unique(l[off > 0]):  # a blurred thumb the third does not see at all: then it is no witness for a piece of it
+                rest = (l == j) & (cv2.dilate(off, ker(6)) == 0)
+                if rest.sum() > .3 * (l == j).sum() and e[rest].mean() < .5:
+                    off[l == j] = 0
+            if off.any():
+                b = b * (1 - wide(cv2.dilate(off, ker(6)) & (x < .5)))
+        return ((b - 13.) * (255 / 234)).round().clip(0, 255).astype(np.uint8)  # no faint haze round the hair
+    ids = [k for k in ids if k in one and k in two]
     with ThreadPoolExecutor(8) as e:
-        for n, (k, q) in enumerate(zip(hard, e.map(empty, hard))):
-            if q is not None:
-                off[k] = q[0]
-                if q[1] is not None:
-                    paint[k] = q[1]
-            if n % 5 == 0:
-                say("Looking behind the fingers", base + share * n / len(hard))
-    for k in ids:
-        hi, lo = np.maximum(one[k], two[k]), np.minimum(one[k], two[k])
-        if k in off:
-            t, sure = (cv2.resize(q.astype(np.float32) / 255, (W, H)) for q in off[k])
-            hi = (hi * (1 - t) + lo * t) * sure + (two[k] if k in astray else decided(one[k], two[k])) * (1 - sure)
-        elif k in hard_:  # the place behind cannot be known: the better of the two alone
-            hi = two[k].astype(np.float32) if k in astray else decided(one[k], two[k])
-        hi = (hi - 13.) * (255 / 234)  # no faint haze round the hair
-        if k in paint:
-            hi = hi.clip(0, 255) + cv2.resize(paint[k][0], (W, H)).astype(np.float32)
-        one[k] = hi.round().clip(0, 255).astype(np.uint8)
-    return {k: q[1:] for k, q in paint.items()}
+        one.update(zip(ids, e.map(join, ids)))
+    say("Putting the outlines together", base + share)
 
 
-def painted(c, q):
-    """A picture with the firm hand's own colour laid over it."""
-    if q is None:
-        return c
-    size = (c.shape[1], c.shape[0])
-    t = cv2.resize(q[1], size).astype(np.float32)[..., None] / 255
-    return (c * (1 - t) + cv2.resize(q[0], size) * t).round().astype(np.uint8)
+def calm(fr, soft, fps):
+    """Where nothing moves in the picture, the outline does not move either. Dark trousers in front of a dark couch have an edge that is a guess, and a new guess in every picture flickers.
+    There the middle one of the outlines just before and after counts. Changes soft."""
+    ks, reach = [k for k in sorted(soft) if fr[k] is not None and min(fr[k].shape[:2]) > 1], fps / 5
+    if len(ks) < 4:
+        return
+    H, W = soft[ks[0]].shape
+    size, ker = (round(W * 480 / H), 480), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    wide = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+
+    def look(k):
+        return cv2.GaussianBlur(cv2.resize(fr[k], size, interpolation=cv2.INTER_AREA).astype(np.float32), (0, 0), 1.5), cv2.resize(soft[k], size, interpolation=cv2.INTER_AREA)
+
+    def one(n):
+        k = ks[n]
+        f, a = seen[k]
+        got, on = [a], [np.ones(a.shape, bool)]
+        for j in ks[max(0, n - 6):n] + ks[n + 1:n + 7]:
+            if abs(j - k) <= reach:
+                g, b = seen[j]
+                got.append(b)
+                on.append(cv2.dilate(np.abs(f - g).max(-1), wide) < 5)
+        got, on = np.stack(got).astype(np.float32), np.stack(on)
+        many = on.sum(0)
+        got[~on] = 999
+        got.sort(0)
+        mid = np.take_along_axis(got, np.maximum(many - 1, 0)[None] // 2, 0)[0]
+        mid = cv2.GaussianBlur(cv2.medianBlur(mid.round().astype(np.uint8), 9), (0, 0), 1).astype(np.float32)  # taken dot by dot, so it frays
+        t = (many >= 5) & (np.abs(mid - a) > 40)
+        t = cv2.morphologyEx(t.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+        if t.sum() < 6:
+            return None
+        t = cv2.GaussianBlur((cv2.dilate(t, ker) * (many >= 5)).astype(np.float32), (0, 0), 1.5)
+        t = cv2.resize(t, (W, H))
+        return np.clip(soft[k] * (1 - t) + cv2.resize(mid, (W, H)) * t, 0, 255).round().astype(np.uint8)
+    with ThreadPoolExecutor(6) as e:
+        seen = dict(zip(ks, e.map(look, ks)))
+        soft.update({k: v for k, v in zip(ks, e.map(one, range(len(ks)))) if v is not None})
 
 
 def measure(pics):
@@ -1790,6 +1867,12 @@ def followed(fr, fps):
         people = apart_again([{**q, "soft": q["other"], "other": q["soft"]} for q in people], fps)
         for q in people:
             q["soft"], q["other"] = {i: q["other"].get(i, a) for i, a in q["soft"].items()}, q["soft"]
+        ids = sorted({min(len(fr) - 1, round(k * fps / FPS)) for k in range(int(len(fr) / fps * FPS))})
+        for n, (i, a, b) in enumerate(witness(fr, ids) if os.path.isdir(M("people")) else ()):  # an older download does not have it: then it goes on without
+            SEEN[i], WHO[i] = a, b
+            if n % 10 == 0:
+                say("Asking a third time who is a person", .55 + .01 * n / len(ids))
+        people = missed(fr, people, fps)
         mended(fr, people)
         every = {}
         for q in people:
@@ -1820,6 +1903,7 @@ def kept():
             return None
         get = lambda n: cv2.imdecode(z[n], -1)
         people, every = [], {int(n[2:]): get(n) for n in z.files if n.startswith("e ")}
+        SEEN.update({int(n[6:]): get(n) for n in z.files if n.startswith("third ")})
         for k in range(int(z["people"])):
             q = {"start": int(z["start %d" % k]), "mask": get("mask %d" % k) > 127, "soft": {}, "other": {}}
             for n in z.files:
@@ -1834,7 +1918,7 @@ def kept():
 
 def keep(people, every):
     put = lambda m: cv2.imencode(".png", m, [cv2.IMWRITE_PNG_COMPRESSION, 3])[1]
-    z = {"stamp": stamp(), "people": len(people), **{"e %d" % i: put(m) for i, m in every.items()}}
+    z = {"stamp": stamp(), "people": len(people), **{"e %d" % i: put(m) for i, m in every.items()}, **{"third %d" % i: put(m) for i, m in SEEN.items()}}
     for k, q in enumerate(people):
         z["start %d" % k], z["mask %d" % k] = q["start"], put(np.asarray(q["mask"]).astype(np.uint8) * 255)
         for t in ("soft", "other"):
@@ -1900,13 +1984,18 @@ def main():
         c = min(len(fr) - 1, round(k * span))
         shots[k + 1] = c, [i for i in range(c - half, c + half + 1) if 0 <= i < len(fr)]
     for n, q in enumerate(people):
-        steady(q["other"], fps)
         spurs(fr, q["soft"], q["other"], fps)
         q["todo"] = {k: shots[k] for k in present({i: float((a > 127).mean()) for i, a in q["soft"].items()}, shots)}
         q["much"] = {k: float((q["soft"][c] > 127).mean()) for k, (c, _) in q["todo"].items()}
-        q["paint"] = together(fr, q["soft"], q["other"], every, [p["other"] for p in people if p is not q], sorted({i for _, ids in q["todo"].values() for i in ids}), fps, .58 + .08 * n / len(people), .08 / len(people))
+        together(fr, q["soft"], q["other"], [p["other"] for p in people if p is not q], sorted({i for _, ids in q["todo"].values() for i in ids}), fps, .58 + .08 * n / len(people), .08 / len(people))
+        some = {i: q["soft"][i] for _, ids in q["todo"].values() for i in ids if i in q["soft"]}
+        steady(some, fps)  # only what is still faint after both were joined: the fingers of a waving hand are somewhere else a moment later
+        calm(fr, some, fps)
+        q["soft"].update(some)
     for q in people:
         del q["other"]
+    for i in SEEN:  # what was taken away by now is not to come back
+        every[i] = np.maximum.reduce([q["soft"][i] for q in people if i in q["soft"]] or [np.zeros((h, w), np.uint8)])
     people = [q for q in people if len(q["todo"]) >= max(2, FPS / 10)]  # an arm swings past in no time
     say("Following the light", .67)
     picks = sorted({c for q in people for c, _ in list(q["todo"].values())[len(q["todo"]) // 24::max(1, len(q["todo"]) // 12)]})
@@ -2006,7 +2095,7 @@ def main():
         far = {n: float(np.median(d0[q["soft"][c] > 127])) * (q["scale"] or .5) for n, q in here}
         soft = {}
         for i in ids:
-            soft[i] = {n: redraw(q["soft"][i], painted(fr[i], q["paint"].get(i)), painted(have[i], q["paint"].get(i))) for n, q in here if i in q["soft"]}
+            soft[i] = {n: redraw(q["soft"][i], fr[i], have[i]) for n, q in here if i in q["soft"]}
         parts = {i: stacked(v, far) for i, v in soft.items()}
         for i, (seen, _) in list(parts.items()):
             more = between(have[i], seen, far, every.get(i))
@@ -2018,13 +2107,13 @@ def main():
                 parts[i] = stacked(seen, far)  # whoever is behind goes on under the edge of what was filled, too
         for n, q in here:
             mix = {i: (v[0][n] * 255).round().astype(np.uint8) for i, v in parts.items() if n in v[0]}
-            p = smear({i: painted(have[i], q["paint"].get(i)) for i in ids}, mix, ids)
+            p = smear({i: have[i] for i in ids}, mix, ids)
             a = np.clip(p[..., 3], 0, 1)
             col = np.clip(p[..., :3] / np.maximum(a, 1e-3)[..., None], 0, 1)
             there = a if len(here) == 1 else np.clip(np.mean([v[1][n] for v in parts.values() if n in v[1]], 0), 0, 1).astype(np.float32)
             if len(here) > 1:  # where a hand hides somebody, their colour goes on under its edge
                 col = np.where((a > .1)[..., None], col, cv2.resize(fill(cv2.resize(col, (w // 2, h // 2)), cv2.resize(a, (w // 2, h // 2)), 9), (big[1], big[0])))
-            film = painted(have[c if c in have else ids[0]], q["paint"].get(c))
+            film = have[c if c in have else ids[0]]
             if k in spots:
                 add, off = spots[k]
                 more = cv2.resize(add[n], (big[1], big[0])) * (1 - there) if n in add else 0
@@ -2147,6 +2236,26 @@ def limbed(info, stack, fr, shots, depth):
         print("Could not look for furniture:", repr(e), flush=True)
 
 
+def doubted(a, off, sure):
+    """What the third model surely sees as somebody stays: a piece goes only if most of it is something else. a: outline, off: what is to go, 0..1, sure: 0..255 how surely it is somebody."""
+    n, l = cv2.connectedComponents((off > .1).astype(np.uint8))
+    sure = cv2.resize(sure, off.shape[::-1]) > 200
+    for j in range(1, n):
+        m = (l == j) & (a > 60)
+        if m.any() and sure[m].mean() > .5:
+            off = np.where(l == j, 0, off)
+    return off.astype(np.float32)
+
+
+def threads(a, off):
+    """Where a strip beside somebody goes away, its outermost edge can stay behind as a thread. It goes too. a: outline as it was, off: what goes, 0..1. Gives off with the threads."""
+    ker = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
+    wide = lambda m: cv2.dilate(cv2.morphologyEx(m, cv2.MORPH_OPEN, ker(3)), ker(1))
+    left = (a * (1 - np.clip(off, 0, 1)) > 5).astype(np.uint8)
+    thin = left & (1 - wide(left)) & wide((a > 5).astype(np.uint8)) & cv2.dilate((off > .5).astype(np.uint8), ker(6))
+    return np.maximum(off, cv2.GaussianBlur(cv2.dilate(thin, ker(1)).astype(np.float32), (0, 0), .8) * (1 - wide(left))).astype(np.float32) if thin.any() else off
+
+
 def tidy(info, pose, shot, save, fr, shots, depth):
     """Furniture that was cut out together with somebody goes away again."""
     say("Looking for furniture that came along", .996)
@@ -2169,6 +2278,12 @@ def tidy(info, pose, shot, save, fr, shots, depth):
         for k, v in (pose.popped(film, left, got, shot) if outline else {}).items():
             for n, g in v.items():
                 gone.setdefault(k, {})[n] = np.maximum(gone.get(k, {}).get(n, 0), g).astype(np.float32)
+        for k, v in gone.items():
+            for n, g in v.items():
+                if n in outline.get(k, {}):
+                    v[n] = threads(outline[k][n], doubted(outline[k][n], g, SEEN[shots[k][0]]) if shots[k][0] in SEEN else g)
+        gone = {k: {n: g for n, g in v.items() if g.any()} for k, v in gone.items()}
+        gone = {k: v for k, v in gone.items() if v}
 
         def rub(job):
             (k, n), g = job

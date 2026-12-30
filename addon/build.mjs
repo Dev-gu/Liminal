@@ -13,4 +13,5 @@ const mats = gameMaterials().filter(Boolean).map(m => ({ name: m.name, graph: { 
 writeFileSync(join(data, 'materials.json'), JSON.stringify({ mats, themes: THEMES.map(t => ({ id: t.id, n: t.n, w: t.w, f: t.f, c: t.c })), kinds, shine: SHINE, lit: LIT, dead: DEAD, lamps: Object.fromEntries(Object.entries(LAMPKIT).map(([k, v]) => [k, v.on])), objects: Object.keys(SIZES) }));
 for (const f of ['props.bin']) cpSync(join(root, 'assets', f), join(data, f)); cpSync(join(here, 'pics'), join(data, 'pics'), { recursive: true });
 const tex = new Set(mats.flatMap(m => m.graph.nodes.map(n => n.prop?.tex).filter(Boolean))); mkdirSync(join(data, 'tex'), { recursive: true }); for (const t of tex) for (const s of ['c', 'n']) { const f = join(root, 'assets', 'tex', `${t}_${s}.webp`); if (existsSync(f)) cpSync(f, join(data, 'tex', `${t}_${s}.webp`)); }
+cpSync(join(here, 'tex'), join(data, 'tex'), { recursive: true }); // surfaces made from CC0 scans (polyhaven.com): the insides of things, and the concrete
 console.log('engine files', done.size, 'materials', mats.length, 'pictures', tex.size);

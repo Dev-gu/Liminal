@@ -6,7 +6,10 @@ import cv2
 import numpy as np
 
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "liminal", "ai", "cutout.py"), encoding="utf8").read()
-want = ("between", "stacked", "same_one", "decided", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
+want = ("between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
+from concurrent.futures import ThreadPoolExecutor
+SEEN = {}
+say = lambda *a: None
 exec("\n".join(ast.get_source_segment(src, n) for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in want))
 bad = 0
 
@@ -44,14 +47,85 @@ check("somebody else is not carried on", sorted(same_one({**arm, **swing}, 24, 6
 check("also not backwards", sorted(same_one({**arm, **swing}, 80, 60)) == sorted(swing))
 hidden = {i: disc(300 + i, 200, 80) for i in list(range(10, 30)) + list(range(55, 80))}
 check("the same person after a moment stays", len(same_one(hidden, 15, 60)) == len(hidden))
-# legs that one outline half loses in a fast turn, and the soft side of a fast hand
-whole = np.zeros((960, 1280), np.uint8)
-whole[100:800, 600:660] = 255
-dim = whole.astype(np.float32)
-dim[500:800] *= .3
-check("dim legs come back", decided(whole, dim.astype(np.uint8))[520:780, 610:650].mean() > 245)
+# joining the outlines: the third model knows a couch from a leg, and closes a gap in the middle of people
+def joined(two, sure, other=(), one=None):
+    """two: the outline that counts, sure: where the third model sees people. Both 960 lines high."""
+    SEEN.clear()
+    SEEN[0] = cv2.resize(sure, (160, 120), interpolation=cv2.INTER_AREA)
+    q = {0: (two if one is None else one).copy()}
+    together({0: np.zeros((960, 1280, 3), np.uint8)}, q, {0: two}, [{0: o} for o in other], [0], 60, 0, 0)
+    return q[0]
+
+
+body = cv2.rectangle(np.zeros((960, 1280), np.uint8), (400, 200), (800, 959), 255, -1)
+couch = cv2.rectangle(np.zeros((960, 1280), np.uint8), (860, 700), (1200, 940), 255, -1)
+got = joined(np.maximum(body, couch), body, one=body)
+check("a couch goes away", got[720:920, 900:1180].max() < 5)
+check("and the body next to it stays as it was", (np.abs(got.astype(int) - body)[:, 390:830] > 25).mean() < .002)
+stripe = cv2.line(np.zeros((960, 1280), np.uint8), (380, 400), (700, 600), 255, 60)
+got = joined(np.where(stripe > 0, 0, body).astype(np.uint8), body, one=body)
+check("a gap in the middle of somebody is closed", got[480:560, 520:640].min() > 240)
+line_ = np.where(cv2.line(np.zeros((960, 1280), np.uint8), (480, 400), (700, 600), 255, 26) > 0, 0, body).astype(np.uint8)
+check("a line that both miss in the middle of somebody is closed", joined(line_, body, one=line_)[490:510, 580:600].min() > 240)
+half = np.where(cv2.line(np.zeros((960, 1280), np.uint8), (480, 400), (700, 600), 255, 26) > 0, 150, body).astype(np.uint8)
+check("a streak that is half there in the middle of somebody is filled", joined(half, body, one=half)[490:510, 580:600].min() > 240)
+legs = cv2.rectangle(body.copy(), (560, 600), (640, 900), 0, -1)
+check("the space between two legs stays open though the third model fills it", joined(legs, body, one=legs)[620:880, 575:625].max() < 5)
+keep_ = cv2.rectangle(np.zeros((480, 640), np.float32), (300, 200), (340, 300), 1., -1)
+check("what is surely somebody is not taken away later", doubted(cv2.resize(body, (640, 480)), keep_, np.full((120, 160), 255, np.uint8)).max() == 0 and doubted(cv2.resize(body, (640, 480)), keep_, np.zeros((120, 160), np.uint8)).max() == 1)
+edge_ = cv2.rectangle(np.zeros((480, 640), np.uint8), (200, 100), (400, 479), 255, -1)
+strip = cv2.rectangle(np.zeros((480, 640), np.float32), (380, 100), (398, 479), 1., -1)
+check("no thread stays where a strip went away", (edge_ * (1 - threads(edge_, strip)))[130:450, 395:].max() < 20 and (edge_ * (1 - threads(edge_, strip)))[130:450, 210:370].min() == 255)
+got = joined(body, cv2.dilate(body, np.ones((61, 61), np.uint8)))
+check("a third model that is too generous changes no edge", np.abs(got.astype(int) - body).max() < 3)
+arm = cv2.GaussianBlur(cv2.line(np.zeros((960, 1280), np.uint8), (0, 900), (1000, 200), 255, 160), (0, 0), 22)
+more_ = cv2.GaussianBlur(cv2.line(np.zeros((960, 1280), np.uint8), (0, 890), (1000, 185), 255, 210), (0, 0), 8)
+more_ = np.where(np.random.default_rng(1).random((30, 40)).repeat(32, 0).repeat(32, 1) > .5, more_, arm).astype(np.uint8)
+check("no bumps on the soft edge of a fast arm", (joined(arm, cv2.dilate(arm, np.ones((41, 41), np.uint8)), one=more_).astype(int) - arm).max() < 25)
+leg = cv2.rectangle(np.zeros((960, 1280), np.uint8), (600, 200), (640, 800), 255, -1)
+torn = leg.copy()
+torn[500:516] = 0
+check("a thin break in a leg that both others see is closed", joined(torn, cv2.dilate(leg, np.ones((9, 9), np.uint8)), one=leg)[495:520, 608:632].min() > 200)
+check("and stays when the first does not see a leg there either", joined(torn, np.zeros_like(leg), one=torn)[503:513, 608:632].max() < 30)
+room_ = [np.full((960, 1280, 3), 90, np.uint8) for _ in range(12)]
+still = {2 * i: leg.copy() for i in range(12)}
+still[10][400:460, 640:680] = 255
+calm({i: room_[i // 2] for i in still}, still, 60.)
+check("a bump that is there in one picture only goes away where nothing moves", still[10][415:445, 660:680].max() < 30 and still[10][415:445, 605:630].min() > 230)
+going = {2 * i: np.roll(leg, 30 * i, 1) for i in range(12)}
+film_ = {i: cv2.merge([a // 2 + 60] * 3) for i, a in going.items()}
+was = {i: a.copy() for i, a in going.items()}
+calm(film_, going, 60.)
+check("somebody who moves is left alone", all((cv2.absdiff(going[i], was[i]) > 40).sum() < 200 for i in was))
+palm = cv2.rectangle(np.zeros((960, 1280), np.uint8), (400, 500), (700, 800), 255, -1)
+apart = palm.copy()
+for x_ in (400, 480, 560, 640):
+    cv2.rectangle(apart, (x_, 300), (x_ + 50, 510), 255, -1)
+smear = palm.copy()
+smear[300:500, 400:700] = 120
+hand_ = joined(smear, cv2.dilate(apart, np.ones((41, 41), np.uint8)), one=apart)
+check("waving fingers that the second smears together come apart", hand_[330:470, 492:518].min() > 230 and hand_[330:470, 460:470].max() < 40, "%d %d" % (hand_[330:470, 492:518].min(), hand_[330:470, 460:470].max()))
+bite = body.copy()
+bite[300:500, 700:] = 0
+check("a third model that sees nobody at all takes no bite out of them", np.abs(joined(body, np.zeros_like(body), one=bite).astype(int) - body).max() < 3)
+got = joined(body, body, one=np.maximum(body, couch))
+check("what only the first model sees stays out", got[720:920, 900:1180].max() < 5)
+ghost = body.copy()
+ghost[200:500] = np.where(body[200:500] > 0, 80, 0)
+got = joined(ghost, body, one=body)
+check("a head that is there as a ghost becomes solid", got[230:470, 430:770].min() > 200)
+wrong = cv2.dilate(body, np.ones((1, 121), np.uint8))
+got = joined(body, wrong, one=wrong)
+check("a strip of floor along a leg stays out though both others want it", (got[:, 820:850] > 127).mean() < .01)
+left_, right_ = body.copy(), body.copy()
+left_[:, 580:], right_[:, :660] = 0, 0
+got = joined(left_, body, [right_], one=body), joined(right_, body, [left_], one=body)
+check("a gap between two people is closed by one of them", np.maximum(*got)[300:900, 590:650].min() > 240)
+check("and nobody takes what belongs to the other", got[0][300:900, 690:].max() < 5 and got[1][300:900, :550].max() < 5)
+SEEN.clear()
 soft = np.clip((np.arange(1280) - 500) / 50 * 255, 0, 255)[None].repeat(960, 0).astype(np.uint8)
-check("the soft side of a fast hand stays soft", np.abs(decided((soft > 5).astype(np.uint8) * 255, soft) - soft).max() < 3)
+check("the soft side of a fast hand stays soft", np.ptp(joined(soft, (soft > 5).astype(np.uint8) * 255)[480, 500:550]) > 200)
+SEEN.clear()
 # legs that fall apart in one blurred picture, whole just before and after, with the camera turning
 def person(x, holes=0.):
     m = np.zeros((480, 640), np.float32)

@@ -11,7 +11,7 @@ import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-from . import nodes, world
+from . import breaks, nodes, world
 
 Q, K, H = 1.22, 12, 3.
 FULL = 400 * 400
@@ -107,7 +107,7 @@ def request(ob, dg):
     p = ob.liminal
     z, x, y, w, h, masks = squares(ob, dg)
     themes = [int(p.theme)] if p.theme != "-1" else []
-    s = {"warp": p.warp, "more": p.more, "stairs": p.stairs, "pits": p.pits, "twists": p.twists, "loops": p.loops,
+    s = {"warp": p.warp, "more": p.more, "stairs": p.stairs, "pits": p.pits, "twists": False, "loops": p.loops,
          "tall": p.tall, "low": p.low, "made": p.made, "mix": p.mix}
     if themes:
         s["themes"] = themes
@@ -179,7 +179,7 @@ def clear(ob):
     if not root:
         return
     cols = {c for o in [root, *members(root)] for c in o.users_collection if c.get("liminal")}
-    datas = {o.data for o in members(root) if o.data and o.get("part_of")}
+    datas = {d for o in members(root) if o.data and o.get("part_of") for d in (o.data, o.get("whole")) if isinstance(d, (bpy.types.Mesh, bpy.types.Light))}
     for o in [*members(root), root]:
         if o.get("part_of") or o == root:
             bpy.data.objects.remove(o)
@@ -244,8 +244,8 @@ def generate(ob, context):
 
 SIDES = ("front", "back", "left", "right")  # as Blender names them: the front view looks from below on the map, the right view from the right
 WALLS = tuple("wall_" + s for s in SIDES)
-FLOOR_KEEP = ("name", "stops", "lights_on", "dirt", "forgotten", "open_top", "hidden", *WALLS)
-ROOM_KEEP = ("theme", "wall", "floor", "ceiling", "use_height", "height", "age", "dark", "lamps", "built", "more", "stops", "dirt", "forgotten", "density", "tint", "tint_on", "lights_on", "open_top", "hidden", *WALLS)
+FLOOR_KEEP = ("name", "stops", "lights_on", "dirt", "forgotten", "open_top", "hidden", "floor_off", "ceiling_off", *WALLS)
+ROOM_KEEP = ("theme", "wall", "floor", "ceiling", "use_height", "height", "age", "dark", "lamps", "built", "more", "stops", "dirt", "forgotten", "density", "tint", "tint_on", "lights_on", "open_top", "hidden", "floor_off", "ceiling_off", *WALLS)
 
 
 def open_walls():
@@ -266,7 +266,13 @@ def open_walls():
     b = nodes.B(g)
     gi, go, gone = b.new("NodeGroupInput"), b.new("NodeGroupOutput"), b.new("GeometryNodeDeleteGeometry", domain="FACE")
     normal = b.new("GeometryNodeInputNormal")
-    n, p = b.sep(next((o for o in normal.outputs if o.name == "True Normal"), normal.outputs[0])), b.sep(b.new("GeometryNodeInputPosition").outputs[0])
+    own = b.new("GeometryNodeInputNamedAttribute", data_type="FLOAT_VECTOR")  # the edges of holes belong to the wall they are in
+    b.put(own.inputs[0], "facing")
+    way = b.new("GeometryNodeSwitch", input_type="VECTOR")
+    b.put(way.inputs[0], own.outputs["Exists"])
+    b.put(way.inputs[1], next((o for o in normal.outputs if o.name == "True Normal"), normal.outputs[0]))
+    b.put(way.inputs[2], own.outputs[0])
+    n, p = b.sep(way.outputs[0]), b.sep(b.new("GeometryNodeInputPosition").outputs[0])
     total = 0.
     for s, away, edge in (("front", n[1], b.sub(p[1], gi.outputs["y0"])), ("back", b.mul(n[1], -1), b.sub(gi.outputs["y1"], p[1])),
                           ("left", n[0], b.sub(p[0], gi.outputs["x0"])), ("right", b.mul(n[0], -1), b.sub(gi.outputs["x1"], p[0]))):
@@ -313,8 +319,8 @@ def hanging(walls, box):
     V, P, far = [], [], 0.
     for o, on, deep in walls:
         far, at = deep, len(V)
-        V += [v.co.copy() for v in o.data.vertices]
-        for q in o.data.polygons:
+        V += [v.co.copy() for v in breaks.whole(o).vertices]
+        for q in breaks.whole(o).polygons:
             n = q.normal
             if on[0] and n.y > .35 or on[1] and n.y < -.35 or on[2] and n.x > .35 or on[3] and n.x < -.35:
                 P.append([at + i for i in q.vertices])
@@ -359,6 +365,114 @@ class whole:
         bpy.context.view_layer.update()
 
 
+def surface_at(ob, at, way):
+    """What lies behind a click. at, way: a line through the scene. Gives the place and the way the surface looks."""
+    skin = [o for o in members(root_of(ob)) if o.get("part_of") in ("walls", "floor", "ceiling") and not o.hide_viewport]
+    best, found = 1e9, None  # only the rooms themselves count, and only what faces the click: things in front are looked through
+    for o in skin:
+        m = o.matrix_world.inverted()
+        a, w = m @ at, (m.to_3x3() @ way).normalized()
+        for _ in range(40):
+            ok, c, n, _i = o.ray_cast(a, w)
+            if not ok or (o.matrix_world @ c - at).length >= best:
+                break
+            if n.dot(w) < 0:
+                best, found = (o.matrix_world @ c - at).length, (o.matrix_world @ c, (o.matrix_world.to_3x3() @ n).normalized())
+                break
+            a = c + w * .001
+    if found is None:
+        raise RuntimeError("Click on a wall, a floor or a ceiling of the rooms")
+    return found
+
+
+def opened(p, rooms, floors, boxes, torn):
+    """Which rooms are open to what lies in their walls, under their floor and above their ceiling."""
+    walls, under, over = set(), set(), set()
+    ids = {r.id: r.index for r in p.rooms}
+    for r in p.rooms:
+        f = floors.get(r.level)
+        if any(sides(p, f, r)) and p.frame and not p.wall_far:
+            walls.add(r.index)
+        if any(q and q.floor_off for q in (p, f, r)):
+            under.add(r.index)
+        if any(q and q.ceiling_off for q in (p, f, r)):
+            over.add(r.index)
+    for a, b in zip((walls, under, over), torn):
+        a |= {i for i in b if i in rooms}
+    # above a ceiling and under a floor there are no walls: one sees on into the rooms beside it, and to the storey above or below
+    a, b = {i for i in over if i in boxes}, {i for i in under if i in boxes}
+
+    def near(i, those, up):
+        q = boxes[i]
+        return any(rooms[k].level + up == rooms[i].level and q[0] < boxes[k][2] + 2.5 and boxes[k][0] < q[2] + 2.5 and q[1] < boxes[k][3] + 2.5 and boxes[k][1] < q[3] + 2.5 for k in those)
+    for i in boxes:
+        if i in rooms:
+            if near(i, a, 0) or near(i, b, -1):
+                over.add(i)
+            if near(i, b, 0) or near(i, a, 1):
+                under.add(i)
+    return walls, under, over
+
+
+def ask(ob, root, need, around=None):
+    """Starts making what lies behind the surfaces of the rooms that are open to it, once for each. around: only as far as one can see from these boxes, None: everywhere. None if everything is there already."""
+    p = ob.liminal
+    had = json.loads(root.get("inside", "[[[], [], []], []]"))
+    had, seen = had if len(had) == 2 else ([[], [], []], [])  # (from before 1.3.2: made again, because its timber showed under hanging walls)
+    zones = None
+    if around is None:
+        fresh = seen is not None
+    elif seen is None:
+        fresh = False
+    else:
+        holds = lambda z, lo, hi, m: z[0] <= lo[0] - m and z[1] <= lo[1] - m and z[2] >= hi[0] + m and z[3] >= hi[1] + m
+        left = [(lo, hi) for lo, hi in around if not any(holds(z, lo, hi, 4) for z in seen)]
+        fresh = bool(left)
+        zones = [z for z in seen if any(holds(z, lo, hi, 4) for lo, hi in around)] + [[round(float(v), 2) for v in (lo[0] - 10, lo[1] - 10, hi[0] + 10, hi[1] + 10)] for lo, hi in left]
+    ids = {r.index: r.id for r in p.rooms}
+    want = [sorted(ids[i] for i in s if i in ids) for s in need]
+    if not fresh and all(set(a) <= set(b) for a, b in zip(want, had)) or not node_path():
+        return None
+    want = [sorted({*a, *b}) for a, b in zip(want, had)]
+    q = request(ob, bpy.context.evaluated_depsgraph_get())[1]
+    q["inside"] = dict(zip(("walls", "floor", "ceiling"), want), around=zones)
+    node, text = node_path(), json.dumps(q)
+
+    def work():
+        with tempfile.TemporaryDirectory() as t:
+            a, b = os.path.join(t, "q.json"), os.path.join(t, "r.bin")
+            with open(a, "w") as f:
+                f.write(text)
+            world.run(node, "gen.mjs", a, b)
+            return world.read(b)
+    return breaks.SHEETS.submit(work), json.dumps((want, zones))
+
+
+def inside(ob, root, job):
+    """Brings in what was asked for."""
+    got, ids, have = job[0].result(), {r.index: r.id for r in ob.liminal.rooms}, {}
+    for o in list(members(root)):
+        if o.get("part_of") in breaks.INSIDE:
+            two = {o.data, breaks.whole(o)}
+            bpy.data.objects.remove(o)
+            for me in two:
+                bpy.data.meshes.remove(me)
+        elif o.get("part_of") == "floor" and o.get("room", -1) in ids:
+            have[ids[o["room"]]] = o["room"], o.users_collection[0]
+    world.inside(got, root, have)
+    root["inside"] = job[1]
+
+
+def reached(p, objects, shapes):
+    """All rooms on the storeys that these shapes reach, and the storeys above and below."""
+    z = {}
+    for o in objects:
+        if o.get("part_of") in breaks.SKINS and any(s.box[0][2] < o.bound_box[1][2] and s.box[1][2] > o.bound_box[0][2] for s in shapes):
+            z[o.get("room", -1)] = True
+    at = {r.level + k for r in p.rooms if r.index in z for k in (-1, 0, 1)}
+    return {r.index for r in p.rooms if r.level in at}
+
+
 def refresh(ob):
     """Hands the live sliders to everything that was generated: brightness, colour, dirt, how much stands about, what is hidden."""
     root = root_of(ob)
@@ -378,6 +492,32 @@ def refresh(ob):
                 by_room.setdefault(o.get("room", -1), []).append((o, on, p.wall_far))
     for k, w in by_room.items():
         tests[k] = hanging(w, box)
+    boxes = {o["room"]: [f(v[k] for v in o.bound_box) for f, k in ((min, 0), (min, 1), (max, 0), (max, 1))] for o in members(root) if o.get("part_of") == "floor" and o.get("room", -1) in rooms}
+    context = bpy.context
+    shapes = breaks.shapes_of(ob)
+    names = " ".join(sorted(q.name for q in shapes))
+    if ob.get("breaks", "") != names:
+        ob["breaks"] = names
+    if shapes:
+        context.view_layer.update()
+        dg = context.evaluated_depsgraph_get()
+        shapes = [breaks.Shape(s, root, dg) for s in shapes]
+    all_ = members(root)
+    job, whole = None, any(opened(p, rooms, floors, boxes, ((), (), ())))  # whole: something was taken off altogether, so one sees far into it
+    if shapes and not breaks.DRAFT["on"] and not whole:  # started now, so it is ready when the surfaces are
+        job = ask(ob, root, (reached(p, all_, shapes),) * 3, [s.box for s in shapes])
+    breaks.rebuild([o for o in all_ if o.get("part_of") in breaks.SKINS], shapes)
+    walls, under, over = opened(p, rooms, floors, boxes, breaks.touched(root))
+    if (walls or under or over) and not breaks.DRAFT["on"]:
+        job = ask(ob, root, (walls, under, over)) if whole else job
+        if job:
+            inside(ob, root, job)
+        see = dict(zip(breaks.INSIDE, (walls, under, over)))
+        breaks.rebuild([o for o in members(root) if o.get("part_of") in see and o.get("room", -1) in see[o["part_of"]]], shapes)
+    if not breaks.DRAFT["on"]:
+        breaks.rubble(ob, root, shapes, [o for o in members(root) if o.get("part_of") == "floor"])  # asked again: what was made just now may have replaced something
+    gone_with = breaks.inside_test(shapes)
+    shown = {"in walls": walls, "in floor": under, "in ceiling": over}
     for o in members(root):
         part = o.get("part_of")
         if not part:
@@ -390,6 +530,7 @@ def refresh(ob):
         o["room_stops"], o["stops"] = st, own.stops
         o["off"] = 0. if on and own.on else 1.
         o["dirt"] = p.dirt + (f.dirt if f else 0) + (r.dirt if r else 0) + own.dirt
+        o["stains"] = p.stains - 1
         if part == "walls":
             o["print"] = p.paper - 1
         o["forgotten"] = p.forgotten + (f.forgotten if f else 0) + (r.forgotten if r else 0)
@@ -400,8 +541,21 @@ def refresh(ob):
             gone = gone or o["rank"] > p.density * (r.density if r else 1)
         if part == "object" and not p.show_objects and not o.get("lamp_model") or part == "object" and o.get("mirror") and not p.mirrors:
             gone = True
-        top = part == "ceiling" or part == "lamps" or o.get("lamp_model")
+        off = part in ("floor", "in floor") and any(q and q.floor_off for q in (p, f, r)) or part in ("ceiling", "in ceiling") and any(q and q.ceiling_off for q in (p, f, r))
+        if part in shown:  # it is only drawn where something is open: behind closed surfaces it would cost time for nothing
+            gone = gone or o.get("room", -1) not in shown[part] and o.get("other", -1) not in shown[part] or bool(off and o.get("skin"))
+            if o.get("skin") == 2:  # insulation would only be in the way where one is meant to look in
+                q = rooms.get(o.get("other", -1))
+                gone = gone or any(any(sides(p, floors.get(x.level), x)) for x in (r, q) if x)
+            elif o.get("skin") and part == "in walls":
+                a, b, c, d = sides(p, f, r) if r else [False] * 4
+                open_side(o, [b, a, d, c], 0, box, p.wall_render)  # the backs of the boards look the other way
+        elif off:
+            gone = True
+        top = part in ("ceiling", "lamps", "in ceiling") or o.get("lamp_model")
         roof = bool(top and (p.open_top or f and f.open_top or r and r.open_top)) or bool(r and r.level > lid)
+        if part in ("object", "lamps") and shapes and o.parent == root and gone_with(o):
+            gone = True
         o["out"] = gone or bool(r and r.level > lid and p.roof_render)
         air = bool(not gone and part == "object" and not o.get("lamp_model") and o.parent == root and r and r.index in tests and tests[r.index](o, r.mid[2]))
         if air:
@@ -410,6 +564,8 @@ def refresh(ob):
             del o["cutaway"]
         o.hide_render = gone or air and p.wall_render or roof and p.roof_render
         o.hide_viewport = gone or roof or air
+        if "tube" in o:
+            o["reach"] = math.cos(math.radians(p.beam / 2))
         if part == "light":
             src = o.parent if o.parent and o.parent.get("part_of") in ("object", "lamps") else None
             g = src.liminal_thing if src else own
@@ -494,9 +650,24 @@ def use_card(scene):
                 break
 
 
+def clean_view(scene):
+    """The rendered view in the 3D window without grain. Set once; whoever switches it off keeps it off."""
+    c = scene.cycles
+    if scene.get("liminal_view") or not hasattr(c, "use_preview_denoising"):
+        return
+    scene["liminal_view"] = True
+    c.use_preview_denoising, c.preview_denoising_start_sample = True, 1
+    for k, v in (("preview_denoiser", "OPENIMAGEDENOISE"), ("preview_denoising_use_gpu", True), ("preview_denoising_input_passes", "RGB_ALBEDO_NORMAL"), ("preview_denoising_prefilter", "FAST")):
+        try:
+            setattr(c, k, v)
+        except (TypeError, AttributeError):  # not on this computer
+            pass
+
+
 def setup_render(scene, samples=256):
     scene.render.engine = "CYCLES"
     use_card(scene)
+    clean_view(scene)
     c = scene.cycles
     c.samples, c.use_adaptive_sampling, c.adaptive_threshold = samples, True, .02
     c.use_denoising, c.denoiser = True, "OPENIMAGEDENOISE"

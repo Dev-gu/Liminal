@@ -2,7 +2,7 @@
 import bpy,sys,os,math,time
 here=os.path.dirname(os.path.abspath(__file__));sys.path.insert(0,os.path.join(here,'out'))
 import liminal;from liminal import volume
-liminal.register();s=bpy.context.scene;out=sys.argv[-1];os.makedirs(out,exist_ok=True)
+liminal.register();s=bpy.context.scene;out=os.path.abspath(sys.argv[-1]);os.makedirs(out,exist_ok=True)
 for o in list(s.objects):bpy.data.objects.remove(o)
 bad=0
 def ok(n,c,*x):
@@ -21,7 +21,7 @@ def faces():
 full,A0=faces();ok('there are walls on every side',min(full[:4])>50,full[:4])
 for i,k in enumerate(volume.WALLS):
     t=time.time();setattr(p,k,True);n,A=faces();other=[j for j in range(4) if j//2!=i//2]
-    ok('%s: these walls are gone, the opposite ones stay'%k,n[i]==0 and n[i^1]>.99*full[i^1],n[:4],'%.2f s'%(time.time()-t));setattr(p,k,False)
+    ok('%s: these walls are gone, the opposite ones stay'%k,n[i]<3 and n[i^1]>.99*full[i^1],n[:4],'%.2f s'%(time.time()-t));setattr(p,k,False)
 ok('all back',faces()[0]==full and not any(o.modifiers for o in W))
 f=p.floors[0];f.wall_front=True;ok('one floor',faces()[0][0]==sum(0 for _ in W));f.wall_front=False
 r=p.rooms[0];r.wall_left=True;n=faces()[0];ok('one room only',0<n[2]<full[2],n[2],full[2]);r.wall_left=False

@@ -3,7 +3,8 @@ import { GLOWS } from './themes.js'; import { M as MM } from '../math.js';
 export const SHINE=Object.keys(GLOWS).map(k=>k.slice(4)); // W C N G P B
 // What to put where the models say "the lit part". Table 0 is the plain one, then one for every colour of light, the last one is for lamps that are out
 export const LIT={glowX:'glowN',opalX:'opalN',linX:'linN'}, DEAD={glowN:'lampOff',opalN:'opal0',linN:'lin0',tifR:'tif0R',tifG:'tif0G',tifY:'tif0Y',tifB:'tif0B',opalG:'pGg',saltG:'salt0'};
-export const NEWMATS=[...SHINE.flatMap(c=>['opal'+c,'lin'+c]),...new Set(Object.values(DEAD).filter(k=>k!=='pGg'&&k!=='lampOff')),'tifR','tifG','tifY','tifB','opalG','saltG','crystal'];
+export let TUBEMAT; // what the tubes inside a ceiling lamp are made of, for every kind of light
+export const NEWMATS=[...SHINE.flatMap(c=>['opal'+c,'lin'+c]),...new Set(Object.values(DEAD).filter(k=>k!=='pGg'&&k!=='lampOff')),'tifR','tifG','tifY','tifB','opalG','saltG','crystal','lens','tray','tubeEnd','duct','insulY','boardBack','joint','deck','beamD','steelW','cableB',...Object.values(TUBEMAT={lamp:'tubeOn',flickA:'tubeA',flickB:'tubeB',flickC:'tubeC',lampB:'tubeLB',lampC:'tubeLC',lampRed:'tubeRed',poolLamp:'tubePool',lampOff:'tubeOff'})];
 export const lampTables=(MAT,n)=>{const id=Array.from({length:n},(_,i)=>i);return[id,...SHINE.map(c=>{const t=id.slice();for(const k of['glow','opal','lin'])t[MAT[k+'N']]=MAT[k+c];return t}),(()=>{const t=id.slice();for(const k in DEAD)t[MAT[k]]=MAT[DEAD[k]];return t})()]};
 export const tableOf=(c,off)=>off?SHINE.length+1:SHINE.indexOf(c)+1;
 // on: c close to the ceiling, h hanging, w on a wall, s standing. h: how far it reaches down. long: runs 1.2 m along the room

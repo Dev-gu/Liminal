@@ -4,8 +4,9 @@ import traceback
 import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, IntVectorProperty, PointerProperty, StringProperty
 from bpy.types import Object, Operator, Panel, PropertyGroup, UIList
+from mathutils import Vector
 
-from . import nodes, volume
+from . import breaks, nodes, volume
 
 THEMES, LAMPS, BUILT, MODELS = [], [], [], []
 NICE = {"stairsup": "Stairs that lead nowhere", "lowwalls": "Low walls", "aisles": "Aisles", "arches": "Arches", "cubicles": "Office cubicles", "tunnel": "Tunnel", "zigzag": "Zigzag walls",
@@ -79,6 +80,8 @@ class Room(PropertyGroup):
     wall_back: ON("Back", False, "Takes the walls at the back away, so you can look in from there. Press again to bring them back")
     wall_left: ON("Left", False, "Takes the walls on the left away, so you can look in from there. Press again to bring them back")
     wall_right: ON("Right", False, "Takes the walls on the right away, so you can look in from there. Press again to bring them back")
+    floor_off: ON("Floor", False, "Takes the carpet or tiles off the floor, so the boards under it are seen. Press again to lay it back")
+    ceiling_off: ON("Ceiling", False, "Takes the ceiling down, so the beams, ducts, pipes and wires above it are seen. The lamps stay up. Press again to put it back")
 
 
 class Floor(PropertyGroup):
@@ -93,6 +96,8 @@ class Floor(PropertyGroup):
     wall_back: ON("Back", False, "Takes the walls at the back away, so you can look in from there. Press again to bring them back")
     wall_left: ON("Left", False, "Takes the walls on the left away, so you can look in from there. Press again to bring them back")
     wall_right: ON("Right", False, "Takes the walls on the right away, so you can look in from there. Press again to bring them back")
+    floor_off: ON("Floor", False, "Takes the carpet or tiles off the floor, so the boards under it are seen. Press again to lay it back")
+    ceiling_off: ON("Ceiling", False, "Takes the ceiling down, so the beams, ducts, pipes and wires above it are seen. The lamps stay up. Press again to put it back")
 
 
 class Extra(PropertyGroup):
@@ -109,6 +114,28 @@ class Extra(PropertyGroup):
     age: IntProperty(name="How forgotten", min=0, max=6)
 
 
+def moved(self, context):
+    from . import breaks
+    v = breaks.owner(self.id_data)
+    if v:
+        breaks.later(v.name)
+
+
+class Break(PropertyGroup):
+    """A mesh that breaks away what it touches."""
+    on: BoolProperty(update=moved)
+    mute: BoolProperty(name="Off", description="Closes this hole without throwing the shape away", update=moved)
+    rough: FloatProperty(name="Noise", default=0, min=0, soft_max=.4, unit="LENGTH", description="How far the broken outline strays from the shape you drew. 0: just as drawn, with crumbled edges", update=moved)
+    grain: FloatProperty(name="Piece size", default=.085, min=.02, soft_max=.4, unit="LENGTH", description="How big the pieces are that broke out of the board. Small: crumbled. Big: large corners", update=moved)
+    wear: FloatProperty(name="Torn paper", default=.10, min=0, soft_max=.4, unit="LENGTH", description="How far wallpaper or carpet is torn off round the hole", update=moved)
+    flaps: FloatProperty(name="Paper strips", default=.6, min=0, soft_max=2, description="Strips of wallpaper that still hang on at the edge", update=moved)
+    rubble: FloatProperty(name="Rubble", default=1, min=0, soft_max=3, description="What fell out lies on the floor below", update=moved)
+    wood: BoolProperty(name="Break studs too", description="Studs, beams, pipes and cables inside the shape break off as well. Off: they stay, as in a wall that was opened by hand", update=moved)
+    things: BoolProperty(name="Clear objects", default=True, description="Lamps, doors, sockets and other things inside the shape go with it", update=moved)
+    seed: IntProperty(name="Seed", default=1, min=0, description="Another number breaks it another way", update=moved)
+    invert: BoolProperty()
+
+
 class Volume(PropertyGroup):
     is_volume: BoolProperty()
     busy: BoolProperty()
@@ -121,7 +148,6 @@ class Volume(PropertyGroup):
     warp: FloatProperty(name="Bending", default=1, min=0, soft_max=2, description="How far the place bends out of shape")
     more: FloatProperty(name="Furniture", default=1, min=0, soft_max=4)
     pits: BoolProperty(name="Holes in the floor", default=True)
-    twists: BoolProperty(name="Halls that turn over", default=True)
     loops: BoolProperty(name="Halls that loop", default=False)
     tall: BoolProperty(name="Rooms of several storeys", default=True)
     low: BoolProperty(name="Low rooms", default=True)
@@ -139,6 +165,7 @@ class Volume(PropertyGroup):
     tint_on: ON("Tint", False)
     tint: C("Light colour")
     paper: F("Wallpaper print", 1, 0, 3, "How clearly the print on the yellow wallpaper shows. 0: plain yellow walls")
+    stains: F("Stain strength", 1, 0, 2, "How strongly stains show on walls, floors and ceilings. 0: none. The stains themselves stay the same")
     dirt: F("Dirt", 0, -1, 1)
     forgotten: F("Faded", 0, -1, 1)
     open_top: ON("Look in from above", False, "Hides ceilings and lamps in the 3D view, not in the render")
@@ -146,9 +173,16 @@ class Volume(PropertyGroup):
     wall_back: ON("Back", False, "Takes the walls at the back away, so you can look in from there. Press again to bring them back")
     wall_left: ON("Left", False, "Takes the walls on the left away, so you can look in from there. Press again to bring them back")
     wall_right: ON("Right", False, "Takes the walls on the right away, so you can look in from there. Press again to bring them back")
+    floor_off: ON("Floor", False, "Takes the carpet or tiles off the floor, so the boards under it are seen. Press again to lay it back")
+    ceiling_off: ON("Ceiling", False, "Takes the ceiling down, so the beams, ducts, pipes and wires above it are seen. The lamps stay up. Press again to put it back")
     wall_far: F("How far in", 0, 0, 40, "Cuts this much off on the open sides, walls and things, to look at rooms that lie deeper inside", unit="LENGTH", min=0)
     wall_render: ON("Renders without these walls", True, "For cutaway pictures from the side. Off: only the 3D view is open, renders keep all walls")
     roof_render: ON("Renders without the roof", False, "For pictures from above. The lamps still shine. Off: a hidden roof is only out of the way in the 3D view")
+    frame: ON("Keep the studs", True, "Where a wall is taken away, the wood inside it stays, with its insulation, cables and pipes. Off: nothing is left of the wall")
+    tear_form: EnumProperty(name="Shape", items=[("BOX", "Box", ""), ("BALL", "Ball", ""), ("TUBE", "Cylinder", ""), ("ROCK", "Uneven lump", "")])
+    tear_w: FloatProperty(name="Width", default=.9, min=.05, soft_max=4, unit="LENGTH")
+    tear_h: FloatProperty(name="Height", default=1.2, min=.05, soft_max=4, unit="LENGTH")
+    tear_through: BoolProperty(name="All the way through", description="Deep enough to come out in the room behind, below or above. You can also scale or move the shape until it reaches there")
     flicker: FloatProperty(name="Flicker", default=1, min=0, max=1, description="How deep failing lamps drop. Press Generate or Flicker to write it down")
     rooms: CollectionProperty(type=Room)
     room: IntProperty()
@@ -174,6 +208,8 @@ def active_volume(context):
             return ob
         while ob.parent:
             ob = ob.parent
+            if ob.type == "MESH" and ob.liminal.is_volume:
+                return ob
         v = bpy.data.objects.get(ob.get("liminal_of", ""))
         if v:
             return v
@@ -205,6 +241,7 @@ class LIMINAL_OT_volume(Op, Operator):
         context.view_layer.objects.active = ob
         if context.scene.render.engine != "CYCLES":
             volume.setup_render(context.scene)
+            post.fit(context.scene)
 
 
 class LIMINAL_OT_use(Op, Operator):
@@ -219,6 +256,7 @@ class LIMINAL_OT_use(Op, Operator):
         volume.prepare(context.object)
         if context.scene.render.engine != "CYCLES":
             volume.setup_render(context.scene)
+            post.fit(context.scene)
 
 
 class LIMINAL_OT_generate(Op, Operator):
@@ -232,6 +270,7 @@ class LIMINAL_OT_generate(Op, Operator):
 
     def go(self, context):
         import random
+        post.fit(context.scene)
         ob = active_volume(context)
         if self.fresh:
             ob.liminal.place = (random.randrange(-9000, 9000), random.randrange(-9000, 9000))
@@ -299,6 +338,94 @@ class LIMINAL_OT_extra(Op, Operator):
         c = v.matrix_world.to_quaternion().inverted() @ (context.scene.cursor.location - v.matrix_world.translation)
         e.x, e.y = c.x - e.w / 2, c.y - e.h / 2
         p.extra_i = len(p.extra) - 1
+
+
+class LIMINAL_OT_tear(Op, Operator):
+    """Click on a wall, a floor or a ceiling to put a break shape there. Move, turn, scale or copy it like any object: the hole follows. Everything inside the wall is really there"""
+    bl_idname, bl_label = "liminal.tear", "Break open"
+    at: FloatVectorProperty(size=3, options={"SKIP_SAVE"})
+    n: FloatVectorProperty(size=3, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        v = active_volume(context)
+        return v is not None and volume.root_of(v) is not None
+
+    def invoke(self, context, event):
+        if context.area.type != "VIEW_3D":
+            return self.execute(context)
+        context.window.cursor_modal_set("CROSSHAIR")
+        context.workspace.status_text_set("Click where it shall break open. Right click or Esc: never mind")
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
+            return {"PASS_THROUGH"}
+        if event.type in {"RIGHTMOUSE", "ESC"} or event.type == "LEFTMOUSE" and event.value == "PRESS":
+            context.window.cursor_modal_restore()
+            context.workspace.status_text_set(None)
+            if event.type != "LEFTMOUSE":
+                return {"CANCELLED"}
+            from bpy_extras import view3d_utils as u
+            reg = next((q for q in context.area.regions if q.type == "WINDOW"), context.region)
+            xy = event.mouse_x - reg.x, event.mouse_y - reg.y
+            self.at, self.n = u.region_2d_to_origin_3d(reg, context.space_data.region_3d, xy), u.region_2d_to_vector_3d(reg, context.space_data.region_3d, xy)
+            return self.execute(context)
+        return {"RUNNING_MODAL"}
+
+    def go(self, context):
+        v = active_volume(context)
+        p = v.liminal
+        at, n = volume.surface_at(v, Vector(self.at), Vector(self.n))
+        flat = abs(n.z) > .5
+        deep = (1.0 if flat else .5) if p.tear_through else .16 if flat else .11
+        o = breaks.add(v, context, at - n * (deep / 2 - .05), n, p.tear_form, p.tear_w, p.tear_h, deep)
+        volume.refresh(v)
+        if context.mode == "OBJECT":
+            for q in context.selected_objects:
+                q.select_set(False)
+            o.select_set(True)
+            context.view_layer.objects.active = o
+
+
+class LIMINAL_OT_shape(Op, Operator):
+    """Makes the selected meshes break shapes: whatever they reach into breaks away. Any mesh works, also one you modelled yourself"""
+    bl_idname, bl_label = "liminal.shape", "Use selected as break shape"
+
+    @classmethod
+    def poll(cls, context):
+        v = active_volume(context) or next((o for o in context.scene.objects if o.type == "MESH" and o.liminal.is_volume), None)
+        return v is not None and any(can_break(o) for o in context.selected_objects)
+
+    def go(self, context):
+        v = active_volume(context) or next(o for o in context.scene.objects if o.type == "MESH" and o.liminal.is_volume)
+        for o in context.selected_objects:
+            if can_break(o):
+                breaks.use(o, v)
+        volume.refresh(v)
+
+
+def can_break(o):
+    return o.type == "MESH" and not o.liminal.is_volume and not o.get("part_of") and not o.liminal_break.on
+
+
+class LIMINAL_OT_mend(Op, Operator):
+    """Takes the selected break shape away, so the hole is closed again"""
+    bl_idname, bl_label = "liminal.mend", "Close the hole"
+    all: BoolProperty(options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        v = active_volume(context)
+        return v is not None and any(o.type == "MESH" and o.liminal_break.on for o in v.children_recursive)
+
+    def go(self, context):
+        v = active_volume(context)
+        for o in list(v.children_recursive):
+            if o.type == "MESH" and o.liminal_break.on and (self.all or o.select_get()):
+                bpy.data.objects.remove(o)
+        volume.refresh(v)
 
 
 class LIMINAL_OT_select(Op, Operator):
@@ -451,12 +578,46 @@ def wall_buttons(c, q):
         r.prop(q, s, toggle=True)
 
 
+def off_buttons(c, q):
+    c.label(text="Take off")
+    r = c.row(align=True)
+    r.scale_y = 1.4
+    r.use_property_split = False
+    r.prop(q, "floor_off", toggle=True)
+    r.prop(q, "ceiling_off", toggle=True)
+
+
+class LIMINAL_PT_inside(NeedsVolume, Panel):
+    bl_label = "Behind the surfaces"
+
+    def draw(self, context):
+        c, p = self.head(), active_volume(context).liminal
+        r = c.row()
+        r.scale_y = 1.4
+        r.operator("liminal.tear", icon="SCULPTMODE_HLT")
+        for k in ("tear_form", "tear_w", "tear_h", "tear_through"):
+            c.prop(p, k)
+        c.operator("liminal.shape", icon="MESH_CUBE")
+        o = context.object
+        if o and o.type == "MESH" and o.liminal_break.on:
+            b = c.box().column()
+            b.label(text=o.name, icon="MOD_BOOLEAN")
+            for k in ("rough", "grain", "wear", "flaps", "rubble", "seed", "wood", "things", "mute"):
+                b.prop(o.liminal_break, k)
+        r = c.row(align=True)
+        r.operator("liminal.mend", icon="X")
+        r.operator("liminal.mend", text="Close all").all = True
+        off_buttons(c, p)
+        c.prop(p, "frame")
+        c.label(text="To hide walls: Floors or Rooms", icon="INFO")
+
+
 class LIMINAL_PT_whole(NeedsVolume, Panel):
     bl_label = "Whole volume"
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
-        for k in ("stops", "beam", "lights_on", "tint_on", "tint", "paper", "dirt", "forgotten", "density", "show_objects", "mirrors", "open_top"):
+        for k in ("stops", "beam", "lights_on", "tint_on", "tint", "paper", "stains", "dirt", "forgotten", "density", "show_objects", "mirrors", "open_top"):
             if k != "tint" or p.tint_on:
                 c.prop(p, k)
         wall_buttons(c, p)
@@ -472,7 +633,7 @@ class LIMINAL_PT_plan(NeedsVolume, Panel):
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
-        for k in ("theme", "lamps", "stairs", "warp", "more", "objects", "made", "mix", "tall", "low", "pits", "twists", "loops", "keep"):
+        for k in ("theme", "lamps", "stairs", "warp", "more", "objects", "made", "mix", "tall", "low", "pits", "loops", "keep"):
             c.prop(p, k)
         c.label(text="These show after Generate", icon="INFO")
 
@@ -491,6 +652,7 @@ class LIMINAL_PT_floors(NeedsVolume, Panel):
             b.use_property_split = False
             b.prop(f, "open_top", text="Show roof" if f.open_top else "Hide roof", icon="TRIA_UP_BAR", toggle=True)
             wall_buttons(c, f)
+            off_buttons(c, f)
             if any(getattr(q, w) for q in (p, f) for w in volume.WALLS):
                 c.prop(p, "wall_far")
                 c.prop(p, "wall_render")
@@ -559,8 +721,8 @@ class LIMINAL_PT_thing(Side, Panel):
         r.operator("liminal.add", icon="ADD")
 
 
-CLASSES = (Room, Floor, Extra, Volume, Thing, LIMINAL_OT_volume, LIMINAL_OT_use, LIMINAL_OT_generate, LIMINAL_OT_clear, LIMINAL_OT_flicker, LIMINAL_OT_extra, LIMINAL_OT_select, LIMINAL_OT_swap, LIMINAL_OT_add,
-           LIMINAL_UL_rooms, LIMINAL_UL_floors, LIMINAL_UL_plain, LIMINAL_PT_main, LIMINAL_PT_whole, LIMINAL_PT_plan, LIMINAL_PT_floors, LIMINAL_PT_rooms, LIMINAL_PT_extra, LIMINAL_PT_thing)
+CLASSES = (Room, Floor, Extra, Break, Volume, Thing, LIMINAL_OT_volume, LIMINAL_OT_use, LIMINAL_OT_generate, LIMINAL_OT_clear, LIMINAL_OT_flicker, LIMINAL_OT_extra, LIMINAL_OT_tear, LIMINAL_OT_shape, LIMINAL_OT_mend, LIMINAL_OT_select, LIMINAL_OT_swap, LIMINAL_OT_add,
+           LIMINAL_UL_rooms, LIMINAL_UL_floors, LIMINAL_UL_plain, LIMINAL_PT_main, LIMINAL_PT_whole, LIMINAL_PT_inside, LIMINAL_PT_plan, LIMINAL_PT_floors, LIMINAL_PT_rooms, LIMINAL_PT_extra, LIMINAL_PT_thing)
 
 
 def register():
@@ -570,9 +732,16 @@ def register():
         bpy.utils.register_class(c)
     Object.liminal = PointerProperty(type=Volume)
     Object.liminal_thing = PointerProperty(type=Thing)
+    Object.liminal_break = PointerProperty(type=Break)
+    bpy.app.handlers.depsgraph_update_post.append(breaks.follow)
 
 
 def unregister():
-    del Object.liminal, Object.liminal_thing
+    if breaks.follow in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(breaks.follow)
+    del Object.liminal, Object.liminal_thing, Object.liminal_break
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
+
+
+from . import post  # noqa: E402 - it needs the things in here itself

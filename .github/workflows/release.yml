@@ -15,4 +15,5 @@ jobs:
         run: |
           cp addon/HOWTO.md how-to-guide.md
           sed -i "s#](guide/#](https://github.com/$GITHUB_REPOSITORY/raw/$GITHUB_REF_NAME/addon/guide/#g" how-to-guide.md
-          gh release create "$GITHUB_REF_NAME" --title "Liminal for Blender ${GITHUB_REF_NAME#v}" --notes-file how-to-guide.md download/liminal-blender.zip how-to-guide.md
+          { cat addon/NEWS.md; echo; cat how-to-guide.md; } > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "Liminal for Blender ${GITHUB_REF_NAME#v}" --notes-file notes.md download/liminal-blender.zip how-to-guide.md

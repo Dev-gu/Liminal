@@ -8,7 +8,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
-from . import film, volume
+from . import film, post, volume
 from .ui import Op, Side, active_volume
 
 STAGES = (("footage", "Footage", "The clip as it was filmed"), ("track", "Camera track", "The floor and the points the camera movement is measured from"), ("cutout", "Cutout", "Only the people, cut out"),
@@ -125,7 +125,7 @@ def stamp(scene, info):
     said = [[k, str(getattr(v.liminal, k))] for k in sorted(v.liminal.bl_rna.properties.keys()) if v.liminal.bl_rna.properties[k].type not in ("COLLECTION", "POINTER") and k not in ("rna_type", "room", "floor", "extra_i", "busy", "name")] if v else []
     for q in (*v.liminal.floors, *v.liminal.rooms) if v else ():
         said.append([str(getattr(q, k)) for k in volume.FLOOR_KEEP if hasattr(q, k)])
-    look = [round(scene.view_settings.exposure, 3), scene.liminal_film.samples, scene.liminal_film.only, [[o.name, o.hide_render] for q in film.reel(scene.liminal_film) for o in film.cast(q)]]
+    look = [round(scene.view_settings.exposure, 3), scene.liminal_film.samples, scene.liminal_film.only, [[o.name, o.hide_render] for q in film.reel(scene.liminal_film) for o in film.cast(q)], post.sign(scene)]
     return json.loads(json.dumps([said, look, info["size"], [[q["start"], q["place"], q["cutout"]] for q in info["shots"]]]))
 
 
@@ -173,7 +173,7 @@ def prepare(kept, scene, kind, a, b):
     out = os.path.join(film.out_folder(scene), "pictures") if kind == "final" else os.path.join(folder(scene), kind)
     os.makedirs(out, exist_ok=True)
     kept.set(scene, frame_start=a, frame_end=b)
-    kept.set(r, filepath=os.path.join(out, ""), use_overwrite=False, use_placeholder=False, use_sequencer=False, use_compositing=False, use_file_extension=True)
+    kept.set(r, filepath=os.path.join(out, ""), use_overwrite=False, use_placeholder=False, use_sequencer=False, use_compositing=kind in ("final", "lit") and scene.liminal_post.on, use_file_extension=True)
     who = [o for q in film.reel(f) for o in film.cast(q)]
     if kind in ("final", "lit"):
         kept.set(r, use_persistent_data=True)
@@ -256,6 +256,7 @@ def work(name):
     scene = bpy.data.scenes[name]
     film.through(scene, True)
     volume.use_card(scene)
+    post.fit(scene)
     info = plan(scene)
     D, st = folder(scene), stamp(scene, info)
     os.makedirs(D, exist_ok=True)
@@ -284,6 +285,12 @@ def work(name):
     if scene.liminal_vfx.labels:
         nice = {k: n for k, n, _ in STAGES}
         texts = [(nice[s], a, b) for s, a, b in words(when, stages, scene.frame_start)]
+    if scene.liminal_vhs.on and post.works():  # the tape look goes over everything but the names of the stages
+        for d in (os.path.join(D, "out"), *([os.path.join(film.out_folder(scene), "pictures")] if scene.liminal_vfx.both else [])):
+            out, job = post.tape(scene, d, film.numbered(scene, d))
+            if job:
+                yield {"helper": post.helper(job), "folder": out}
+                scene = bpy.data.scenes[name]
     out = film.join(scene, os.path.join(D, "out"), "vfx breakdown", texts)
     if scene.liminal_vfx.both:
         if not film.joined(scene):

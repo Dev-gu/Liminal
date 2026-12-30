@@ -4,9 +4,9 @@ import os
 import bpy
 from bpy.app.handlers import persistent
 
-from . import film, flashlight, tools, ui, vfx, volume, world
+from . import breaks, film, flashlight, post, tools, ui, vfx, volume, world
 
-PARTS = (ui, tools, film, flashlight, vfx)
+PARTS = (ui, tools, film, flashlight, vfx, post)
 
 
 @persistent
@@ -15,8 +15,12 @@ def opened(*_):
     for s in bpy.data.scenes:
         if s.render.engine == "CYCLES" and any(o.type == "MESH" and o.liminal.is_volume for o in s.objects):
             volume.use_card(s)
+            volume.clean_view(s)
+            post.fit(s)
         film.stow(s.liminal_film, s)
     for o in bpy.data.objects:  # files from an older version
+        if o.type == "MESH" and o.library is None and o.liminal_break.on and o.visible_camera:
+            breaks.unseen(o)
         if o.type == "LIGHT" and o.library is None and ("flicker" in o or o.name.startswith("Flashlight beam")):
             world.short(o.data)
 

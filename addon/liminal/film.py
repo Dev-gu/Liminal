@@ -39,7 +39,7 @@ def ai_ready():
     """Everything is there, also what newer versions of the add-on need."""
     try:
         with open(os.path.join(ai_folder(), "ready.json"), encoding="utf8") as f:
-            return {"sam2matting", "body"} <= set(json.load(f))
+            return {"sam2matting", "body", "people"} <= set(json.load(f))
     except (OSError, ValueError):
         return False
 
@@ -101,7 +101,7 @@ class Film(PropertyGroup):
     crisp: FloatProperty(name="Sharpen", default=.5, min=0, max=1, subtype="FACTOR", description="Brings fine detail of the person back. Press Cut me out to apply")
     hum: FloatProperty(name="Lamp hum", default=1, min=0, soft_max=3)
     air: FloatProperty(name="Air and rumble", default=1, min=0, soft_max=3)
-    echo: FloatProperty(name="Echo", default=1, min=0, soft_max=3)
+    echo: FloatProperty(name="Echo", default=1, min=0, soft_max=3, description="How strongly the rooms answer. What it sounds like comes from the rooms themselves: short in a small one, long in a big one, dull over carpet, hard between tiles")
     own: FloatProperty(name="Sound of the clip", default=1, min=0, soft_max=3, description="What the phone recorded, placed in the same rooms")
 
 
@@ -878,14 +878,32 @@ def ready_frames(scene, fresh):
     scene.cycles.samples = scene.liminal_film.samples
 
 
+def numbered(scene, d):
+    return [n for n in ("%04d.png" % k for k in range(scene.frame_start, scene.frame_end + 1)) if os.path.exists(os.path.join(d, n))]
+
+
+def together(scene):
+    """The film from its finished pictures, with the tape look on them when that is switched on."""
+    name = scene.name
+
+    def then():
+        s = bpy.data.scenes[name]
+        JOB_LAST["text"] = "Video ready: " + join(s)
+    post.with_tape(scene, then)
+
+
 def join(scene, d=None, title="backrooms", texts=(), more=()):
     """Pictures and sound become one video file, with Blender's own encoder. texts: (words, first picture, the one after the last) to write at the bottom.
     more: other (folder, texts) that follow in the same video, each with the sound from the start."""
     parts = []
     for d, words in ((d or os.path.join(out_folder(scene), "pictures"), texts), *more):
-        names = [n for n in ("%04d.png" % k for k in range(scene.frame_start, scene.frame_end + 1)) if os.path.exists(os.path.join(d, n))]
+        names = numbered(scene, d)
         if not names:
             raise RuntimeError("There are no pictures to put together")
+        if scene.liminal_vhs.on and post.works():
+            d, job = post.tape(scene, d, names)
+            if job:
+                post.run(job)
         parts.append((d, names, words))
     s = bpy.data.scenes.new("Liminal video")
     try:
@@ -937,7 +955,7 @@ def join(scene, d=None, title="backrooms", texts=(), more=()):
         raise RuntimeError("Blender could not write the video")
     scene["liminal_result"] = out
     if title == "backrooms":
-        scene["liminal_joined"] = {"file": out, "from": scene.frame_start, "to": scene.frame_end}
+        scene["liminal_joined"] = {"file": out, "from": scene.frame_start, "to": scene.frame_end, "tape": json.dumps(post.tape_sign(scene))}
     return out
 
 
@@ -945,6 +963,8 @@ def joined(scene):
     """The film was put together already, and nothing in it has changed since."""
     q = scene.get("liminal_joined") or {}
     p, a, b = (q.get(k) for k in ("file", "from", "to"))
+    if q.get("tape", "null") != json.dumps(post.tape_sign(scene)):
+        return False
     if not p or not os.path.exists(p) or (a, b) != (scene.frame_start, scene.frame_end):
         return False
     d = os.path.join(out_folder(scene), "pictures")
@@ -958,7 +978,7 @@ def finished(scene, *_):
 
     def later():
         try:
-            JOB_LAST["text"] = "Video ready: " + join(scene)
+            together(scene)
         except (RuntimeError, OSError) as e:
             JOB_LAST["text"] = str(e)
         return None
@@ -994,12 +1014,14 @@ def shoot(context, fresh=True):
     s = context.scene
     through(s)
     volume.use_card(s)
+    post.fit(s)
     if fresh and moved(s.liminal_film):
         bake(s)
     ready_frames(s, fresh)
     if bpy.app.background:
         bpy.ops.render.render(animation=True)
-        return join(s)
+        together(s)
+        return s.get("liminal_result")
     unhook()
     bpy.app.handlers.render_complete.append(finished)
     bpy.app.handlers.render_cancel.append(stopped)
@@ -1031,6 +1053,7 @@ def everything(context, paths):
         v.liminal.theme = s.liminal_film.kind
         context.view_layer.update()
     volume.setup_render(s, s.liminal_film.samples)
+    post.fit(s)
     bring(s, paths[0])
     if not volume.root_of(v):
         volume.generate(v, context)
@@ -1084,8 +1107,8 @@ def everything(context, paths):
 
 
 class LIMINAL_OT_ai(Op, Operator):
-    """Fetches the free AI that cuts people out (about 7.4 GB from pytorch.org, PyPI, GitHub and Hugging Face) into the folder LiminalAI in your user folder. MatAnyone 2 and SAM2Matting are for non-commercial use only"""
-    bl_idname, bl_label = "liminal.fetch_ai", "Get AI files (7.4 GB)"
+    """Fetches the free AI that cuts people out (about 8.7 GB from pytorch.org, PyPI, GitHub and Hugging Face) into the folder LiminalAI in your user folder. MatAnyone 2 and SAM2Matting are for non-commercial use only"""
+    bl_idname, bl_label = "liminal.fetch_ai", "Get AI files (8.7 GB)"
 
     def go(self, context):
         if not bpy.app.online_access:
@@ -1556,3 +1579,6 @@ def unregister():
     del bpy.types.Scene.liminal_film
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
+
+
+from . import post  # noqa: E402 - it needs this module itself

@@ -5,7 +5,7 @@ Runs with Blender's own Python, in a process of its own, started by the button i
 Everything goes into that one folder. Each file comes from its own maker, at one fixed version, and is checked before it is used.
 Progress is written to <folder>/progress.json, which the add-on shows.
 """
-import hashlib, io, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request, zipfile
+import hashlib, io, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request, zipfile
 
 HF = "https://huggingface.co/%s/resolve/%s/%s"
 MODELS = {  # name: (repository, version, {file: sha256 of the large ones or None}, licence)
@@ -13,6 +13,7 @@ MODELS = {  # name: (repository, version, {file: sha256 of the large ones or Non
     "sam2matting": ("FudanCVL/SAM2Matting", "4315db9c60d27fde396b09765748a0ca6c97bed5", ["checkpoints/SAM2Matting-SAM2.1Base+.pt"], "CC BY-NC 4.0, not for commercial use"),
     "finder": ("IDEA-Research/grounding-dino-tiny", "a2bb814dd30d776dcf7e30523b00659f4f141c71", ["config.json", "model.safetensors", "preprocessor_config.json", "added_tokens.json", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json", "vocab.txt"], "Apache 2.0"),
     "outline": ("facebook/sam2.1-hiera-base-plus", "b7320756a13354e7530a63935656d35b2f91a290", ["config.json", "model.safetensors", "preprocessor_config.json", "processor_config.json", "video_preprocessor_config.json"], "Apache 2.0"),
+    "people": ("tue-mps/eomt-dinov3-coco-panoptic-large-640", "e8c0564219d89c9000add20d89d052d9f7464236", ["config.json", "model.safetensors", "preprocessor_config.json"], "MIT"),
     "depth": ("depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf", "d2fc6a93601aabb1139a3bf0ebfcb4e89c67817f", ["config.json", "model.safetensors", "preprocessor_config.json"], "see its page"),
     "body": ("gok11/sam-3d-body-onnx", "d7a99c031fb335b86c0b29e1a44906ccc233c225", ["sam-3d-body-vith-body.onnx", "LICENSE"], "SAM License (Meta), a copy lies beside it"),
 }
@@ -87,8 +88,21 @@ class Job:
                 raise RuntimeError("A download arrived damaged. Press the button again: " + os.path.basename(to))
         os.replace(part, to)
 
+    def there(self, what):
+        """Are these packages here already, in the version asked for? Then a new model alone does not touch what works."""
+        lib = os.path.join(self.root, "python")
+        have = [n.lower() for n in os.listdir(lib) if n.endswith(".dist-info")] if os.path.isdir(lib) else []
+        for w in what:
+            name, _, exact = w.partition("==")
+            start = re.split("[<>=]", name)[0].replace("-", "_").lower() + "-" + exact.lower()
+            if not any(n.startswith(start) for n in have):
+                return False
+        return True
+
     def pip(self, what, text, a, b, extra=()):
         lib = os.path.join(self.root, "python")
+        if self.there(what):
+            return
         self.say(text, a, step="pip")
         cmd = [sys.executable, "-I", "-m", "pip", "install", "--no-input", "--disable-pip-version-check", "--only-binary=:all:", "--upgrade", "--target", lib, "--cache-dir", os.path.join(self.root, "cache"), *extra, *what]
         with open(os.path.join(self.root, "pip.log"), "a", encoding="utf8") as log:

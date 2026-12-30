@@ -2,7 +2,7 @@
 
 From a clip filmed with a phone to a finished video of you in the Backrooms, with one button. Everything can also be done step by step, and every room can be changed by hand.
 
-**Contents:** [What you need](#what-you-need) · [Install](#install) · [First video](#your-first-video) · [Step by step](#step-by-step) · [Rooms from your walk](#rooms-from-your-walk) · [Several clips](#several-clips-in-one-film) · [Rooms and light](#rooms-objects-and-light) · [Moving the shot](#moving-the-shot) · [Flashlight](#flashlight) · [Sound](#sound) · [VFX breakdown](#vfx-breakdown) · [Filming tips](#filming-tips) · [When something goes wrong](#when-something-goes-wrong) · [Licences](#licences)
+**Contents:** [What you need](#what-you-need) · [Install](#install) · [First video](#your-first-video) · [Step by step](#step-by-step) · [Rooms from your walk](#rooms-from-your-walk) · [Several clips](#several-clips-in-one-film) · [Rooms and light](#rooms-objects-and-light) · [Breaking walls open](#breaking-walls-floors-and-ceilings-open) · [Moving the shot](#moving-the-shot) · [Flashlight](#flashlight) · [Sound](#sound) · [Post-processing](#post-processing) · [VHS effect](#vhs-effect) · [VFX breakdown](#vfx-breakdown) · [Filming tips](#filming-tips) · [When something goes wrong](#when-something-goes-wrong) · [Licences](#licences)
 
 ## What you need
 
@@ -17,7 +17,7 @@ From a clip filmed with a phone to a finished video of you in the Backrooms, wit
 2. In Blender choose Edit, Preferences, Get Extensions. Click the arrow at the top right, then Install from Disk, and pick the zip.
 3. Move the mouse over the 3D view and press **N**. Open the tab **Liminal**.
 4. If you see *Get helper programs*, press it. It fetches Node.js, which runs the generator of the rooms.
-5. Press *Get AI files* once. They are 7.4 GB and are kept in the folder `LiminalAI` in your user folder. You only need them for cutting people out.
+5. Press *Get AI files* once. They are 8.7 GB and are kept in the folder `LiminalAI` in your user folder. You only need them for cutting people out. After an update of the add-on the button can come back; then it fetches only what is new.
 
 ![The panel Clip and video, with a clip in it](guide/panel.jpg)
 
@@ -87,9 +87,24 @@ The arrows change the order and the cross takes a clip out. If the phone was put
 - **What gets generated** decides on the style, lamps, stairs, pits, bent rooms and more. Press *Generate* afterwards.
 - **Rooms of your own** puts a room of a certain size, shape and style where you want it.
 - Click an object to swap it for another, or to add one. What you moved by hand stays when you press *Generate* again, as long as *keep* is on.
+- **Stain strength** in *Whole volume* makes all stains fainter or stronger.
 - **Flicker** writes the flickering of the lamps as animation.
 
 ![Two floors with the roof hidden](guide/rooms.jpg)
+
+## Breaking walls, floors and ceilings open
+
+Behind every surface is what a real building has there: studs, insulation, pipes and cables in the walls, joists and boards under the floors, round metal ducts, pipes on hangers, cables and steel beams over the ceiling. It is left out of the render as long as nobody can see it.
+
+1. In the panel **Behind the surfaces** choose a *Shape* and its size, press **Break open** and click a wall, a floor or a ceiling.
+2. Move, turn and stretch the shape like any other object. The hole follows. The shape itself is never rendered.
+3. Set how it breaks: *Noise* makes the outline wilder, *Piece size* the bits that broke out, *Torn paper* and *Paper strips* the wallpaper round it, *Rubble* what lies on the floor below. *Break studs too* goes through the timber, *All the way through* into the next room. One shape opens every wall, floor and ceiling it touches, so a single big one can tear through all of them; lift it off the floor if the floor should stay whole.
+
+**Use selected as break shape** takes any closed mesh of your own. *Close the hole* mends it again. *Take off* removes a whole floor or ceiling.
+
+![A break shape in a wall and its settings](guide/break.jpg)
+
+![Left: ducts, pipes and beams above a broken ceiling. Right: one big shape through a wall, the ceiling and the floor](guide/behind.jpg)
 
 ## Moving the shot
 
@@ -101,7 +116,26 @@ The camera, the people and their shadows move as one. *Move* and *Turn* work wit
 
 ## Sound
 
-The hum comes from where the lamps hang and moves as you turn. The panel **Sound** has sliders for hum, air, echo and the sound of the clip. After moving a shot the sound is made anew when you render.
+The hum comes from where the lamps hang and moves as you turn. Your voice sounds like the room you are in: the add-on follows the sound from wall to wall, so a small room answers short and close, a big one long, carpet dull and tiles hard. It changes while you walk from one room into the next. The panel **Sound** has sliders for hum, air, echo and the sound of the clip. After moving a shot the sound is made anew when you render.
+
+## Post-processing
+
+Every render gets a light finish by itself: lamps glow a little, the picture bends and gets thin color edges like through a lens, it is a touch softer, and the corners are darker. Nothing needs to be set.
+
+- The box in the head of the panel **Post-processing** switches it off and on.
+- Glow, lens, softness and dark corners each have their own switch and sliders. The button at the bottom brings the first values back.
+- It is made with nodes in Blender's compositor. If you have nodes of your own there, they stay, and this comes after them.
+
+![The same picture plain, with post-processing, and with the VHS effect on top](guide/look.jpg)
+
+## VHS effect
+
+Off at first. Tick the box in the head of the panel **VHS effect** and everything looks as if it came from an old tape, very lightly, people included. All settings of ntsc-rs are there.
+
+- *Show on the last render* tries it on the picture you see in the render window.
+- The plain pictures are kept, the ones with the effect lie in a folder beside them. So you can change it or switch it off later and press *Make the video again from its pictures*. Nothing is rendered twice.
+- A tape has a thin dark line at the left edge and some flicker at the very bottom. *Clean side edges* takes the line away.
+- It works on Windows.
 
 ## VFX breakdown
 
@@ -132,8 +166,9 @@ A video that shows how the film was made. The film keeps playing while a mask mo
 | Too dark or too bright | Press *Set brightness*, or use *Exposure* |
 | Blender was closed while people were cut out | That work goes on by itself. Pick the same clip again and it is taken over |
 | The render was stopped | Press *Go on*. Finished pictures are kept |
+| The picture is too soft or too dark in the corners | Change or switch off *Post-processing* |
 | Out of memory while cutting out | Close other programs and set *Cutout detail* to *Fast* |
 
 ## Licences
 
-The add-on is GPL 3 or later. The AI models are not part of it and are fetched from their own sources. MatAnyone 2 (NTU S-Lab License 1.0) and SAM2Matting (CC BY-NC 4.0) are **not for commercial use**. SAM 3D Body is under Meta's SAM License. Grounding DINO and SAM 2.1 are Apache 2.0. Depth Anything V2 has its licence on its page.
+The add-on is GPL 3 or later. The AI models are not part of it and are fetched from their own sources. MatAnyone 2 (NTU S-Lab License 1.0) and SAM2Matting (CC BY-NC 4.0) are **not for commercial use**. SAM 3D Body is under Meta's SAM License. Grounding DINO and SAM 2.1 are Apache 2.0. EoMT-DINOv3 is published by its makers under MIT and builds on Meta's DINOv3, which has a licence of its own. Depth Anything V2 has its licence on its page. The VHS effect is ntsc-rs by valadaptive (MIT, ISC and Apache 2.0). Scans of concrete, wood, plaster and jute are from Poly Haven (CC0).

@@ -78,7 +78,7 @@ class B:
         elif sock.type == "VECTOR":
             sock.default_value = v if hasattr(v, "__len__") else (v, v, v)
         else:
-            sock.default_value = sum(v) / len(v) if hasattr(v, "__len__") else v
+            sock.default_value = sum(v) / len(v) if hasattr(v, "__len__") and not isinstance(v, str) else v
 
     def math(self, op, a, b=None, c=None, clamp=False):
         n = self.new("ShaderNodeMath", operation=op, use_clamp=clamp)
@@ -297,9 +297,11 @@ def aged(kind):
         def tide(d, k):
             return b.mul(b.mul(b.smooth(-.0035, .0005, d), b.math("EXPONENT", b.mul(b.math("MAXIMUM", d, 0), -1 / .013))), b.smooth(.34, .66, k))
 
+        faint = b.mul(b.math("MAXIMUM", b.add(1, b.attr("stains", "OBJECT").outputs["Fac"]), 0), .55)
+
         def times(f, c):
             nonlocal col
-            col = b.mix(f, col, b.mix(1, col, c, "MULTIPLY"))
+            col = b.mix(b.mul(f, faint), col, b.mix(1, col, c, "MULTIPLY"))
         if kind == 0:
             up, lo = b.smooth(1.2, 2.7, h), b.smooth(0, .9, h, 1, 0)
             n = b.add(b.noise(b.xyz(b.mul(us[0], .55), b.mul(us[1], .30), z), 1, 5, .52, .35), b.add(b.mul(up, .17), b.mul(lo, .13)))
@@ -347,9 +349,10 @@ def grime():
         g = b.tex("grime_c", b.xyz(b.add(b.mul(us[0], 1 / S), b.mul(b.math("FLOOR", b.mul(us[0], 1 / S)), .37)), b.mul(us[1], 1 / S), 0), True).outputs[0]
         gs, h = b.sep(g), height(b)
         wall = b.smooth(.3, .7, b.math("ABSOLUTE", b.sep(b.new("ShaderNodeNewGeometry").outputs["Normal"])[2]), 1, 0)
-        x = b.mul(b.mul(gs[0], i["Tide"]), b.mixf(wall, 1, .8))
-        y = b.mul(b.mul(gs[1], i["Runs"]), b.mul(wall, b.mixf(b.smooth(.4, 2.6, h), .35, 1)))
-        z = b.mul(b.mul(gs[2], i["Scuffs"]), b.mixf(wall, 1, b.smooth(.05, 1.1, h, 1, 0)))
+        faint = b.mul(b.math("MAXIMUM", b.add(1, b.attr("stains", "OBJECT").outputs["Fac"]), 0), .60)
+        x = b.mul(b.mul(gs[0], b.mul(i["Tide"], faint)), b.mixf(wall, 1, .8))
+        y = b.mul(b.mul(gs[1], b.mul(i["Runs"], faint)), b.mul(wall, b.mixf(b.smooth(.4, 2.6, h), .35, 1)))
+        z = b.mul(b.mul(gs[2], b.mul(i["Scuffs"], b.add(.4, b.mul(faint, .6)))), b.mixf(wall, 1, b.smooth(.05, 1.1, h, 1, 0)))
         low = b.mul(b.mul(wall, b.smooth(0, .30, h, 1, 0)), b.mul(i["Scuffs"], .35))
         c = i["Color"]
         o = b.mix(b.lim(x), c, b.mix(1, c, (.60, .47, .28), "MULTIPLY"))
@@ -468,7 +471,7 @@ def waves():
 TUBES, GREENISH = ("lamp", "flickA", "flickB", "flickC"), (.95, 1., .84)  # the tubes over the yellow rooms are old: a little green, as in the film
 
 
-def lamp_power(channel):
+def lamp_power(channel, whole=False):
     """What a glowing thing is multiplied by: its own stops, its room's, and the flicker it follows."""
     def build(b, i):
         s = b.add(b.add(b.attr("stops", "OBJECT").outputs["Fac"], b.attr("room_stops", "OBJECT").outputs["Fac"]), b.attr("liminal_stops", "VIEW_LAYER").outputs["Fac"])
@@ -478,8 +481,108 @@ def lamp_power(channel):
         off = b.sub(1, b.lim(b.attr("off", "OBJECT").outputs["Fac"]))
         tint = b.attr("tint", "OBJECT")
         seen = b.sub(1, b.new("ShaderNodeLightPath").outputs["Is Diffuse Ray"])  # the lamp object beside it already lights the room
-        return b.mul(b.mul(p, off), seen), b.mix(b.lim(tint.outputs["Alpha"]), (1, 1, 1), tint.outputs["Color"])
-    return make_group("Lamp power" + (" flicker " + channel.upper() if channel else ""), [], [("Strength", "f"), ("Tint", "c")], build)
+        return b.mul(p, off) if whole else b.mul(b.mul(p, off), seen), b.mix(b.lim(tint.outputs["Alpha"]), (1, 1, 1), tint.outputs["Color"])
+    return make_group("Lamp power" + (" of a tube" if whole else "") + (" flicker " + channel.upper() if channel else ""), [], [("Strength", "f"), ("Tint", "c")], build)
+
+
+TUBE = {"tubeOn": "", "tubeA": "a", "tubeB": "b", "tubeC": "c", "tubeLB": "", "tubeLC": "", "tubeRed": "", "tubePool": ""}  # the glowing tubes in a ceiling lamp and the flicker they follow
+SHELL = .55  # the same for the glass or cloth round a bulb
+THROUGH = .8  # how much of a tube's light goes straight through the plastic. The rest is scattered in it
+
+
+def tube(b, name):
+    """A tube that really shines. How bright and what colour is kept on its lamp, see world.py."""
+    p = b.group(lamp_power(TUBE.get(name, ""), True))
+    e = b.new("ShaderNodeEmission")
+    x = b.sep(uv(b))[0]
+    end = b.mul(b.smooth(0, .035, x), b.smooth(0, .035, b.sub(1, x)))  # the ends of an old tube are darker
+    if name not in TUBE:
+        end = 1.
+    b.put(e.inputs[0], b.mix(1, b.mix(1, b.attr("tube", "OBJECT").outputs["Color"], p.outputs["Tint"], "MULTIPLY"), b.mix(end, (.30, .20, .12), (1, 1, 1)), "MULTIPLY"))
+    b.put(e.inputs[1], p.outputs["Strength"])
+    return e.outputs[0]
+
+
+MILK = .55  # how white the plastic under the tubes is
+
+
+def lens(b):
+    """The ribbed plastic under the tubes. Seen by the camera or in a mirror it bends and blurs what is behind it. Light on its way to the room goes through."""
+    path = b.new("ShaderNodeLightPath")
+    s = b.group(surface("lamp", 0, False), Size=1, Relief=.8, Shift=0)
+    n = {q.name: q for q in s.outputs}["Normal"]
+    inside = b.new("ShaderNodeBsdfRefraction")
+    b.put(inside.inputs["Color"], (.93, .93, .90))
+    b.put(inside.inputs["Roughness"], .80)
+    b.put(inside.inputs["IOR"], 1.45)
+    b.put(inside.inputs["Normal"], n)
+    milk = b.new("ShaderNodeBsdfTranslucent")  # white pigment in the plastic: the tubes are soft bright bands, not something to look at
+    b.put(milk.inputs["Color"], (.90, .90, .87))
+    b.put(milk.inputs["Normal"], n)
+    body = b.new("ShaderNodeMixShader")
+    for a, v in zip(body.inputs, (MILK, inside.outputs[0], milk.outputs[0])):
+        b.put(a, v)
+    top = b.new("ShaderNodeBsdfGlossy")
+    b.put(top.inputs["Color"], (1, 1, 1))
+    b.put(top.inputs["Roughness"], .12)
+    b.put(top.inputs["Normal"], n)
+    fr = b.new("ShaderNodeFresnel")
+    b.put(fr.inputs[0], 1.49)
+    seen = b.new("ShaderNodeMixShader")
+    for a, v in zip(seen.inputs, (fr.outputs[0], body.outputs[0], top.outputs[0])):
+        b.put(a, v)
+    thru = b.new("ShaderNodeBsdfTransparent")
+    g = b.new("ShaderNodeNewGeometry")
+    down = b.math("ABSOLUTE", b.vec("DOT_PRODUCT", g.outputs["Incoming"], g.outputs["True Normal"], out=1))
+    b.put(thru.inputs[0], b.mul(THROUGH, b.smooth(0, .55, b.sub(down, b.attr("reach", "OBJECT").outputs["Fac"]))))  # the ribs send light down, not along the ceiling
+    out = b.new("ShaderNodeMixShader")
+    for a, v in zip(out.inputs, (b.math("MAXIMUM", path.outputs["Is Shadow Ray"], path.outputs["Is Diffuse Ray"]), seen.outputs[0], thru.outputs[0])):
+        b.put(a, v)
+    return out.outputs[0]
+
+
+def shell(b, cloth, salt=False):
+    """The milky glass, the cloth or the lump of salt round a bulb: lit from inside, brightest where the bulb is near."""
+    path = b.new("ShaderNodeLightPath")
+    col, n = (.93, .91, .86), None
+    if cloth:
+        s = {q.name: q for q in b.group(surface("fabric", 0, False), Size=.3, Relief=.6, Shift=0).outputs}
+        col, n = b.mix(1, b.mix(.35, s["Color"], (1, 1, 1)), (.95, .84, .68), "MULTIPLY"), s["Normal"]
+    if salt:
+        s = {q.name: q for q in b.group(surface("plaster", 0, False), Size=.3, Relief=1.5, Shift=0).outputs}
+        col, n = b.mix(1, b.mix(.4, s["Color"], (1, 1, 1)), (.98, .40, .20), "MULTIPLY"), s["Normal"]
+    back = b.new("ShaderNodeBsdfTranslucent")
+    front = b.new("ShaderNodeBsdfDiffuse")
+    for q in (back, front):
+        b.put(q.inputs[0], col)
+        if n:
+            b.put(q.inputs["Normal"], n)
+    seen = b.new("ShaderNodeMixShader")
+    for a, v in zip(seen.inputs, (.35, back.outputs[0], front.outputs[0])):
+        b.put(a, v)
+    if not cloth:
+        top = b.new("ShaderNodeBsdfGlossy")
+        b.put(top.inputs["Roughness"], .35 if salt else .06)
+        fr = b.new("ShaderNodeFresnel")
+        b.put(fr.inputs[0], 1.45)
+        coat = b.new("ShaderNodeMixShader")
+        for a, v in zip(coat.inputs, (b.lim(b.mul(fr.outputs[0], 1.)), seen.outputs[0], top.outputs[0])):
+            b.put(a, v)
+        seen = coat
+    thru = b.new("ShaderNodeBsdfTransparent")
+    b.put(thru.inputs[0], b.mix(1, col, (SHELL, SHELL, SHELL), "MULTIPLY"))
+    out = b.new("ShaderNodeMixShader")
+    for a, v in zip(out.inputs, (b.math("MAXIMUM", path.outputs["Is Shadow Ray"], path.outputs["Is Diffuse Ray"]), seen.outputs[0], thru.outputs[0])):
+        b.put(a, v)
+    return out.outputs[0]
+
+
+def tray(b):
+    """White steel round the tubes. What it throws back into the room is in the light under the plastic already, so light that comes from the room finds it black."""
+    d = b.new("ShaderNodeBsdfPrincipled")
+    b.put(d.inputs["Roughness"], .4)
+    b.put(d.inputs["Base Color"], b.mix(b.lim(b.new("ShaderNodeLightPath").outputs["Diffuse Depth"]), (.82, .81, .77), (0, 0, 0)))
+    return d.outputs[0]
 
 
 SEEN_ONLY = {"lamp", "flickA", "flickB", "flickC", "lampB", "lampC", "lampRed", "poolLamp", "tv", "screen", "bulb"}  # their light comes from a lamp object
@@ -487,6 +590,290 @@ SEEN_ONLY = {"lamp", "flickA", "flickB", "flickC", "lampB", "lampC", "lampRed", 
 
 def is_glow(name):
     return name in SEEN_ONLY or name.startswith(("glow", "opal", "lin", "tif", "salt")) and not name.startswith(("lin0", "opal0", "tif0", "salt0", "linen"))
+
+
+# ---- what lies behind the surfaces, and what a broken edge looks like: made of noise at the size things really have, because one looks at it from close by ----
+RAW = {"insul", "insulY", "stud", "plywood", "deck", "boardBack", "beamD", "steelW", "duct", "copper", "underlay"}
+
+
+def raw(b, name):
+    P = b.new("ShaderNodeTexCoord").outputs["Object"]
+    at = lambda x, y, z: b.vec("MULTIPLY", P, (x, y, z))
+    n = b.noise
+    q = b.new("ShaderNodeBsdfPrincipled")
+    rough, spec, bumps, col, metal = .8, .25, [], (.8, .8, .8), 0.
+
+    def bump(h, dist, before=None, strength=1.):
+        k = b.new("ShaderNodeBump")
+        b.put(k.inputs["Strength"], strength)
+        b.put(k.inputs["Distance"], dist)
+        b.put(k.inputs["Height"], h)
+        if before is not None:
+            b.put(k.inputs["Normal"], before)
+        return k.outputs[0]
+
+    def scan(name, size, at=None, flat=False, what="c"):
+        """A picture of a real surface, laid on from three sides (or, flat, along the given two directions). what: c its colour, h how high it stands out."""
+        k = b.new("ShaderNodeTexImage", image=image(name + "_" + what, what == "h"), interpolation="Cubic" if what == "h" else "Linear")
+        if not flat:
+            k.projection, k.projection_blend = "BOX", .25
+        b.put(k.inputs[0], b.vec("SCALE", P if at is None else at, scale=1 / size))
+        return k.outputs[0]
+
+    def lum(c):
+        return b.vec("DOT_PRODUCT", c, (.33, .34, .33), out=1)
+
+    def grain(knots=True):
+        """Sawn softwood: U runs along the timber. Every timber lies somewhere else in the picture, so none looks like the next."""
+        c = b.sep(uv(b))
+        u, v = c[0], c[1]
+        wob = b.noise(b.xyz(b.mul(u, 1.1), b.mul(v, 5), 0), 1, 3, .5)
+        across = b.add(b.mul(v, 62), b.mul(wob, 7.5))
+        ring = b.math("FRACT", across)
+        late = b.mul(b.smooth(.35, .92, ring), b.smooth(1., .93, ring))  # the dark, hard half of every year
+        fibre = b.noise(b.xyz(b.mul(u, 22), b.mul(v, 900), 0), 1, 3, .6)
+        big = b.noise(b.xyz(b.mul(u, 1.7), b.mul(v, 9), 3.), 1, 2)
+        k = 0.
+        if knots:
+            vo = b.new("ShaderNodeTexVoronoi")
+            b.put(vo.inputs["Vector"], b.xyz(b.mul(u, 1.9), b.mul(v, 11), 0))
+            b.put(vo.inputs["Scale"], 1.)
+            k = b.mul(b.smooth(.17, .07, vo.outputs["Distance"]), b.math("GREATER_THAN", b.sep(vo.outputs["Color"])[0], .62))
+        return late, fibre, big, k
+    if name in ("insul", "insulY"):
+        # glass wool: clouds of thin fibres, light where they stand up and full of colour in the hollows, pulled out along the length of the roll
+        warp = b.vec("ADD", P, b.vec("MULTIPLY", b.xyz(n(P, 13, 3), n(at(1, 1, -1), 13, 3), n(at(-1, 1, 1), 13, 3)), (.035, .035, .035)))
+        tuft = n(b.vec("MULTIPLY", warp, (1, 1, .7)), 52, 5, .62, .8)
+        small = n(warp, 120, 5, .72, 1.4)
+        strands = 0.
+        for k, (x, y, z) in enumerate(((1, 1, .035), (.06, 1, 1), (1, .07, .9), (.8, .8, .05), (.3, 1, .12))):
+            w = n(b.vec("MULTIPLY", b.vec("ADD", warp, (k * 3.1, k * 1.7, k * .9)), (x, y, z)), 620, 2, .5, 1.1)
+            strands = b.math("MAXIMUM", strands, b.smooth(.60, .74, w))
+        lay = n(at(1, 1, 3.2), 5.5, 3, .55)
+        deep, pale, hair = ((.70, .17, .27), (1., .50, .62), (1, .84, .87)) if name == "insul" else ((.52, .31, .05), (.98, .78, .30), (1, .93, .66))
+        t = b.lim(b.add(b.mul(tuft, .55), b.mul(small, .45)))
+        col = b.mix(b.smooth(.33, .56, t), deep, pale)
+        col = b.mix(b.mul(strands, .50), col, hair)
+        pit = b.smooth(.40, .27, b.add(b.mul(tuft, .7), b.mul(small, .3)))
+        col = b.mix(b.mul(pit, .75), col, b.mix(1, col, (.42, .30, .30), "MULTIPLY"))
+        col = b.mix(b.mul(b.smooth(.60, .85, lay), .12), col, b.mix(1, col, (.82, .76, .70), "MULTIPLY"))
+        rough, spec = 1., .02
+        k = bump(tuft, .030)
+        k = bump(small, .016, k)
+        bumps = bump(b.add(b.mul(strands, .8), b.mul(small, .3)), .0036, k)
+        b.put(q.inputs["Sheen Weight"], .22)
+        b.put(q.inputs["Sheen Tint"], pale)
+        b.put(q.inputs["Sheen Roughness"], .6)
+        b.put(q.inputs["Subsurface Weight"], .22)
+        b.put(q.inputs["Subsurface Radius"], (.02, .012, .008))
+        b.put(q.inputs["Subsurface Scale"], 1.)
+    elif name == "stud":
+        # sawn softwood: U runs along the timber
+        c = b.sep(uv(b))
+        g = scan("pine", 1.89, b.xyz(c[0], b.mul(c[1], 1.255), 0), True)
+        late, fibre, big, k = grain(False)
+        col = b.mix(b.mul(late, .13), g, b.mix(1, g, (.62, .47, .34), "MULTIPLY"))
+        col = b.mix(b.mul(b.smooth(.45, .8, big), .35), col, b.mix(1, col, (1.16, 1.12, 1.04), "MULTIPLY", False))
+        dirt = b.smooth(.46, .80, n(P, 6, 5, .65))
+        col = b.mix(b.mul(dirt, .42), col, b.mix(1, col, (.55, .50, .44), "MULTIPLY"))
+        saw = n(at(260, 260, 7), 1, 2)
+        bumps = bump(b.add(b.add(b.mul(lum(g), .9), b.mul(fibre, .55)), b.mul(saw, .30)), .0010)
+        rough, spec = b.add(.68, b.mul(fibre, .2)), .18
+    elif name in ("break wood", "break ply"):
+        # torn fibres: long, dull, a little fluffy, light where they are fresh
+        c = b.sep(uv(b))
+        g = scan("split", .32, b.xyz(c[1], c[0], 0), True)
+        h = scan("split", .32, b.xyz(c[1], c[0], 0), True, "h")
+        fine = b.noise(b.xyz(b.mul(c[0], 30), b.mul(c[1], 1500), 0), 1, 4, .65, .3)
+        col = b.mix(1, b.mix(.35, g, (.42, .30, .18)), (1.62, 1.58, 1.5), "MULTIPLY", False)
+        col = b.mix(b.mul(b.smooth(.45, .8, fine), .55), col, (.80, .63, .42))
+        col = b.mix(b.mul(b.smooth(.52, .25, fine), .45), col, (.27, .165, .085))
+        bumps = bump(fine, .0011, bump(h, .0035))
+        if name == "break ply":  # V counts from the face into the board: five layers, every other one seen from its end, dark glue between them
+            d = b.mul(b.sep(b.attr("wear").outputs["Vector"])[0], 5)
+            f, odd = b.math("FRACT", d), b.math("GREATER_THAN", b.math("FRACT", b.mul(d, .5)), .5)
+            end = n(at(1, 1, 1), 900, 3, .7)
+            col = b.mix(b.mul(odd, .75), col, b.mix(end, (.26, .165, .09), (.56, .39, .235)))
+            col = b.mix(b.mul(b.math("GREATER_THAN", b.math("ABSOLUTE", b.sub(f, .5)), .44), .55), col, (.10, .055, .03))
+        rough, spec = .95, .06
+    elif name in ("plywood", "deck"):
+        late, fibre, big, k = grain(False)
+        c = b.sep(uv(b))
+        fig = b.math("FRACT", b.add(b.mul(c[1], 13), b.mul(n(b.xyz(b.mul(c[0], .9), b.mul(c[1], 2.6), 0), 1, 3), 4.2)))
+        fig = b.mul(b.smooth(.25, .9, fig), b.smooth(1., .94, fig))
+        v1 = b.xyz(c[0], c[1], 0)
+        far = b.smooth(.40, .60, n(b.xyz(b.mul(c[0], .8), b.mul(c[1], 2.2), 7), 1, 2))
+        g = b.mix(far, scan("veneer", .62, v1, True), scan("veneer", .62, b.vec("ADD", v1, (.31, .173, 0)), True))
+        col = b.mix(b.mul(fig, .38), g, b.mix(1, g, (.66, .54, .44), "MULTIPLY"))
+        col = b.mix(b.mul(b.smooth(.5, .85, fibre), .30), col, (.36, .22, .11))
+        vo = b.new("ShaderNodeTexVoronoi")  # patches and knots of the veneer
+        b.put(vo.inputs["Vector"], b.xyz(b.mul(c[0], 1.6), b.mul(c[1], 2.7), 0))
+        b.put(vo.inputs["Scale"], 1.)
+        knot = b.mul(b.smooth(.075, .035, vo.outputs["Distance"]), b.math("GREATER_THAN", b.sep(vo.outputs["Color"])[1], .55))
+        col = b.mix(knot, col, (.17, .08, .035))
+        stain = b.smooth(.52, .75, n(P, 1.6, 6, .62, .7))
+        ring = b.mul(b.smooth(.50, .56, n(P, 1.6, 6, .62, .7)), b.smooth(.62, .56, n(P, 1.6, 6, .62, .7)))
+        col = b.mix(b.mul(stain, .42), col, (.21, .145, .085))
+        col = b.mix(b.mul(ring, .45), col, (.13, .085, .05))
+        dust = b.smooth(.45, .8, n(P, 14, 5, .7))
+        col = b.mix(b.mul(dust, .30), col, (.45, .42, .37))
+        if name == "deck":
+            col = b.mix(1, col, (.80, .77, .72), "MULTIPLY")
+        bumps = bump(b.add(b.mul(lum(g), 1.6), b.mul(fibre, .5)), .0010)
+        rough, spec = .85, .12
+    elif name == "boardBack":
+        # the grey brown paper on the back of plasterboard
+        fibre = n(at(1, 1, .35), 160, 4, .65, .8)
+        blot = n(P, 3.2, 5, .6)
+        col = b.mix(fibre, (.37, .315, .245), (.55, .485, .395))
+        col = b.mix(b.mul(b.smooth(.45, .8, blot), .45), col, (.30, .25, .19))
+        col = b.mix(b.mul(b.smooth(.66, .86, n(P, 7, 6, .7)), .45), col, (.70, .67, .61))  # gypsum dust
+        bumps = bump(fibre, .0008)
+        rough, spec = .95, .08
+    elif name == "beamD":
+        # structural steel in dark shop paint: nearly black grey, thin and thick places of the spray coat, rubbed bare along a few scuffs, dust on what faces up
+        coat, orange = n(P, 1.7, 5, .55), n(P, 340, 2, .5)
+        scuff = b.mul(b.smooth(.66, .74, n(at(1, 1, .16), 38, 3, .55)), b.smooth(.56, .70, n(P, 2.6, 3, .5)))
+        col = b.mix(coat, (.060, .063, .067), (.098, .101, .105))
+        col = b.mix(b.mul(scuff, .55), col, (.16, .165, .17))
+        up = b.smooth(.25, .95, b.sep(b.new("ShaderNodeNewGeometry").outputs["Normal"])[2])
+        dust = b.lim(b.add(b.mul(up, .60), b.mul(b.smooth(.52, .85, n(P, 8, 5, .7)), .13)))
+        col = b.mix(dust, col, (.25, .24, .22))
+        metal = b.mul(scuff, .6)
+        rough = b.lim(b.add(b.add(.44, b.mul(coat, .10)), b.mul(dust, .38)))
+        bumps = bump(b.add(b.mul(orange, .10), b.mul(n(P, 16, 3), .20)), .0012)
+        spec = .5
+    elif name == "duct":
+        # rolled aluminium: bright, a little cloudy, with fine lines from the rolls, finger marks and some dust on top
+        cloud, line = b.smooth(.35, .75, n(P, 3.5, 5, .6)), n(at(.03, 1, 1), 420, 2, .6)
+        up = b.smooth(.35, .98, b.sep(b.new("ShaderNodeNewGeometry").outputs["Normal"])[2])
+        dust = b.lim(b.add(b.mul(up, .55), b.mul(b.smooth(.58, .85, n(P, 9, 5, .7)), .16)))
+        col = b.mix(cloud, (.86, .865, .87), (.74, .745, .75))
+        col = b.mix(dust, col, (.46, .44, .40))
+        metal = b.sub(.90, b.mul(dust, .75))
+        rough = b.lim(b.add(b.add(.27, b.mul(cloud, .10)), b.add(b.mul(line, .06), b.mul(dust, .40))))
+        bumps = bump(b.add(b.mul(n(P, 7, 2), .5), b.mul(line, .02)), .0016)
+        spec = .5
+    elif name == "steelW":
+        # zinc on steel: flat crystals that shine differently, scratches, dust
+        vo = b.new("ShaderNodeTexVoronoi")
+        b.put(vo.inputs["Vector"], b.vec("ADD", P, b.vec("MULTIPLY", b.xyz(n(P, 60, 2), n(at(-1, 1, 1), 60, 2), 0), (.012, .012, 0))))
+        b.put(vo.inputs["Scale"], 46.)
+        tone = b.sep(vo.outputs["Color"])[0]
+        white = b.smooth(.58, .78, n(P, 6, 6, .68))
+        col = b.mix(tone, (.46, .465, .46), (.62, .625, .615))
+        col = b.mix(b.mul(white, .55), col, (.55, .54, .50))
+        up = b.smooth(.1, .95, b.sep(b.new("ShaderNodeNewGeometry").outputs["Normal"])[2])
+        dust = b.lim(b.add(b.mul(up, .85), b.mul(b.smooth(.5, .8, n(P, 11, 5, .7)), .30)))
+        col = b.mix(dust, col, (.36, .335, .295))
+        metal = b.sub(.95, b.mul(b.lim(b.add(dust, b.mul(white, .5))), .8))
+        rough = b.lim(b.add(b.add(.26, b.mul(tone, .16)), b.mul(b.lim(b.add(dust, white)), .42)))
+        bumps = bump(b.add(b.mul(n(P, 5, 2), 1.4), b.mul(n(P, 130, 3), .10)), .0028)
+        spec = .5
+    elif name == "copper":
+        tarn = b.smooth(.36, .74, n(P, 13, 6, .65))
+        col = b.mix(tarn, (.83, .40, .24), (.25, .115, .062))
+        col = b.mix(b.mul(b.smooth(.70, .82, n(P, 17, 5, .7)), .7), col, (.16, .36, .29))
+        metal, rough, spec = b.sub(1., b.mul(tarn, .25)), b.add(.24, b.mul(tarn, .34)), .5
+        bumps = bump(n(P, 90, 3), .0004)
+    elif name == "underlay":
+        # crumbs of old foam pressed together
+        vo = b.new("ShaderNodeTexVoronoi")
+        b.put(vo.inputs["Vector"], P)
+        b.put(vo.inputs["Scale"], 105.)
+        c = vo.outputs["Color"]
+        pick = b.sep(c)
+        col = b.mix(pick[0], (.33, .325, .33), (.52, .50, .46))
+        for ch, lim, k in ((1, .86, (.60, .43, .20)), (1, .06, (.22, .27, .38)), (2, .90, (.52, .28, .25))):
+            col = b.mix(b.math("GREATER_THAN" if lim > .5 else "LESS_THAN", pick[ch], lim), col, k)
+        col = b.mix(b.mul(b.smooth(.5, .8, n(P, 5, 5, .65)), .4), col, (.27, .24, .20))
+        bumps = bump(b.sub(1, vo.outputs["Distance"]), .003)
+        rough, spec = 1., .04
+    elif name == "break board":
+        # plasterboard after its wallpaper was pulled off: the tan paper of the board, white fibres of the wallpaper's back that stayed on it in long scraps,
+        # dried paste, places where the board's own paper came away too, and bare plaster next to the break
+        rip, brk = b.attr("rip").outputs["Fac"], b.attr("brk").outputs["Fac"]
+        c1, h1 = scan("residue", 1.15), scan("residue", 1.15, what="h")
+        h2 = scan("residue", .47, b.vec("ADD", P, (.3, .7, .2)), what="h")
+        hair = n(at(1, 1, .22), 420, 4, .72, .6)
+        long = at(1, 1, .30)
+        where = n(long, 6.5, 6, .62, .5)
+        scrap = b.add(b.mul(where, .72), b.add(b.mul(h1, .20), b.mul(h2, .20)))
+        tan = b.mix(1, c1, (1.18, 1.05, .86), "MULTIPLY", False)
+        tan = b.mix(b.mul(hair, .25), tan, (.60, .52, .41))
+        white = b.mix(b.lim(b.add(b.mul(h2, .55), b.mul(hair, .45))), (.60, .55, .46), (.83, .795, .72))
+        paper = b.smooth(.560, .578, scrap)
+        thin = b.smooth(.500, .565, scrap)  # fibres that got thinner and thinner
+        col = b.mix(b.mul(thin, .42), tan, white)
+        col = b.mix(paper, col, white)
+        paste = b.mul(b.smooth(.52, .70, n(at(1, 1, .7), 9, 5, .6, 1.3)), b.sub(1, paper))
+        col = b.mix(b.mul(paste, .45), col, b.mix(1, col, (.86, .70, .42), "MULTIPLY"))
+        gone = b.mul(b.smooth(.655, .670, b.add(b.mul(n(long, 11, 6, .64, .9), .8), b.mul(h1, .2))), b.sub(1, paper))
+        cc = scan("crumble", .30)
+        col = b.mix(gone, col, b.mix(b.smooth(.70, .75, n(long, 23, 4, .6)), (.42, .315, .20), cc))
+        near = b.smooth(.011, .004, b.sub(brk, b.mul(b.sub(n(P, 75, 5, .7), .42), .022)))
+        col = b.mix(near, col, b.mix(1, cc, (1.25, 1.24, 1.20), "MULTIPLY", False))
+        lip = b.smooth(.004, .0008, rip)
+        col = b.mix(b.mul(lip, .45), col, b.mix(1, col, (.55, .50, .42), "MULTIPLY"))  # the shade under the edge of the paper
+        lift = b.add(b.mul(paper, .9), b.add(b.mul(thin, .25), b.mul(b.lim(b.add(gone, near)), -1.1)))
+        bumps = bump(lift, .0011)
+        bumps = bump(b.add(b.mul(h2, .8), b.mul(hair, .30)), .0011, bumps)
+        bumps = bump(b.mul(scan("crumble", .30, what="h"), b.lim(b.add(gone, near))), .0030, bumps)
+        rough, spec = b.mixf(paste, .96, .62), .10
+    elif name == "break gypsum":
+        # the plaster inside a board, with the edge of its paper on both faces
+        c, h = scan("crumble", .24), scan("crumble", .24, what="h")
+        col = b.mix(1, c, (1.34, 1.33, 1.29), "MULTIPLY", False)
+        col = b.mix(b.mul(b.smooth(.40, .15, h), .5), col, (.50, .48, .44))
+        d = b.sep(b.attr("wear").outputs["Vector"])[0]
+        face = b.mul(b.math("LESS_THAN", d, .055), b.math("GREATER_THAN", d, 0))
+        back = b.math("GREATER_THAN", d, .95)
+        col = b.mix(b.mul(face, .85), col, (.62, .55, .44))
+        col = b.mix(b.mul(back, .9), col, (.36, .30, .225))
+        bumps = bump(n(P, 700, 3, .7), .0005, bump(h, .0045))
+        rough, spec = .98, .05
+    elif name == "break stone":
+        # broken concrete: gravel in cement
+        c, h = scan("stones", .55), scan("stones", .55, what="h")
+        col = b.mix(b.mul(n(P, 260, 3, .7), .35), c, (.52, .50, .455))
+        bumps = bump(n(P, 420, 4, .7), .0010, bump(h, .009))
+        rough, spec = .97, .10
+    elif name == "break tile":
+        c, h = n(P, 130, 5, .75, .7), scan("crumble", .20, what="h")
+        col = b.mix(b.lim(b.add(b.mul(c, .55), b.mul(h, .45))), (.34, .29, .215), (.74, .67, .55))
+        bumps = bump(h, .004, bump(c, .003))
+        rough, spec = 1., .03
+    elif name in ("break fray", "break thread"):
+        c = n(at(1, 1, .3), 600, 4, .7)
+        col = b.mix(c, (.33, .25, .145), (.66, .54, .36)) if name == "break fray" else b.mix(b.lim(b.add(b.mul(c, .4), b.mul(b.sep(b.white(b.vec("FLOOR", b.vec("SCALE", uv(b), scale=1.))))[0], .6))), (.44, .345, .205), (.78, .66, .46))
+        bumps = bump(c, .003) if name == "break fray" else None
+        rough, spec = 1., .04
+    elif name == "break weave":
+        # the woven back a carpet is made on
+        c, h = scan("jute", .20), scan("jute", .20, what="h")
+        col = b.mix(1, c, (1.22, 1.16, 1.02), "MULTIPLY", False)
+        col = b.mix(b.mul(b.smooth(.35, .10, h), .7), col, (.13, .10, .062))
+        col = b.mix(b.mul(b.smooth(.45, .8, n(P, 11, 5, .7)), .4), col, b.mix(1, col, (.60, .54, .46), "MULTIPLY"))
+        bumps = bump(h, .0022)
+        rough, spec = 1., .04
+    elif name == "break paper":
+        # the back of wallpaper: thin off-white fibre, creased where it bent, with dried paste and dust of the wall on it
+        h1, h2 = scan("residue", .62, what="h"), scan("residue", .21, b.vec("ADD", P, (.1, .4, .3)), what="h")
+        fold = scan("crinkle", .33, what="h")
+        hair = n(at(1, 1, .3), 480, 4, .72, .8)
+        t = b.lim(b.add(b.mul(h2, .55), b.mul(hair, .45)))
+        col = b.mix(t, (.52, .465, .37), (.80, .765, .685))
+        paste = b.smooth(.50, .66, b.add(b.mul(n(at(1, 1, .6), 8, 6, .64, 1.2), .72), b.mul(h1, .28)))
+        col = b.mix(b.mul(paste, .62), col, b.mix(h1, (.55, .41, .215), (.74, .62, .42)))
+        dust = b.smooth(.60, .72, b.add(b.mul(n(P, 27, 5, .7), .7), b.mul(h2, .3)))
+        col = b.mix(b.mul(dust, .6), col, (.50, .455, .385))
+        bumps = bump(b.add(b.mul(h2, .8), b.mul(hair, .35)), .0007, bump(fold, .0060))
+        rough, spec = b.mixf(paste, .95, .7), .08
+    for k, v in (("Base Color", col), ("Roughness", rough), ("Metallic", metal), ("Specular IOR Level", spec)):
+        b.put(q.inputs[k], v)
+    if bumps:
+        b.put(q.inputs["Normal"], bumps)
+    return q.outputs[0]
 
 
 def material(name):
@@ -503,9 +890,19 @@ def material(name):
     t.nodes.clear()
     b = B(t)
     out = b.new("ShaderNodeOutputMaterial")
-    if src is None:
+    if name in RAW or name.startswith("break "):
+        t.links.new(raw(b, name), out.inputs[0])
+        m["liminal"] = name
+        return m
+    if src is None and not name.startswith("real "):
         bs = b.new("ShaderNodeBsdfPrincipled")
         t.links.new(bs.outputs[0], out.inputs[0])
+        return m
+    if name in TUBE or name in ("lens", "tray") or name.startswith("real "):
+        t.links.new(tube(b, name) if name in TUBE or name[5:].startswith("glow") else shell(b, name[5:].startswith("lin"), name[5:].startswith("salt")) if name.startswith("real ") else lens(b) if name == "lens" else tray(b), out.inputs[0])
+        if name in TUBE or name[5:].startswith("glow"):
+            m.cycles.emission_sampling = "FRONT"
+        m["liminal"] = name
         return m
     g = src["graph"]
     by = {n["id"]: n for n in g["nodes"]}

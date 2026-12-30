@@ -9,6 +9,8 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+from . import echo as answers
+
 RATE = 48000
 HUM = ((120, .5), (240, .22), (360, .16), (480, .07), (600, .09), (840, .035), (1200, .022))
 EAR = .0875  # half a head
@@ -54,15 +56,16 @@ def curve(scene, ch):
 
 
 def listen(scene, a, b, cam, step=2):
-    """Where the ears are, every other picture."""
-    at, out = scene.frame_current, []
+    """Where the ears are, every other picture, and where the voice comes from and how far that is."""
+    at, out, says, known = scene.frame_current, [], [], answers.speakers(scene, cam)
     F = np.unique(np.r_[np.arange(a, b + 1, step), b])
     for f in F:
         scene.frame_set(int(f))
         m = cam.matrix_world
         out.append((m.translation.copy(), m.to_3x3() @ Vector((1, 0, 0)), m.to_3x3() @ Vector((0, 0, -1))))
+        says.append(answers.mouth(scene, cam, int(f), a, known))
     scene.frame_set(at)
-    return F, out
+    return F, out, says
 
 
 def bake(scene, path, hum=1., air=1., echo=1., clip=None, clip_level=1., seed=1, tell=None, shots=None):
@@ -100,7 +103,7 @@ def hear(scene, first, last, cam, N, hum, air, echo, clip, clip_level, seed, tel
     """What one camera hears from its first to its last picture, N samples of it, and how many lamps there were."""
     fps = scene.render.fps / scene.render.fps_base
     rng = np.random.default_rng(seed)
-    F, ears = listen(scene, first, last, cam)
+    F, ears, says = listen(scene, first, last, cam)
     tf = (F - first) / fps * RATE
     T = np.arange(N, dtype=np.float64)
     L = [o for o in scene.objects if o.get("part_of") == "light" and o.get("now", 0) > 0 and not o.hide_render]
@@ -176,12 +179,28 @@ def hear(scene, first, last, cam, N, hum, air, echo, clip, clip_level, seed, tel
         z = filt(.7 * q + .7 * c, 40, 240)
         y = filt(.4 * q + c, 18, 55)
         mix[e] += air * breath * (.016 * z / z.std() + .020 * y / y.std())
+    rooms = answers.Rooms(scene, E) if echo else None
+    keys = answers.along(rooms, ears, [q for q, _ in says], tf) if rooms and rooms.tree else []
+    if any(h for _, h in keys):
+        def hums(h):
+            e = np.sqrt((h ** 2).sum(1).mean())
+            return np.stack([level(q / e) for q in h]) * .42 * min(1.5, max(.6, (e / .6) ** .5)) * echo
+
+        def speaks(h):
+            e = np.sqrt((h ** 2).sum(1).mean())
+            return h * .85 * min(3., (e / .6) ** -.35) * echo  # a wide hall answers far more softly than a closet; a little of that is evened out, so it is still heard
+        mix += answers.play(mix, keys, hums)
+        if clip and os.path.exists(clip):
+            v = voice(clip, N) * clip_level * .9
+            far = np.convolve(np.pad([min(3., max(.3, d)) for _, d in says], 7, "edge"), np.ones(15) / 15, "valid")
+            mix += v + answers.play(v * np.interp(T, tf, far), keys, speaks)  # somebody far from the phone is heard more through the room than straight
+        return mix, used
     send = mix.copy()
     if clip and os.path.exists(clip):
         v = voice(clip, N) * clip_level
         mix += v * .9
         send += v * .8
-    if echo:
+    if echo:  # no rooms anywhere near: an echo as of some hall
         n = int(RATE * 1.5)
         t = np.arange(n) / RATE
         for e in range(2):  # hard walls close by first, then a dull tail
