@@ -226,6 +226,7 @@ class Flight:
         hi = [min(max(q[1][i] for q in mine), eye[i] + WIDE) for i in (0, 1)]
         self.ground = float(np.median([q[1].z for q in mine]))
         out = lambda x, y: not (lo[0] - .2 <= x <= hi[0] + .2 and lo[1] - .2 <= y <= hi[1] + .2)
+        scraps, full = [], []
         panels, whole = {}, []  # panels: walls of each room
         for o in all_:
             part, up = o.get("part_of"), here is not None and level(o) is not None and level(o) > here
@@ -260,9 +261,19 @@ class Flight:
                     w = face[int(u[0])] if face is not None and kind == "wall" else None
                     if w and part == "in walls":  # what is inside of a wall always goes, or one would see bare boards from behind
                         w = (*w[:4], True)
+                    scrap = False
+                    if w and part == "walls":
+                        size = q.hi[idx[own]].max(0) - q.lo[idx[own]].min(0)
+                        area = np.linalg.norm(q.normal[idx[own]], axis=1).sum()
+                        scrap = max(size[0], size[1]) < .5 or size[2] < .9 or area < 1.
+                        if scrap and (size[2] < 1.5 or area < .4 * size[2] * math.hypot(size[0], size[1])):
+                            w = (*w[:4], True)  # over a door, or only bits here and there
                     z = Vector((c[0], c[1], (mid[own][:, 2].min() + mid[own][:, 2].max()) / 2))
                     self.pieces.append(Piece(self.copy(o, q.part("Panel", idx[own], mats)), w[1] if w else z, kind, w))
+                    if w and part == "walls":
+                        (scraps if scrap else full).append(self.pieces[-1])
             self.kept.set(o, hide_render=True)
+        self.join(scraps, full)
         walls = [w for q in panels.values() for w in q]
         for o, a, b, up in whole:
             z0 = base.get(o.get("room", -1), (None, Vector((0, 0, self.ground))))[1].z
@@ -304,6 +315,25 @@ class Flight:
         self.route(film, eye, lo, hi, turn)
         self.times(eye)
         self.people(film, dg)
+
+    @staticmethod
+    def join(scraps, full):
+        """A narrow strip of wall goes and stays with the panel it touches in the same wall. One that touches none always goes, or it would hang in the air by itself."""
+        if not scraps:
+            return
+        box = np.array([[*a, *b] for a, b in (plate(q.ob) for q in full)]).reshape(-1, 6)
+        way = np.array([q.face[0][:2] for q in full]).reshape(-1, 2)
+        for q in scraps:
+            if q.face[4]:
+                continue
+            a, b = plate(q.ob)
+            gap = np.maximum(np.maximum(box[:, :3] - np.array(b), np.array(a) - box[:, 3:]), 0).max(1)
+            gap[(way @ np.array(q.face[0][:2]) < .9) | [bool(f.face[4]) for f in full]] = 9
+            i = int(gap.argmin()) if len(gap) else -1
+            if i >= 0 and gap[i] < .06:
+                q.face, q.mid = full[i].face, full[i].mid
+            else:
+                q.face = (*q.face[:4], True)
 
     def people(self, film, dg):
         """Somebody who was filmed is a shape that is only right from where the camera was, and it ends where the picture ended. So the picture is drawn round it, with lines to the camera.
