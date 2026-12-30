@@ -68,7 +68,8 @@ Sometimes a photo on the wall or a piece of furniture is taken for a person.
 
 It goes away in the whole clip, with its shadow. You stay as you are, also where you pass in front of it, and nothing is cut out again. If slivers of it are left, click those too.
 
-- **Put back**, under the button, brings a piece back. Ctrl+Z does not.
+- **Put back**, under the button, brings a piece back. Every stretch of the clip has its own line, so one part can come back alone. Ctrl+Z does not work for this.
+- The same thing at another time of the clip goes too, but only when it is surely the same. If it is still there, click it there as well.
 - Do not use Blender's own Delete key for this: the thing is often in the same object as you, and you would go with it.
 - If part of the video is rendered already, **Go on** renders only the pictures that changed.
 - Pressing *Cut me out* again with other settings makes a new cutout, and wrong pieces have to be clicked away again.

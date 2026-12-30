@@ -827,6 +827,17 @@ def taken(f):
     return [w for w in got if w.get("id")]
 
 
+def parts(w):
+    """The stretches of the clip in which something was taken out: first and last picture of each."""
+    out = []
+    for k in sorted({k for ks in w["at"].values() for k in ks}):
+        if out and k - out[-1][1] <= 4:
+            out[-1][1] = k
+        else:
+            out.append([k, k])
+    return out
+
+
 def take_out(scene, q, job):
     """Takes one thing out of the finished cutout of clip q, or brings it back. The cutting out itself is not done again."""
     out, name, uid = os.path.join(bpy.path.abspath(q.folder), "cutout"), scene.name, q.uid
@@ -835,6 +846,8 @@ def take_out(scene, q, job):
     with open(os.path.join(aside, "now.json"), "w", encoding="utf8") as t:
         json.dump(job, t)
     old = next((w for w in taken(q) if w["id"] == job["id"]), None)
+    if old and "from" in job:
+        old["people"] = [[r for r in l if job["from"] <= r[0] <= job["to"]] for l in old["people"]]
 
     def done():
         s = bpy.data.scenes[name]
@@ -1499,12 +1512,14 @@ class LIMINAL_OT_put_back(Operator):
     poll = classmethod(free)
     clip: StringProperty()
     id: StringProperty()
+    first: IntProperty(default=1)
+    last: IntProperty(default=1 << 30)
 
     def execute(self, context):
         q = next((q for q in reel(context.scene.liminal_film) if str(q.uid) == self.clip), None)
         try:
             if q:
-                take_out(context.scene, q, {"do": "back", "id": self.id})
+                take_out(context.scene, q, {"do": "back", "id": self.id, "from": self.first, "to": self.last})
         except (RuntimeError, OSError) as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
@@ -1624,10 +1639,11 @@ class LIMINAL_PT_film(Side, Panel):
             r.scale_y = 1.4
             r.operator("liminal.take", icon="EYEDROPPER")
             for w in taken(f):
-                r = c.row(align=True)
-                r.label(text="Taken out: pictures %d to %d" % (f.start + w["first"] - 1, f.start + w["last"] - 1), icon="TRASH")
-                r = r.operator("liminal.put_back", icon="LOOP_BACK")
-                r.clip, r.id = str(f.uid), w["id"]
+                for a, b in parts(w):  # each on its own, so that one that should not have gone can come back alone
+                    r = c.row(align=True)
+                    r.label(text="Taken out: %d to %d" % (f.start + a - 1, f.start + b - 1), icon="TRASH")
+                    r = r.operator("liminal.put_back", icon="LOOP_BACK")
+                    r.clip, r.id, r.first, r.last = str(f.uid), w["id"], a, b
         for o in person.everyone(f.place)[0] if not f.only else ():
             if o.get("empty"):
                 continue

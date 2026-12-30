@@ -307,14 +307,15 @@ def absent(folder, what, obs, start, again):
         for c in (c for g in bags(b.animation_data.action) for c in g.fcurves if c.data_path == "delta_location" and c.array_index == 2):
             for k in c.keyframe_points:
                 t = round(k.co.x)
-                if again and t - start in old:
+                if again and t in at and t - start in old:
                     k.co.y = old[t - start]
                 elif not again and t in at:
                     old[t - start], k.co.y = k.co.y, -60.
             c.update()
         if again:
+            old = {k: v for k, v in old.items() if start + k not in at}
             b.pop(key, None)
-        elif old:
+        if old:
             b[key] = {str(k): v for k, v in old.items()}
 
 

@@ -1,7 +1,7 @@
 """Takes one thing out of a finished cutout, such as a photo on a wall that was taken for a person, or puts it back. No AI, no graphics card.
 
     python -I remove.py <AI folder> <cutout folder> <job.json>
-job: {"do": "take", "id", "layer", "k", "x", "y", "zoom", "feet": {layer: [factor for every picture]}} or {"do": "back", "id"}
+job: {"do": "take", "id", "layer", "k", "x", "y", "zoom", "feet": {layer: [factor for every picture]}} or {"do": "back", "id", "from", "to"}, from and to only when not all of it shall come back
 
 The thing is followed from the clicked picture to both sides, as one connected piece. Whoever passes in front of it stays, because they are nearer.
 What is taken away lies in <cutout folder>/taken out/<id>, so that it can come back."""
@@ -133,6 +133,17 @@ class Clip:
         return np.array(self.cam["at"][k - 1]) + np.array(self.cam["turn"][k - 1]).reshape(3, 3) @ v * far
 
 
+    def wide(self, layer, k, m):
+        """About how big it is in metres."""
+        f = self.feet.get(str(layer))
+        return np.sqrt(m.sum()) / W / self.zoom * dist(self.small(layer, k)[2], m) * (f[k - 1] if f else 1)
+
+    def body(self, layer, ks):
+        """In how many of these pictures the arms and legs of a body were followed, as a share."""
+        ks = set(ks)
+        return sum(len(r) > 14 and bool(r[14]) for r in self.layers[layer]["people"] if r[0] in ks) / max(1, len(ks))
+
+
 def grown(m, by):
     r = max(1, int(round(by)))
     return cv2.dilate(m.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
@@ -245,13 +256,20 @@ def same(a, b):
 
 
 def like(c, a, b):
-    """Is it the same thing at another time? It hangs in the same spot of the room and has the same colours."""
+    """Is it the same thing at another time? It is in the same spot of the room, as big, and has the same colours.
+    Dark things all have the same colours, so none of these alone is enough. When in doubt no: one more click is better than somebody gone."""
     pa, pb = (c.where(l, k, m, c.small(l, k)[2]) for l, k, m in (a, b))
     if pa is None or pb is None:
         return False
+    big = c.wide(*b) / max(c.wide(*a), 1e-6)
+    y, x = np.nonzero(b[2])
+    cut = x.min() < 2 or x.max() > W - 3 or y.min() < 2 or y.max() > c.H - 3  # the edge of the picture hides a part of it
+    if not (.3 if cut else .6) < big < 1.65:
+        print("no", a[1], b[1], "%.2f times as big" % big, flush=True)
+        return False
     off, alike = float(np.linalg.norm(pa - pb)), same(tone(c, *a), tone(c, *b))
     print("again?", a[1], b[1], "%.2f m apart, colours %.2f" % (off, alike), flush=True)
-    return off < 1.2 and alike > .35
+    return off < 1. and alike > .4
 
 
 def touch(c, layer, k, m):
@@ -285,7 +303,7 @@ def take(job):
         things.update({(layer, j): m for j, m in follow(c, layer, k, first, way, tell).items()})
     # the same thing at another time of the clip, or in another layer
     best = max(things, key=lambda t: things[t].sum())
-    seed = (*best, things[best])
+    seed, alive = (*best, things[best]), c.body(layer, [j for _, j in things])
     for n, l in enumerate(c.layers):
         part = []
         for j in sorted(r[0] for r in l["people"]):
@@ -294,16 +312,17 @@ def take(job):
             else:
                 part.append([j])
         for p in part:
-            if any((n, j) in things for j in p):
-                continue
-            hits = {}
+            if any((n, j) in things for j in p) or (alive < .5 and c.body(n, p) >= .5):
+                continue  # what has arms and legs is not the chair that was clicked
+            hits, asked = {}, 0
             for j in {p[len(p) // 4], p[len(p) // 2], p[3 * len(p) // 4]}:
                 s = c.small(n, j)
+                asked += 1
                 for i in range(1, s[1]) if s else ():
                     m = s[0] == i
                     if m.sum() > 60 and like(c, seed, (n, j, m)):
                         hits[j] = m
-            if len(hits) > 1:
+            if asked > 1 and len(hits) == asked:
                 j = max(hits, key=lambda j: hits[j].sum())
                 things[n, j] = hits[j]
                 for way in (1, -1):
@@ -391,7 +410,9 @@ def back(job):
     c, safe = Clip(job), os.path.join(OUT, "taken out", job["id"])
     with open(os.path.join(safe, "what.json")) as f:
         what = json.load(f)
-    todo = [(int(n), j) for n, js in what["at"].items() for j in js]
+    a, b = job.get("from", 0), job.get("to", 1 << 30)
+    todo = [(int(n), j) for n, js in what["at"].items() for j in js if a <= j <= b]
+    mine = [[r for r in l if a <= r[0] <= b] for l in what["people"]]
 
     def put(t):
         name = "%d %04d.png" % t
@@ -405,14 +426,30 @@ def back(job):
     with ThreadPoolExecutor(3) as pool:
         for i, _ in enumerate(pool.map(put, todo)):
             say("Bringing it back", (i + 1) / len(todo) * .95)
-    rows(c, lambda n, l: sorted(l + what["people"][n]), [j for _, j in todo])
+    rows(c, lambda n, l: sorted(l + mine[n]), [j for _, j in todo])
     p, q = os.path.join(OUT, "pose.npz"), os.path.join(safe, "pose.npz")
     if os.path.isfile(p) and os.path.isfile(q):
         with np.load(p) as z, np.load(q) as y:
-            pose, old = {a: z[a] for a in z.files}, {a: y[a] for a in y.files}
+            pose, kept = {q: z[q] for q in z.files}, {q: y[q] for q in y.files}
+        on = {q[1:]: (kept[q] >= a) & (kept[q] <= b) for q in kept if q[0] == "k"}
+        old, stay = {q: v[on[q[1:]]] for q, v in kept.items()}, {q: v[~on[q[1:]]] for q, v in kept.items()}
         order = {a[1:]: np.argsort(np.r_[pose[a], old[a]], kind="stable") for a in old if a[0] == "k"}
         limb(pose, lambda a, v: np.concatenate([v, old[a]])[order[a[1:]]] if a in old else v)
-    shutil.rmtree(safe)
+    left = {n: [j for j in js if not a <= j <= b] for n, js in what["at"].items()}
+    if any(left.values()):  # the rest of it stays out
+        if os.path.isfile(q):
+            np.savez(q, **stay)
+        rest = [j for js in left.values() for j in js]
+        what.update(at={n: js for n, js in left.items() if js}, people=[[r for r in l if not a <= r[0] <= b] for l in what["people"]], first=min(rest), last=max(rest))
+        with open(os.path.join(safe, "what.json"), "w") as f:
+            json.dump(what, f)
+        for t in todo:
+            for kind in ("person", "depth"):
+                f = os.path.join(safe, kind, "%d %04d.png" % t)
+                if os.path.exists(f):
+                    os.remove(f)
+    else:
+        shutil.rmtree(safe)
     return len({j for _, j in todo})
 
 

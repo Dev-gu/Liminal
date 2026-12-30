@@ -1,10 +1,15 @@
-# What is new in 1.4.1
+# What is new in 1.4.2
 
 **Update:** download `liminal-blender.zip` below and install it over the old version (Edit, Preferences, Get Extensions, arrow at the top right, Install from Disk). Then restart Blender. Your scenes stay as they are; press *Generate* to get the new surfaces.
 
+- **Fixed: a click could take a person with it.** Clicking a dark thing away could also take somebody out in another part of the clip, where they were just as dark. Now the size and the place in the room have to fit as well, and when in doubt nothing more is taken.
+- **Put back works for each part of the clip on its own.** Bring back one stretch of pictures and leave the rest out. Did an older version take somebody out? Put that stretch back.
+
+**New in 1.4.1:**
+
 - **Click a wrong piece away.** Was a photo on the wall or a piece of furniture taken for a person? Press *Click a wrong piece away* under *Cut me out* and click it. It goes away in the whole clip, with its shadow. You stay, and nothing is cut out again. *Put back* brings it back.
 
-**New since 1.4:**
+**New in 1.4:**
 
 - **Break walls, floors and ceilings open.** Put a shape where you click and everything it touches is torn open, with torn paper, broken board and rubble. Move, turn or stretch it and the hole follows. Any closed mesh works as a shape.
 - **A real building behind every surface.** Studs, insulation, pipes and cables in the walls, joists and floorboards under the floors, round metal ducts, pipes on hangers and steel beams above the ceiling. What nobody can see is not rendered.
