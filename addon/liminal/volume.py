@@ -11,7 +11,7 @@ import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-from . import breaks, nodes, world
+from . import breaks, nodes, tiles, world
 
 Q, K, H = 1.22, 12, 3.
 FULL = 400 * 400
@@ -207,6 +207,7 @@ def generate(ob, context):
         world.run(node, "gen.mjs", a, b)
         clear(ob)
         root, head = world.build(b, node, context.scene, ob.name + " rooms", p.objects, p.mirrors, edits, ob.name)
+    tiles.lay(root, head, p.loose, edits, p.seed)
     root["liminal_of"] = ob.name
     root.location = (0, 0, z)
     c = root.constraints.new("CHILD_OF")
@@ -308,10 +309,13 @@ def open_side(o, on, far, box, render):
     ids = {s.name: s.identifier for s in md.node_group.interface.items_tree if s.in_out == "INPUT"}
     for n, v in (*zip(SIDES, on), ("far", far), *zip(("x0", "y0", "x1", "y1"), box)):
         if hasattr(md, "properties"):
-            getattr(md.properties.inputs, ids[n]).value = float(v)
-        else:
+            q = getattr(md.properties.inputs, ids[n])
+            if abs(q.value - float(v)) > 1e-5:
+                q.value = float(v)
+        elif md.get(ids[n]) != float(v):
             md[ids[n]] = float(v)
-    md.show_render = render
+    if md.show_render != render:
+        md.show_render = render
 
 
 def hanging(walls, box):
@@ -451,15 +455,17 @@ def ask(ob, root, need, around=None):
 def inside(ob, root, job):
     """Brings in what was asked for."""
     got, ids, have = job[0].result(), {r.index: r.id for r in ob.liminal.rooms}, {}
-    for o in list(members(root)):
+    old = {}
+    for o in members(root):
         if o.get("part_of") in breaks.INSIDE:
-            two = {o.data, breaks.whole(o)}
-            bpy.data.objects.remove(o)
-            for me in two:
-                bpy.data.meshes.remove(me)
+            old.setdefault(o.get("made", ""), []).append(o)
         elif o.get("part_of") == "floor" and o.get("room", -1) in ids:
             have[ids[o["room"]]] = o["room"], o.users_collection[0]
-    world.inside(got, root, have)
+    left = world.inside(got, root, have, old)  # what comes out as it was stays, with what was broken out of it
+    if left:
+        meshes = {me for o in left for me in (o.data, breaks.whole(o))}
+        bpy.data.batch_remove(left)
+        bpy.data.batch_remove([me for me in meshes if me.users == 0 or me.users == 1 and me.use_fake_user])
     root["inside"] = job[1]
 
 
@@ -471,6 +477,22 @@ def reached(p, objects, shapes):
             z[o.get("room", -1)] = True
     at = {r.level + k for r in p.rooms if r.index in z for k in (-1, 0, 1)}
     return {r.index for r in p.rooms if r.level in at}
+
+
+def put(o, k, v):
+    """Writes a value only if it is a new one, because Blender works an object out again for every write. Says whether it was."""
+    old = o.get(k)
+    if old is not None and (list(old) == v if isinstance(v, list) else old == v):
+        return False
+    o[k] = v
+    return True
+
+
+def show(o, viewport, render):
+    if o.hide_viewport != viewport:
+        o.hide_viewport = viewport
+    if o.hide_render != render:
+        o.hide_render = render
 
 
 def refresh(ob):
@@ -516,7 +538,7 @@ def refresh(ob):
         breaks.rebuild([o for o in members(root) if o.get("part_of") in see and o.get("room", -1) in see[o["part_of"]]], shapes)
     if not breaks.DRAFT["on"]:
         breaks.rubble(ob, root, shapes, [o for o in members(root) if o.get("part_of") == "floor"])  # asked again: what was made just now may have replaced something
-    gone_with = breaks.inside_test(shapes)
+    gone_with, fresh = breaks.inside_test(shapes), []
     shown = {"in walls": walls, "in floor": under, "in ceiling": over}
     for o in members(root):
         part = o.get("part_of")
@@ -527,21 +549,21 @@ def refresh(ob):
         own = o.liminal_thing
         st = p.stops + (f.stops if f else 0) + (r.stops if r else 0)
         on = (r.lights_on if r else True) and (f.lights_on if f else True) and p.lights_on
-        o["room_stops"], o["stops"] = st, own.stops
-        o["off"] = 0. if on and own.on else 1.
-        o["dirt"] = p.dirt + (f.dirt if f else 0) + (r.dirt if r else 0) + own.dirt
-        o["stains"] = p.stains - 1
+        new = put(o, "room_stops", st) | put(o, "stops", own.stops)
+        new |= put(o, "off", 0. if on and own.on else 1.)
+        new |= put(o, "dirt", p.dirt + (f.dirt if f else 0) + (r.dirt if r else 0) + own.dirt)
+        new |= put(o, "stains", p.stains - 1)
         if part == "walls":
-            o["print"] = p.paper - 1
-        o["forgotten"] = p.forgotten + (f.forgotten if f else 0) + (r.forgotten if r else 0)
+            new |= put(o, "print", p.paper - 1)
+        new |= put(o, "forgotten", p.forgotten + (f.forgotten if f else 0) + (r.forgotten if r else 0))
         t = own.tint if own.tint_on else r.tint if r and r.tint_on else p.tint if p.tint_on else None
-        o["tint"] = [*t, 1.] if t else [0., 0., 0., 0.]
+        new |= put(o, "tint", [*t, 1.] if t else [0., 0., 0., 0.])
         gone = bool(r and r.hidden or f and f.hidden)
         if part in ("object", "light") and o.get("rank", 0) > 0 and not o.get("lamp_model"):
             gone = gone or o["rank"] > p.density * (r.density if r else 1)
         if part == "object" and not p.show_objects and not o.get("lamp_model") or part == "object" and o.get("mirror") and not p.mirrors:
             gone = True
-        off = part in ("floor", "in floor") and any(q and q.floor_off for q in (p, f, r)) or part in ("ceiling", "in ceiling") and any(q and q.ceiling_off for q in (p, f, r))
+        off = part in ("floor", "in floor") and any(q and q.floor_off for q in (p, f, r)) or part in ("ceiling", "in ceiling", "tile", "tile frame") and any(q and q.ceiling_off for q in (p, f, r))
         if part in shown:  # it is only drawn where something is open: behind closed surfaces it would cost time for nothing
             gone = gone or o.get("room", -1) not in shown[part] and o.get("other", -1) not in shown[part] or bool(off and o.get("skin"))
             if o.get("skin") == 2:  # insulation would only be in the way where one is meant to look in
@@ -552,35 +574,39 @@ def refresh(ob):
                 open_side(o, [b, a, d, c], 0, box, p.wall_render)  # the backs of the boards look the other way
         elif off:
             gone = True
-        top = part in ("ceiling", "lamps", "in ceiling") or o.get("lamp_model")
+        top = part in ("ceiling", "lamps", "in ceiling", "tile", "tile frame") or o.get("lamp_model")
         roof = bool(top and (p.open_top or f and f.open_top or r and r.open_top)) or bool(r and r.level > lid)
-        if part in ("object", "lamps") and shapes and o.parent == root and gone_with(o):
+        if part == "tile frame" and o.get("room", -1) in over:  # the real space above is there now
             gone = True
-        o["out"] = gone or bool(r and r.level > lid and p.roof_render)
+        if part in ("object", "lamps", "tile", "tile frame") and shapes and o.parent == root and gone_with(o):
+            gone = True
+        new |= put(o, "out", gone or bool(r and r.level > lid and p.roof_render))
         air = bool(not gone and part == "object" and not o.get("lamp_model") and o.parent == root and r and r.index in tests and tests[r.index](o, r.mid[2]))
         if air:
-            o["cutaway"] = True
+            new |= put(o, "cutaway", True)
         elif "cutaway" in o:
             del o["cutaway"]
-        o.hide_render = gone or air and p.wall_render or roof and p.roof_render
-        o.hide_viewport = gone or roof or air
+        if part != "light" or not (o.parent and o.parent.get("part_of") in ("object", "lamps")):  # (those go by their lamp, below)
+            show(o, bool(gone or roof or air), bool(gone or air and p.wall_render or roof and p.roof_render))
         if "tube" in o:
-            o["reach"] = math.cos(math.radians(p.beam / 2))
+            new |= put(o, "reach", math.cos(math.radians(p.beam / 2)))
         if part == "light":
             src = o.parent if o.parent and o.parent.get("part_of") in ("object", "lamps") else None
             g = src.liminal_thing if src else own
             k = 2 ** (st + own.stops + (g.stops if src else 0) + context_stops()) * (1 if on and own.on and g.on else 0)
             c = g.tint if g.tint_on else t
-            o["now"] = o["watts"] * k
-            if o.get("down"):
-                o.data.spread = math.radians(p.beam)
-            if not o.get("flicker"):
-                o.data.energy = o["now"]
-            o.data.color = [a * b for a, b in zip(o["glow"], c or (1, 1, 1))]
+            new |= put(o, "now", o["watts"] * k)
+            col = [a * b for a, b in zip(o["glow"], c or (1, 1, 1))]
+            for name, x in (("spread", math.radians(p.beam) if o.get("down") else None), ("energy", None if o.get("flicker") else o["now"])):
+                if x is not None and abs(getattr(o.data, name) - x) > 1e-6 * max(1, abs(x)):
+                    setattr(o.data, name, x)
+            if max(abs(a - b) for a, b in zip(o.data.color, col)) > 1e-6:
+                o.data.color = col
             if src:
-                o.hide_render = bool(src.get("out"))  # a lamp that is only out of the way still shines
-                o.hide_viewport = bool(src.get("out")) or bool(r and r.level > lid)
-    for o in members(root):
+                show(o, bool(src.get("out")) or bool(r and r.level > lid), bool(src.get("out")))  # a lamp that is only out of the way still shines
+        if new:
+            fresh.append(o)
+    for o in fresh:
         o.update_tag()
 
 
@@ -664,12 +690,14 @@ def clean_view(scene):
             pass
 
 
-def setup_render(scene, samples=256):
+def setup_render(scene, samples=64):
     scene.render.engine = "CYCLES"
     use_card(scene)
     clean_view(scene)
     c = scene.cycles
-    c.samples, c.use_adaptive_sampling, c.adaptive_threshold = samples, True, .02
+    c.samples, c.use_adaptive_sampling, c.adaptive_threshold = samples, True, .01  # measured on a film: 64 rays, cleaned up, are as good as 128, and a coarser threshold only makes dark spots darker
+    c.use_animated_seed = True  # a grain that stands still on the picture is noticed, one that changes is not
+    scene.render.use_persistent_data = True
     c.use_denoising, c.denoiser = True, "OPENIMAGEDENOISE"
     if hasattr(c, "denoising_use_gpu"):
         c.denoising_use_gpu = True

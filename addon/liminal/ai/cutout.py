@@ -2178,6 +2178,11 @@ def main():
     np.savez_compressed(os.path.join(OUT, "place.npz"), k=np.array(sorted(ground)), d=np.array([ground[k] for k in sorted(ground)]))
     with open(os.path.join(OUT, "clip.json"), "w") as f:
         json.dump(info, f)
+    if people:
+        sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+        from settle import settle
+        settle(OUT, CLIP, lambda share: say("Calming the edges", .985 + .013 * share), keep=False)
+        info["settled"] = True
     info["again"] = news(before, marks()) if before else None
     with open(os.path.join(OUT, "clip.json"), "w") as f:
         json.dump(info, f)

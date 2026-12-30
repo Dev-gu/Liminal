@@ -42,6 +42,7 @@ All buttons are in the panel **Clip and video**.
 | Another spot | Looks for another place in the rooms where the walk fits |
 | Cut me out | Cuts out everybody in the clip, also when only a hand is in the picture |
 | Click a wrong piece away | Takes out a thing that was taken for a person. See below |
+| Calm the edges | For cutouts made with an older version: takes flicker off the edges and closes small holes. Nothing is cut out again, and *Go on* renders only the pictures that changed. New cutouts have it already |
 | Make the sound | Hum of the lamps, air, echo and the sound of your clip |
 | Set brightness | Sets the exposure to the rooms you are in |
 | Render video | Renders and joins the pictures and the sound |
@@ -51,7 +52,7 @@ Settings worth knowing:
 
 - **Camera only, no people** takes just the camera movement. Nobody is cut out. The sound of your clip stays in the video. Set *Sound of the clip* to 0 if you do not want it.
 - **Pictures a second** set to 30 halves the render time of a clip filmed with 60.
-- **Render quality** is the number of rays for each pixel. 128 is clean. Try 32 for a test.
+- **Render quality** is the number of rays for each pixel. 64 is clean: next to 128 there is no difference to see, and it takes little more than half the time. Try 32 for a test.
 - **Cutout detail**, **Sharpen** and **Even out light** need another press on *Cut me out*.
 - If you cut a clip out again after the video was rendered, press *Go on*. Only the pictures in which something changed are rendered again. The old ones are kept in the folder `pictures before`.
 - Every person has their own box with *Lit by the room*, *Brightness*, *Nearer or farther* and a button that hides them.
@@ -101,7 +102,7 @@ The arrows change the order and the cross takes a clip out. If the phone was put
 
 - **Whole volume**, **Floors** and **Rooms** have sliders for light, colour, dirt, how forgotten a place is, and how many objects there are.
 - **Hide roof** and **Hide walls** open a floor or a room so that you can look in. They can be hidden in the render as well.
-- **What gets generated** decides on the style, lamps, stairs, pits, bent rooms and more. Press *Generate* afterwards.
+- **What gets generated** decides on the style, lamps, stairs, pits, bent rooms and more. Press *Generate* afterwards. *Loose ceiling tiles* sets how many tiles are pushed up, turned or tilted a little; 0 leaves the ceiling perfect.
 - **Rooms of your own** puts a room of a certain size, shape and style where you want it.
 - Click an object to swap it for another, or to add one. What you moved by hand stays when you press *Generate* again, as long as *keep* is on.
 - **Stain strength** in *Whole volume* makes all stains fainter or stronger.
@@ -137,7 +138,7 @@ The hum comes from where the lamps hang and moves as you turn. Your voice sounds
 
 ## Post-processing
 
-Every render gets a light finish by itself: lamps glow a little, the picture bends and gets thin color edges like through a lens, it is a touch softer, and the corners are darker. Nothing needs to be set.
+Every render gets a light finish by itself: lamps glow a little, contrast and highlights are lifted slightly in new scenes, the picture bends and gets thin color edges like through a lens, it is a touch softer, and the corners are darker. Nothing needs to be set.
 
 - The box in the head of the panel **Post-processing** switches it off and on.
 - Glow, lens, softness and dark corners each have their own switch and sliders. The button at the bottom brings the first values back.
@@ -156,11 +157,19 @@ Off at first. Tick the box in the head of the panel **VHS effect** and everythin
 
 ## VFX breakdown
 
-A video that shows how the film was made. The film keeps playing while a mask moves slowly through the rooms and uncovers one stage after the other: footage, camera track, cutout, plain gray rooms, lit rooms, final picture.
+A video that shows how the film was made. The film stops at points you pick, goes back to the footage and through every stage while a mask moves through the rooms: camera track, cutout, plain gray rooms, lit rooms, final picture. Then the camera flies out over the rooms, and the film goes on where it stopped.
 
+![The flight over the rooms: ceiling and near walls are gone, thin lines show where the camera was](guide/flight.jpg)
+
+**Pick the points.** Go to a picture in the timeline and press **Stop here**. Every point is a marker called *Breakdown*: drag it in the timeline, click it in the list to go there, take it away with the X. **Pick good ones** looks for calm pictures with somebody in them. If there are no points when you start, this happens by itself. Add as many as you like, also after rendering: what is there already is used again.
+
+**The flight** (on). The camera rises out of its place and looks at the rooms from above, on black. Ceiling panels and the walls in the way lift off one after the other, the view turns slowly, and everything goes back to its place on the way in. **Seconds for the flight** and **Turn** change it. The stages need only one picture each, but the flight has to be rendered: ten seconds at 30 pictures a second are 300 pictures for each point. The panel says how many it will be. Switch **Fly out over the rooms** off if you only want the stages.
+
+- Finished pictures of your film are used. Only what is missing is rendered, and the film itself is not changed.
+- The sound of the film stops and goes on together with the picture.
 - Switch off stages you do not want. The footage and the camera track show the place where you filmed.
 - **Mask moves** picks the way it goes. **Seconds for each stage** and **Of that the mask moves** set the speed.
-- **Every clip goes through the stages** (on) lets each clip of a film start with its footage. Switched off, the stages run once over the whole film.
+- **Keeps playing** is the other kind of breakdown: the stages change while the film goes on, without points and without the flight.
 - **Film and breakdown in one video** also makes one file with the whole film first and the breakdown after it.
 
 ![Cutout, gray rooms, light coming in, final picture](guide/vfx.jpg)

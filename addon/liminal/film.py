@@ -4,6 +4,7 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -95,7 +96,7 @@ class Film(PropertyGroup):
     along: BoolProperty(name="Rooms from your walk", default=False, update=lambda s, c: walked(s), description="Builds the rooms round the way you walked with the phone: halls where you went straight on, rooms where you turned or stood, and a wall where you put the phone down at one. The walk never goes through a wall. Everything about the rooms can still be changed")
     tall: EnumProperty(name="Video size", items=[("CLIP", "Like the clip", "The size of the recording"), ("1080", "1080 lines", "Same shape, 1080 lines"), ("720", "720 lines", "Same shape, 720 lines")], default="CLIP", description="Used when a clip is imported")
     keep_on: BoolProperty(name="Go on if it is stopped", default=True, description="If the render window is closed or Escape is pressed by accident, the video goes on after 3 seconds. Switch this off first to really stop")
-    samples: IntProperty(name="Render quality", default=128, min=8, soft_max=1024, description="Rays per pixel")
+    samples: IntProperty(name="Render quality", default=64, min=8, soft_max=1024, description="Rays per pixel. 64 looks as clean as 128 and takes little more than half the time")
     sharp: EnumProperty(name="Cutout detail", items=[("720", "Fast", "720 lines"), ("960", "Good", "960 lines"), ("1440", "Best", "Up to 1440 lines, needs more memory")], default="960")
     even: FloatProperty(name="Even out light", default=1, min=0, max=1, subtype="FACTOR", description="Takes changes of brightness and colour of the light in the clip off the person, so that only the rooms light them. Press Cut me out to apply")
     crisp: FloatProperty(name="Sharpen", default=.5, min=0, max=1, subtype="FACTOR", description="Brings fine detail of the person back. Press Cut me out to apply")
@@ -146,9 +147,10 @@ def note(path):
         return {}
 
 
-def begin(kind, args, folder, after, keep=()):
+def begin(kind, args, folder, after, keep=(), older=False):
     """Starts a helper unseen and looks after it with a timer. With keep (the files it works from), a helper that is still
-    at work on the same thing since Blender was closed is taken over, and finished work is not done twice."""
+    at work on the same thing since Blender was closed is taken over, and finished work is not done twice.
+    older: finished work also counts when only the add-on's own helpers have changed since."""
     if JOB:
         raise RuntimeError("Something is still running: " + JOB["text"])
     os.makedirs(folder, exist_ok=True)
@@ -156,6 +158,11 @@ def begin(kind, args, folder, after, keep=()):
     what = [list(args[1:]), [[os.path.getsize(p), int(os.path.getmtime(p))] for p in keep]]
     old, state = note(jo), note(pr)
     left = Left(old.get("pid", 0)) if old else None
+    if older and state.get("done") and old.get("what"):
+        own = [i for i, q in enumerate(keep) if os.path.normcase(os.path.abspath(q)).startswith(os.path.normcase(os.path.abspath(HERE)))]
+        less = lambda w: [w[0], [v for i, v in enumerate(w[1]) if i not in own]]
+        if len(old["what"][1]) == len(what[1]) and less(old["what"]) == less(what):
+            what = old["what"]
     p = log = None
     if keep and old.get("what") == what and (left.poll() is None or state.get("done")):
         p = left
@@ -813,7 +820,7 @@ def cut(scene, after=None):
     fps = scene.render.fps / scene.render.fps_base
     os.makedirs(out, exist_ok=True)
     person.way(f.camera, f.start, max(1, f.length), os.path.join(out, "camera.json"))
-    begin("cutout", [os.path.join(HERE, "ai", "cutout.py"), ai_folder(), f.video, out, str(fps), f.sharp, "%.5f" % f.get("zoom", .75), "%.3f" % f.even, "%.3f" % f.crisp], out, done, (os.path.join(HERE, "ai", "cutout.py"), os.path.join(HERE, "ai", "pose.py"), f.video))
+    begin("cutout", [os.path.join(HERE, "ai", "cutout.py"), ai_folder(), f.video, out, str(fps), f.sharp, "%.5f" % f.get("zoom", .75), "%.3f" % f.even, "%.3f" % f.crisp], out, done, (os.path.join(HERE, "ai", "cutout.py"), os.path.join(HERE, "ai", "pose.py"), f.video), older=bool(after))
 
 
 def taken(f):
@@ -870,8 +877,32 @@ def take_out(scene, q, job):
     begin("remove", [os.path.join(HERE, "ai", "remove.py"), ai_folder(), out, os.path.join(aside, "now.json")], aside, done)
 
 
-def outdated(scene, f, out):
-    """Pictures of the video that show the cutout as it was before are put aside, so Go on renders those and no others again."""
+def calm(scene, q):
+    """Less flicker along the edges of the finished cutout of clip q. Nothing is cut out again, and what is changed lies in a folder beside it."""
+    out, name, uid = os.path.join(bpy.path.abspath(q.folder), "cutout"), scene.name, q.uid
+    work = os.path.join(out, "calming")
+    os.makedirs(work, exist_ok=True)
+    with open(os.path.join(work, "now.json"), "w", encoding="utf8") as t:
+        json.dump({}, t)
+
+    def done():
+        s = bpy.data.scenes[name]
+        g = s.liminal_film
+        me = next((i for i, c in enumerate(reel(g)) if c.uid == uid), None)
+        if me is None:
+            return
+        n, seen = note(os.path.join(work, "progress.json")).get("changed", 0), g.now
+        pick(g, me)
+        person.renew(out, cast(g))
+        again = outdated(s, g, out, True)
+        pick(g, seen)
+        s.frame_set(s.frame_current)
+        JOB_LAST["text"] = "Edges calmed in %d pictures" % n + (". Go on renders %d again" % again if again else "")
+    begin("settle", [os.path.join(HERE, "ai", "settle.py"), ai_folder(), out, os.path.join(work, "now.json")], work, done)
+
+
+def outdated(scene, f, out, little=False):
+    """Pictures of the video that show the cutout as it was before are put aside, so Go on renders those and no others again. little: only edges changed, which nobody sees from far above."""
     p = os.path.join(out, "clip.json")
     stamp = str(os.path.getmtime(p)) if os.path.exists(p) else ""
     if f.get("outdated") == stamp:
@@ -887,6 +918,8 @@ def outdated(scene, f, out):
             p = os.path.join(out_folder(scene), "vfx", q % (f.start + k - 1))
             if k <= f.length and os.path.exists(p):
                 os.remove(p)
+        if k <= f.length and not little:
+            shutil.rmtree(os.path.join(out_folder(scene), "vfx", "fly", "%04d" % (f.start + k - 1)), ignore_errors=True)
     if n:
         JOB_LAST["text"] = "%d pictures of the video changed. Go on renders only those" % n
     return n
@@ -946,42 +979,57 @@ def together(scene):
     post.with_tape(scene, then)
 
 
-def join(scene, d=None, title="backrooms", texts=(), more=()):
+def join(scene, d=None, title="backrooms", texts=(), more=(), names=None, heard=None):
     """Pictures and sound become one video file, with Blender's own encoder. texts: (words, first picture, the one after the last) to write at the bottom.
-    more: other (folder, texts) that follow in the same video, each with the sound from the start."""
+    names: which pictures, when they are not numbered like the film. heard: (picture of the video from 0, picture of the film, how many) for each stretch with sound, silence in between.
+    more: other (folder, texts, names, heard) that follow in the same video, each with the sound from the start."""
     parts = []
-    for d, words in ((d or os.path.join(out_folder(scene), "pictures"), texts), *more):
-        names = numbered(scene, d)
+    for d, words, names, heard in ((d or os.path.join(out_folder(scene), "pictures"), texts, names, heard), *((*q, None, None)[:4] for q in more)):
+        names = names or numbered(scene, d)
         if not names:
             raise RuntimeError("There are no pictures to put together")
         if scene.liminal_vhs.on and post.works():
             d, job = post.tape(scene, d, names)
             if job:
                 post.run(job)
-        parts.append((d, names, words))
+        parts.append((d, names, words, heard))
     s = bpy.data.scenes.new("Liminal video")
     try:
         ed = s.sequence_editor_create()
         st = ed.strips if hasattr(ed, "strips") else ed.sequences
         r = s.render
-        r.resolution_x, r.resolution_y, r.resolution_percentage = scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage
+        r.resolution_x, r.resolution_y = (max(2, int(v * scene.render.resolution_percentage / 100) // 2 * 2) for v in (scene.render.resolution_x, scene.render.resolution_y))  # the encoder only takes even numbers
+        r.resolution_percentage = 100
         r.fps, r.fps_base = scene.render.fps, scene.render.fps_base
         s.frame_start, s.frame_end = 1, sum(len(q[1]) for q in parts)
         s.view_settings.view_transform = "Standard"
         face = os.path.join(bpy.utils.system_resource("DATAFILES") or "", "fonts", "Inter.woff2")
         face = bpy.data.fonts.load(face, check_existing=True) if any(q[2] for q in parts) and os.path.exists(face) else None
         words_, at = [], 0
-        for d, names, words in parts:
+        for d, names, words, heard in parts:
             i = st.new_image("pictures", os.path.join(d, names[0]), 1, at + 1)
             for n in names[1:]:
                 i.elements.append(n)
             for q in (scene.sequence_editor.strips if scene.sequence_editor else []):
-                if q.type == "SOUND" and not q.mute:
-                    k = st.new_sound(q.name, bpy.path.abspath(q.sound.filepath), 2 + q.channel, at + int(q.frame_start) - scene.frame_start + 1)
+                if q.type != "SOUND" or q.mute:
+                    continue
+                for x, k0, n in heard or [(0, scene.frame_start, len(names))]:
+                    k = st.new_sound(q.name, bpy.path.abspath(q.sound.filepath), 2 + q.channel, at + x + int(q.frame_start) - k0 + 1)
                     k.volume = q.volume
-                    end = "right_handle" if hasattr(k, "right_handle") else "frame_final_end"
-                    if getattr(k, end) > at + len(names) + 1:  # it must not run on into the next part
-                        setattr(k, end, at + len(names) + 1)
+                    a, b = ("left_handle", "right_handle") if hasattr(k, "right_handle") else ("frame_final_start", "frame_final_end")
+                    if getattr(k, b) <= at + x + 1 or getattr(k, a) >= at + x + n + 1:
+                        st.remove(k)
+                        continue
+                    if getattr(k, a) < at + x + 1:  # from where the film goes on
+                        setattr(k, a, at + x + 1)
+                    if getattr(k, b) > at + x + n + 1:  # it must not run on into the next part
+                        setattr(k, b, at + x + n + 1)
+                    if heard and q.volume:  # no click where it stops and starts
+                        i, j, e = getattr(k, a), getattr(k, b), max(1, round(.12 * r.fps / r.fps_base))
+                        for f, v in ((i, 0 if x else 1), (i + e, 1), (j - e, 1), (j, 0 if x + n < len(names) else 1)):
+                            if i <= f <= j and j - i > 2 * e:
+                                k.volume = q.volume * v
+                                k.keyframe_insert("volume", frame=f)
             words_ += [(w, at + a, at + b) for w, a, b in words]
             at += len(names)
         for words, a, b in words_:
@@ -1083,13 +1131,13 @@ def shoot(context, fresh=True):
     JOB_LAST["text"] = "Rendering, see the render window"
 
 
-def open_render(context):
+def open_render(context, still=False, again=False):
     w = context.window or context.window_manager.windows[0]  # called from a timer there is no window yet
     view = context.preferences.view
-    was, view.render_display_type = view.render_display_type, "WINDOW"  # always in Blender's own render window
+    was, view.render_display_type = view.render_display_type, "NONE" if again else "WINDOW"  # always in Blender's own render window. again: it is open already and stays where it is
     try:
         with context.temp_override(window=w, screen=w.screen):
-            bpy.ops.render.render("INVOKE_DEFAULT", animation=True)
+            bpy.ops.render.render("INVOKE_DEFAULT", animation=not still, write_still=still)
     finally:
         view.render_display_type = was
 
@@ -1505,6 +1553,42 @@ class LIMINAL_OT_take(Operator):
         return True
 
 
+class LIMINAL_OT_calm(Op, Operator):
+    """Goes once more over the edges of a finished cutout: less flicker, no holes in a cheek beside a hand. Needs no AI and no graphics card, and nothing is cut out again. New cutouts get this by themselves"""
+    bl_idname, bl_label = "liminal.calm", "Calm the edges"
+
+    @classmethod
+    def poll(cls, context):
+        if bpy.app.is_job_running("RENDER"):
+            cls.poll_message_set("Wait until the render is finished")
+            return False
+        q = context.scene.liminal_film
+        if not idle(cls) or not q.person:
+            return False
+        if settled(q):
+            cls.poll_message_set("The edges of this clip are calmed already")
+            return False
+        return True
+
+    def go(self, context):
+        calm(context.scene, context.scene.liminal_film)
+
+
+SETTLED = {}
+
+
+def settled(q):
+    """Asked at every drawing of the panel, so the file is only read when it is a new one."""
+    p = os.path.join(bpy.path.abspath(q.folder), "cutout", "clip.json")
+    try:
+        at = os.path.getmtime(p)
+    except OSError:
+        return False
+    if SETTLED.get(p, (None,))[0] != at:
+        SETTLED[p] = at, bool(note(p).get("settled"))
+    return SETTLED[p][1]
+
+
 class LIMINAL_OT_put_back(Operator):
     """Brings this piece back into the cutout"""
     bl_idname, bl_label = "liminal.put_back", "Put back"
@@ -1638,6 +1722,8 @@ class LIMINAL_PT_film(Side, Panel):
             r = c.row()
             r.scale_y = 1.4
             r.operator("liminal.take", icon="EYEDROPPER")
+            if not settled(f):
+                c.operator("liminal.calm", icon="MOD_SMOOTH")
             for w in taken(f):
                 for a, b in parts(w):  # each on its own, so that one that should not have gone can come back alone
                     r = c.row(align=True)
@@ -1718,7 +1804,7 @@ class LIMINAL_PT_sound(Side, Panel):
         c.operator("liminal.sound", icon="SPEAKER")
 
 
-CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
+CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
 
 
 def register():

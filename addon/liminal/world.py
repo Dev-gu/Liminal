@@ -1,4 +1,5 @@
 """Turns what the generator wrote into Blender objects: one object per room and kind of surface, the furniture, and the lamps."""
+import hashlib
 import json
 import math
 import os
@@ -197,8 +198,10 @@ def build(path, node, scene, title="Backrooms", objects=True, mirrors=True, edit
     return root, head
 
 
-def inside(got, root, have):
-    """Brings in what lies behind the surfaces of some rooms. It is kept apart, because it is only needed where something is open."""
+def inside(got, root, have, old=None):
+    """Brings in what lies behind the surfaces of some rooms. It is kept apart, because it is only needed where something is open. old: what is there already, by what it was made from. Gives those of them that are not wanted any more."""
+    from . import tiles
+    old = old or {}
     head, blob = got
     names = {int(k): v for k, v in head["names"].items()}
     ids = [r["id"] for r in head["rooms"]]
@@ -208,10 +211,21 @@ def inside(got, root, have):
         if room < 0:
             continue
         title = "Room %d %s" % (room + 1, CLS[m["cls"]])
-        ob = bpy.data.objects.new(title, mesh(title, take(blob, m["pos"], n * 9), take(blob, m["nrm"], n * 9), take(blob, m["uv"], n * 6), take(blob, m["mat"], n, "<u4"), names, take(blob, m["wear"], n * 6)))
+        five = [take(blob, m[k], n * w, t) for k, w, t in (("pos", 9, "<f4"), ("nrm", 9, "<f4"), ("uv", 6, "<f4"), ("mat", 1, "<u4"), ("wear", 6, "<f4"))]
+        five = tiles.without_core(root, five, names)
+        n = len(five[3])
+        if not n:
+            continue
+        made = hashlib.md5(b"".join([repr((room, m["cls"], no(m["other"]), m["skin"], [names[int(i)] for i in np.unique(five[3])])).encode(), *[a.tobytes() for a in five]])).hexdigest()
+        if old.get(made):
+            old[made].pop()
+            continue
+        ob = bpy.data.objects.new(title, mesh(title, *five[:4], names, five[4]))
+        ob["made"] = made
         have[ids[m["room"]]][1].objects.link(ob)
         ob.parent = root
         ob["room"], ob["part_of"], ob["other"], ob["skin"] = room, CLS[m["cls"]], no(m["other"]), m["skin"]
+    return [o for l in old.values() for o in l]
 
 
 def islands(P):

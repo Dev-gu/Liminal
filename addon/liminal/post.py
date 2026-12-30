@@ -46,6 +46,9 @@ class Post(PropertyGroup):
     bloom_clamp: B("Limit brightness", False, "Lamps do not count as brighter than the limit below")
     bloom_max: F("Limit", 10, 0, 100, min=0)
     bloom_quality: EnumProperty(name="Quality", items=[(k, k, "") for k in ("High", "Medium", "Low")], default="Medium", update=changed)
+    tones: B("Contrast and highlights", False, "Shadows a little deeper, lamps and lit walls a little brighter. On in new scenes; scenes from before 1.5 keep the look they had")
+    contrast: F("Contrast", 1.07, .8, 1.4, "1 changes nothing. The brightness in the middle stays as it is", min=.2, max=4)
+    highlights: F("Highlights", .05, -.2, .4, "How much brighter it gets, most of all where it is bright", min=-.9, max=4)
     lens: B("Lens", True, "The slight bend and the thin colored edges of a real lens")
     distortion: F("Distortion", .015, -.2, .2, "How much the picture bulges", min=-.999, max=1)
     dispersion: F("Color edges", .008, 0, .1, "How far the colors come apart towards the corners", min=0, max=1)
@@ -153,13 +156,23 @@ def look_of(scene):
             n.location = k * 240, 0
             if k:
                 g.links.new(chain[k - 1].outputs[0], n.inputs.get("Image") or n.inputs[0])
+        if name is None:  # a new scene
+            scene.liminal_post["tones"] = True
         scene["liminal_look"] = g.name
     p, N = scene.liminal_post, g.nodes
-    for n, on in (("Glow", p.bloom), ("Lens", p.lens), ("Soften", p.sharp and p.soften > 0), ("Outlines", p.sharp and p.outline > 0), ("Dark corners", p.vignette)):
+    if "Tones" not in N:  # came with 1.5: it goes between the first two steps
+        n = N.new("CompositorNodeColorBalance")
+        n.name = n.label = "Tones"
+        n.location = 360, -260
+        g.links.new(N["Glow"].outputs[0], n.inputs["Image"])
+        g.links.new(n.outputs[0], N["Lens"].inputs["Image"])
+    middle = .18 * 2 ** -scene.view_settings.exposure  # what is medium gray in the finished picture
+    for n, on in (("Glow", p.bloom), ("Tones", p.tones), ("Lens", p.lens), ("Soften", p.sharp and p.soften > 0), ("Outlines", p.sharp and p.outline > 0), ("Dark corners", p.vignette)):
         if N[n].mute == on:
             N[n].mute = not on
     for n, vs in (("Glow", {"Type": "Bloom", "Quality": p.bloom_quality, "Threshold": p.bloom_threshold, "Smoothness": p.bloom_smoothness, "Clamp": p.bloom_clamp, "Maximum": p.bloom_max, "Strength": p.bloom_strength,
                             "Saturation": p.bloom_saturation, "Tint": p.bloom_tint, "Size": p.bloom_size}),
+                  ("Tones", {"Type": "Offset/Power/Slope (ASC-CDL)", "Power": p.contrast, "Slope": (1 + p.highlights) * middle ** (1 / p.contrast - 1)}),
                   ("Lens", {"Type": "Radial", "Distortion": p.distortion, "Dispersion": p.dispersion, "Jitter": p.jitter, "Fit": p.fill}),
                   ("Soften", {"Type": "Soften", "Factor": p.soften}), ("Outlines", {"Type": "Kirsch", "Factor": p.outline}),
                   ("Dark corners", {"Factor": p.vignette_strength, "Feather": p.vignette_feather, "Corner Roundness": p.vignette_round, "Scale": p.vignette_scale, "Offset": p.vignette_offset, "Angle": p.vignette_angle})):
@@ -440,6 +453,8 @@ class LIMINAL_OT_values(Op, Operator):
         for k in g.bl_rna.properties.keys():
             if k not in ("rna_type", "name", "on"):
                 g.property_unset(k)
+        if self.what == "post":
+            g.tones = True
         fit(context.scene)
 
 
@@ -453,7 +468,7 @@ class LIMINAL_PT_post(Side, Panel):
     def draw(self, context):
         p, c = context.scene.liminal_post, self.head()
         c.active = p.on
-        for on, ks in (("bloom", ("bloom_strength", "bloom_size", "bloom_saturation", "bloom_tint", "bloom_threshold", "bloom_smoothness", "bloom_clamp", "bloom_max", "bloom_quality")), ("lens", ("distortion", "dispersion", "fill", "jitter")),
+        for on, ks in (("bloom", ("bloom_strength", "bloom_size", "bloom_saturation", "bloom_tint", "bloom_threshold", "bloom_smoothness", "bloom_clamp", "bloom_max", "bloom_quality")), ("tones", ("contrast", "highlights")), ("lens", ("distortion", "dispersion", "fill", "jitter")),
                        ("sharp", ("soften", "outline")), ("vignette", ("vignette_strength", "vignette_feather", "vignette_round", "vignette_scale", "vignette_offset", "vignette_angle"))):
             b = c.box().column()
             r = b.row()

@@ -153,6 +153,7 @@ class Volume(PropertyGroup):
     low: BoolProperty(name="Low rooms", default=True)
     made: BoolProperty(name="Things built inside", default=True)
     mix: BoolProperty(name="Mixed styles", default=True)
+    loose: FloatProperty(name="Loose ceiling tiles", default=.35, min=0, max=1, subtype="FACTOR", description="In how many rooms a few tiles of the ceiling are lifted, pushed up or turned a little. Each is an object of its own, so you can move or delete it. 0: none")
     keep: BoolProperty(name="Keep what I moved or deleted", default=True)
     objects: BoolProperty(name="Objects", default=True, description="Bring furniture and small things at all")
     # these act at once
@@ -633,7 +634,7 @@ class LIMINAL_PT_plan(NeedsVolume, Panel):
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
-        for k in ("theme", "lamps", "stairs", "warp", "more", "objects", "made", "mix", "tall", "low", "pits", "loops", "keep"):
+        for k in ("theme", "lamps", "stairs", "warp", "more", "objects", "made", "mix", "tall", "low", "loose", "pits", "loops", "keep"):
             c.prop(p, k)
         c.label(text="These show after Generate", icon="INFO")
 

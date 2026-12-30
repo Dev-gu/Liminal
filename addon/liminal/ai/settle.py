@@ -1,0 +1,307 @@
+"""Calms the edges of a finished cutout: less flicker, no bites out of a cheek beside a hand, no crumbs of the filmed place on the edge. No AI, no graphics card.
+
+    python -I settle.py <AI folder> <cutout folder> <job.json>
+job: {"into": folder, "threads": 2, "from": 1, "to": 900}, all of it optional. With "into" the cutout stays as it is and only the pictures that change are written there.
+
+1. At the edge, a spot that looks just like what is outside right there and not at all like what is inside goes, and the other way round.
+2. Every outline is laid over the ones just before and after, moved to where things are now, and what most of them say counts. Where the film cannot be followed for sure nothing changes.
+What is changed lies in <cutout folder>/before settling, so that it can come back."""
+import json
+import os
+import shutil
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import local
+
+if __name__ == "__main__":
+    sys.path[:0] = [os.path.join(sys.argv[1], "python")]
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+
+FLOW, EDGE = 640, 960  # how wide the pictures are in which movement is followed, and in which outlines are compared
+REACH = 15  # so many dots of the small picture round a spot say what is inside and what is outside there
+AROUND = [(y, x) for y in range(-REACH, REACH + 1, 2) for x in range(-REACH, REACH + 1, 2) if 4 <= y * y + x * x <= REACH ** 2]
+FAINT = .42  # with a larger share of half see-through dots around it, it is hair or blur
+mine = local()
+
+
+def path(out, kind, layer, k):
+    return os.path.join(out, kind + (" %d" % (layer + 1) if layer else ""), "%04d.png" % k)
+
+
+def read(p):
+    """Also from folders with letters OpenCV does not know."""
+    try:
+        return cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_UNCHANGED)
+    except (OSError, cv2.error):
+        return None
+
+
+def write(p, a):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    ok, b = cv2.imencode(".png", a, [cv2.IMWRITE_PNG_COMPRESSION, 2])
+    if not ok:
+        raise RuntimeError("Could not write " + p)
+    with open(p + ".new", "wb") as f:
+        f.write(b.tobytes())
+    for i in range(40):  # Blender may just be reading the old one
+        try:
+            return os.replace(p + ".new", p)
+        except PermissionError:
+            time.sleep(.1)
+    raise RuntimeError("Another program holds on to " + p)
+
+
+def alike(film, a, other=None, again=1):
+    """What at the edge clearly belongs to the other side, by its colour. film and a are small. Hair that fades out is left alone: there both sides are mixed in every spot."""
+    m, (h, w) = (a > 127).astype(np.uint8), a.shape
+    ring, wide = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)), np.ones((13, 13), np.uint8)
+    inside, outside = cv2.erode(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)), borderValue=1) > 0, cv2.dilate(m, ring) == 0
+    faint = cv2.blur(((a > 25) & (a < 230)).astype(np.float32), (9, 9))
+    band = (cv2.dilate(m, wide) > 0) & (cv2.erode(m, wide, borderValue=1) == 0) & (faint < FAINT)
+    if other is not None:  # between two people neither side is the filmed place
+        band &= cv2.dilate(other, wide) < 25
+    ys, xs = np.nonzero(band)
+    if len(ys) < 10:
+        return a
+    p = cv2.cvtColor(cv2.GaussianBlur(film, (0, 0), .8).astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    here, far = p[ys, xs], []
+    for zone in (inside, outside):
+        d = np.full((len(AROUND), len(ys)), 999., np.float32)
+        for i, (dy, dx) in enumerate(AROUND):
+            y, x = ys + dy, xs + dx
+            ok = (y >= 0) & (x >= 0) & (y < h) & (x < w)
+            y, x = y.clip(0, h - 1), x.clip(0, w - 1)
+            d[i] = np.where(ok & zone[y, x], np.linalg.norm(p[y, x] - here, axis=1), 999)
+        d.partition(3, axis=0)
+        far.append(d[3])  # the fourth nearest: one odd dot proves nothing
+    i, o = far
+    known, out = (i < 900) & (o < 900), a.astype(np.float32)
+    for sure, maybe, to in ((known & (o < 5) & (i > 2.2 * o + 3) & (a[ys, xs] > 60), known & (o < 12) & (i > 1.2 * o), 0.),
+                            (known & (i < 4) & (o > 2.5 * i + 3) & (a[ys, xs] < 200), known & (i < 8) & (o > 1.5 * i), 255.)):
+        z, near = np.zeros((h, w), np.uint8), np.zeros((h, w), np.uint8)
+        z[ys, xs], near[ys, xs] = sure, maybe
+        z = cv2.morphologyEx(z, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+        for _ in range(2):  # and its rim, where the proof is weaker, or a thin line stays
+            z |= cv2.dilate(z, np.ones((3, 3), np.uint8)) & near
+        t = np.clip(cv2.GaussianBlur(z.astype(np.float32), (0, 0), .8) * 1.4, 0, 1)
+        out = out * (1 - t) + to * t
+    out = out.round().astype(np.uint8)
+    # what came loose by that was hanging on what went
+    n, l, st, _ = cv2.connectedComponentsWithStats((out > 60).astype(np.uint8), connectivity=8)
+    was, _, big, _ = cv2.connectedComponentsWithStats((a > 60).astype(np.uint8), connectivity=8)
+    if n > was:
+        loose = np.isin(l, [j for j in range(1, n) if st[j, 4] < 40]) & (cv2.dilate((a.astype(int) - out > 60).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+        k, l, st, _ = cv2.connectedComponentsWithStats((out > 60).astype(np.uint8), connectivity=8)
+        go = np.isin(l, np.unique(l[loose])[np.unique(l[loose]) > 0])
+        out[cv2.dilate(go.astype(np.uint8), np.ones((3, 3), np.uint8)) * ((out <= 60) | go) > 0] = 0
+    return alike(film, out, other, again - 1) if again else out  # what lay behind it is at the edge now
+
+
+class Film:
+    """The filmed picture that belongs to every picture of the cutout, read once from front to back."""
+    def __init__(self, clip, info):
+        self.v, self.at, self.span = cv2.VideoCapture(clip), 0, info.get("source", info["fps"]) / info["fps"]
+
+    def get(self, k):
+        i = round((k - 1) * self.span)
+        while self.at < i:
+            self.v.grab()
+            self.at += 1
+        ok, f = self.v.read()
+        self.at += 1
+        return f if ok else None
+
+
+def flow(a, b):
+    if not hasattr(mine, "flow"):
+        mine.flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+    return mine.flow.calc(a, b, None)
+
+
+def together(k, seen, n, reach):
+    """The outline of layer n in picture k, as most of the pictures around it say."""
+    s, a = seen[k], seen[k]["a"][n]
+    H, W = a.shape
+    h, w = s["grey"].shape
+    gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    votes, says = [np.full((H, W), 1.2, np.float32)], [a.astype(np.float32)]
+    for j in range(k - reach, k + reach + 1):
+        if j == k or j not in seen or seen[j]["soft"].shape != s["soft"].shape:
+            continue
+        q = seen[j]
+        f, b = flow(s["grey"], q["grey"]), flow(q["grey"], s["grey"])
+        x, y = gx + f[..., 0], gy + f[..., 1]
+        back = cv2.blur(np.linalg.norm(f + cv2.remap(b, x, y, cv2.INTER_LINEAR), axis=-1), (3, 3))  # followed there and back again: the same spot
+        off = cv2.blur(np.abs(s["soft"] - cv2.remap(q["soft"], x, y, cv2.INTER_LINEAR)).max(-1), (3, 3))
+        t = np.exp(-back ** 2 - (off / 9) ** 2 - ((j - k) / (reach * .7)) ** 2 / 2)
+        t[(x < 0) | (y < 0) | (x > w - 1) | (y > h - 1)] = 0
+        big = cv2.resize(np.dstack([x, y]), (W, H))
+        votes.append(cv2.resize(t.astype(np.float32), (W, H)))
+        says.append(cv2.remap(q["a"][n], (big[..., 0] + .5) * W / w - .5, (big[..., 1] + .5) * H / h - .5, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32))
+    says, votes = np.stack(says), np.stack(votes)
+    order = np.argsort(says, 0)
+    says, votes = np.take_along_axis(says, order, 0), np.take_along_axis(votes, order, 0)
+    upto = votes.cumsum(0) / votes.sum(0)
+    # the votes in the middle, averaged: calmer than the middle one alone, and one outline that is off has no say
+    part = np.clip(np.minimum(upto, .62) - np.maximum(np.concatenate([upto[:1] * 0, upto[:-1]]), .38), 0, 1)
+    mid = (says * part).sum(0) / np.maximum(part.sum(0), 1e-6)
+    near = np.ones((7, 7), np.uint8)  # away from the edge there is no half: the pictures around do not agree, so either it is somebody or not
+    flat = (cv2.dilate(a, near) < 25) | (cv2.erode(a, near) > 230)
+    mid = np.where(flat, np.clip((mid - 127) * 4 + 127, 0, 255), mid)
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+    return np.clip(mid, cv2.erode(a, ker, borderValue=255), cv2.dilate(a, ker)).round().astype(np.uint8)  # an edge may move a little, nobody appears or goes
+
+
+def spread(v, w, r):
+    """Carries v from where w is to its surroundings."""
+    b = lambda x: cv2.GaussianBlur(x.astype(np.float32), (0, 0), r)
+    much = b(w)
+    return b(v * (w[..., None] if v.ndim == 3 else w)) / np.maximum(much, 1e-4)[..., None if v.ndim == 3 else slice(None)], much
+
+
+def draw(out, into, n, k, film, was, now, stops):
+    """Puts the new outline into the full size pictures. Gives back whether anything was changed."""
+    if np.abs(now.astype(int) - was).max() < 9:
+        return False
+    p, l, d = (read(path(out, kind, n, k)) for kind in ("person", "light", "depth"))
+    h, w = p.shape[:2]
+    a = p[..., 3].astype(np.float32) / 255
+    up = lambda x: cv2.resize(x.astype(np.float32) / 255, (w, h), interpolation=cv2.INTER_LINEAR)
+    b = np.clip(a + up(now) - up(was), 0, 1)
+    b[(up(now) < .02) | (b < .02)] = 0
+    new = (b > a + .01) & (a < .1)  # no colour is known there yet
+    if new.any():
+        f = cv2.resize(film, (w, h), interpolation=cv2.INTER_AREA if film.shape[1] > w else cv2.INTER_CUBIC).astype(np.float32) / 255
+        lit = np.clip(f ** 2.2 * np.exp2(np.float32(stops)[::-1]), 0, 1)
+        t = (np.clip(1 - a / .1, 0, 1) * (b > 0))[..., None]
+        solid = (a > .9).astype(np.float32)
+        if l is not None:
+            r = max(w, h) / 100
+            (x, m), (y, _) = spread((l[..., :3] / 255.) ** 2.2, solid, r), spread((p[..., :3] / 255.) ** 2.2, solid, r)
+            even = np.clip(lit * np.where(m[..., None] > 1e-3, np.clip(x / np.maximum(y, 1e-3), .2, 5), 1), 0, .85) ** (1 / 2.2)
+            l[..., :3] = (l[..., :3] * (1 - t) + even * 255 * t).round().astype(np.uint8)
+        p[..., :3] = (p[..., :3] * (1 - t) + lit ** (1 / 2.2) * 255 * t).round().astype(np.uint8)
+    for q in (p, l):
+        if q is not None:
+            q[..., 3] = np.minimum((b * 255).round(), 255) if q is p else np.where(q[..., 3] > 0, (b * 255).round(), np.where(new, (b * 255).round(), 0))
+    if d is not None and d.ndim == 2 and d.any():
+        gap = (cv2.resize(b, (d.shape[1], d.shape[0])) > 0) & (d == 0)
+        if gap.any():
+            v, m = spread(d.astype(np.float32), (d > 0).astype(np.float32), 9)
+            d[gap & (m > 1e-3)] = np.clip(v[gap & (m > 1e-3)], 1, 65535).astype(np.uint16)
+            write(path(into, "depth", n, k), d)
+    write(path(into, "person", n, k), p)
+    if l is not None:
+        write(path(into, "light", n, k), l)
+    return True
+
+
+def settle(out, clip=None, tell=lambda share: None, into=None, threads=None, first=1, last=None, keep=True):
+    """The whole cutout. keep: what is changed can come back. Gives back which pictures of which layer were changed."""
+    with open(os.path.join(out, "clip.json"), encoding="utf8") as f:
+        info = json.load(f)
+    if info.get("settled") and not into:
+        return {}
+    layers = info.get("layers") or [{"people": info["people"], "light": []}]
+    last, reach = min(last or info["frames"], info["frames"]), int(np.clip(round(info["fps"] / 20), 2, 3))
+    here = [{r[0] for r in l["people"]} for l in layers]
+    stops = [{r[0]: r[1:4] for r in l.get("light", [])} for l in layers]
+    ks = sorted(k for k in set().union(*here) if first <= k <= last) if here else []
+    need = sorted({j for k in ks for j in range(k - reach, k + reach + 1) if 1 <= j <= info["frames"]})
+    threads, film = threads or max(2, min(6, (os.cpu_count() or 4) // 2)), Film(clip or info["clip"], info)
+    stage = into or os.path.join(out, "settling")
+    if not into:
+        shutil.rmtree(stage, ignore_errors=True)
+
+    def load(k, f):
+        W, H = EDGE, round(EDGE * f.shape[0] / f.shape[1])
+        a = {}
+        for n, there in enumerate(here):
+            q = read(path(out, "person", n, k)) if k in there else None
+            a[n] = np.zeros((H, W), np.uint8) if q is None else cv2.resize(q[..., 3], (W, H), interpolation=cv2.INTER_AREA)
+        small = cv2.resize(f, (FLOW, round(FLOW * H / W)), interpolation=cv2.INTER_AREA)
+        size, new = small.shape[1::-1], {}
+        low = {n: cv2.resize(v, size, interpolation=cv2.INTER_AREA) for n, v in a.items()}
+        for n, v in a.items():
+            others = [q for m, q in low.items() if m != n and q.any()]
+            t = alike(small, low[n], np.max(others, 0) if others else None) if v.any() else low[n]
+            new[n] = np.clip(v + cv2.resize(t.astype(np.float32) - low[n], (W, H)), 0, 255).round().astype(np.uint8)
+        return {"film": f, "was": a, "a": new, "grey": cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), "soft": cv2.GaussianBlur(small, (0, 0), 1.2).astype(np.float32)}
+
+    def one(k, seen):
+        return [n for n in range(len(layers)) if k in here[n] and draw(out, stage, n, k, seen[k]["film"], seen[k]["was"][n], together(k, seen, n, reach), stops[n].get(k, (0, 0, 0)))]
+    changed, seen, jobs, ahead = {}, {}, [], iter(need)
+    with ThreadPoolExecutor(threads) as pool:
+        upto = 0
+        for m, k in enumerate(ks):
+            while upto < min(k + reach, need[-1]):
+                j = next(ahead)
+                f = film.get(j)
+                upto = j
+                if f is not None:
+                    seen[j] = pool.submit(load, j, f)
+            window = {j: seen[j].result() for j in range(k - reach, k + reach + 1) if j in seen}
+            if k in window:
+                jobs.append((k, pool.submit(one, k, window)))
+            for j in [j for j in seen if j < k - reach]:
+                del seen[j]
+            while len(jobs) > threads:
+                q, r = jobs.pop(0)
+                changed[q] = r.result()
+            if m % 5 == 0:
+                tell(m / len(ks))
+        for q, r in jobs:
+            changed[q] = r.result()
+    changed = {k: v for k, v in changed.items() if v}
+    if into:
+        return changed
+    safe = os.path.join(out, "before settling")
+    for d in os.listdir(stage) if os.path.isdir(stage) else []:  # everything is drawn, now for the cutout itself
+        if keep:
+            os.makedirs(os.path.join(safe, d), exist_ok=True)
+        for f in os.listdir(os.path.join(stage, d)):
+            now = os.path.join(out, d, f)
+            if keep and not os.path.exists(os.path.join(safe, d, f)):
+                shutil.copy2(now, os.path.join(safe, d, f))
+            for i in range(40):
+                try:
+                    os.replace(os.path.join(stage, d, f), now)
+                    break
+                except PermissionError:
+                    if i == 39:
+                        raise RuntimeError("Another program holds on to " + now)
+                    time.sleep(.1)
+    shutil.rmtree(stage, ignore_errors=True)
+    info["settled"], info["again"] = True, sorted(changed)
+    p = os.path.join(out, "clip.json")
+    with open(p + ".new", "w") as f:
+        json.dump(info, f)
+    os.replace(p + ".new", p)
+    return changed
+
+
+if __name__ == "__main__":
+    OUT, JOB = sys.argv[2:4]
+
+    def say(text, share, **more):
+        p = os.path.join(os.path.dirname(os.path.abspath(JOB)), "progress.json")
+        with open(p + ".new", "w") as f:
+            json.dump({"text": text, "share": round(share, 4), "pid": os.getpid(), "done": False, **more}, f)
+        try:
+            os.replace(p + ".new", p)
+        except PermissionError:
+            pass  # Blender may just be reading it
+    try:
+        with open(JOB, encoding="utf8") as f:
+            job = json.load(f)
+        cv2.setNumThreads(1)
+        got = settle(OUT, tell=lambda s: say("Calming the edges", s), into=job.get("into"), threads=job.get("threads"), first=job.get("from", 1), last=job.get("to"))
+        print(json.dumps({"changed": sorted(got)}))
+        say("Ready", 1, done=True, changed=len(got))
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        say("Stopped: %s" % e, 1, error=str(e), done=True)
+        sys.exit(1)

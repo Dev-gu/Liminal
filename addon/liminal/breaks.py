@@ -2,6 +2,7 @@
 
 Every surface knows how far each of its points is from the shape. Noise is added to that distance, and each layer breaks at a line of its own: boards along the lines
 between loose pieces, paper further out in long rips, carpet in frayed curves. So the edges fit together on every surface the shape reaches, bent ones too."""
+import collections
 import hashlib
 import json
 import math
@@ -26,7 +27,7 @@ P, N, T, W = slice(0, 3), slice(3, 6), slice(6, 8), slice(8, 10)  # what is kept
 
 
 # ---- many points at once: the work is shared between the processor's cores, the values stay the same ----
-BLOCK, HERE = 80000, threading.local()
+BLOCK, HERE, LOCK = 80000, threading.local(), threading.Lock()
 CORES = ThreadPoolExecutor(max(1, min(6, (os.cpu_count() or 2) - 1)), "liminal points")  # points
 SHEETS = ThreadPoolExecutor(6, "liminal surfaces")  # whole surfaces, which hand their points to the other pool
 
@@ -385,8 +386,11 @@ def soup(me):
     return A, m, [q.get("liminal", q.name) if q else "" for q in me.materials]
 
 
-def broken(sheet_, part, shapes):
-    """A surface (what soup gives for its mesh) with the shapes broken out of it. Gives what finish needs to make the new mesh, or None if nothing was touched. Blender itself is not asked here, so several can be worked on at once."""
+DONE = collections.OrderedDict()  # surfaces as they were after some of their shapes, so a new shape beside others does not break those again
+
+
+def broken(sheet_, part, shapes, of=None):
+    """A surface (what soup gives for its mesh) with the shapes broken out of it. Gives what finish needs to make the new mesh, or None if nothing was touched. Blender itself is not asked here, so several can be worked on at once. of: what the surface is known by, to go on from what was worked out before."""
     A, mat, names = sheet_
     names = list(names)
     ids = {n: i for i, n in enumerate(names)}
@@ -398,7 +402,20 @@ def broken(sheet_, part, shapes):
         return ids[name]
     facing = A[:, 0, N].copy()
     extra, lines, hit = [], [], False  # what is added: (corners, material, facing, rip, brk)
-    for s in shapes:
+    keys, start = [(of, part, DRAFT["on"], *[s.key for s in shapes[:k + 1]]) for k in range(len(shapes))], 0
+    for k in range(len(shapes) - 1, -1, -1) if of else ():
+        with LOCK:
+            was = DONE.get(keys[k])
+        if was:
+            A, mat, facing, hit, start = *was[:4], k + 1
+            names[:], extra[:], lines[:] = was[4:]
+            ids.update((n, i) for i, n in enumerate(names))
+            break
+    for k, s in enumerate(shapes):
+        if k < start:
+            continue
+        if k > start and of:
+            keep_(keys[k - 1], (A, mat, facing, hit, list(names), list(extra), list(lines)))
         q = A[..., P]
         near = ((q.min(1) < s.box[1]) & (q.max(1) > s.box[0])).all(1)
         if not near.any():
@@ -507,6 +524,8 @@ def broken(sheet_, part, shapes):
             if papered and s.flaps > 0 and s.wear > 0 and not DRAFT["on"]:
                 extra += hang(C, bm, s, no, board, cover, torn)
         A, mat, facing = rest, rm, rf
+    if of and shapes and start < len(shapes):
+        keep_(keys[-1], (A, mat, facing, hit, list(names), list(extra), list(lines)))
     if not hit:
         return None
     n0 = len(A)
@@ -518,6 +537,29 @@ def broken(sheet_, part, shapes):
         facing = np.concatenate([facing, *[e[2] for e in extra]])
         rip, brk = np.concatenate([rip, *[e[3] for e in extra]]), np.concatenate([brk, *[e[4] for e in extra]])
     return ready(A, mat, names, facing, rip, brk), np.concatenate(lines) if lines else None
+
+
+def keep_(key, state):
+    size = lambda q: sum(a.nbytes for a in (*q[:3], *q[6], *[b for e in q[5] for b in e])if isinstance(a, np.ndarray))
+    with LOCK:
+        for k in [k for k in DONE if k[:3] == key[:3] and k[3:] != key[3:len(k)]]:  # how this surface was before something was moved
+            del DONE[k]
+        DONE[key] = state
+        DONE.move_to_end(key)
+        total = 0
+        for k in reversed(list(DONE)):  # the newest ones stay, up to 800 MB
+            total += size(DONE[k])
+            if total > 8e8 and k != key:
+                del DONE[k]
+
+
+def forget():
+    """Two minutes after the last hole the memory is free again, for a render for example."""
+    left = WAIT.get("made", 0) + 120 - time.time()
+    if left > 0:
+        return left + 1
+    with LOCK:
+        DONE.clear()
 
 
 def ready(A, mat, names, facing, rip, brk):
@@ -890,6 +932,10 @@ def whole(o):
 def rebuild(objects, shapes, title=""):
     """Breaks the shapes out of these objects. Only those are done again whose shapes changed."""
     todo = []
+    if shapes:
+        WAIT["made"] = time.time()
+        if not bpy.app.timers.is_registered(forget):
+            bpy.app.timers.register(forget, first_interval=121)
     nodes.table()
     for o in objects:
         me = whole(o)
@@ -906,7 +952,7 @@ def rebuild(objects, shapes, title=""):
         key = " ".join(s.key for s in on)
         if key == o.get("broken", "") and (DRAFT["on"] or not o.get("draft")):
             continue
-        todo.append((o, me, key, on, SHEETS.submit(broken, soup(me), o["part_of"], on) if on else None))
+        todo.append((o, me, key, on, SHEETS.submit(broken, soup(me), o["part_of"], on, (me.session_uid, len(me.polygons))) if on else None))
     for o, me, key, on, job in todo:
         got, new = job and job.result(), None
         if got:
@@ -947,7 +993,11 @@ def rubble(ob, root, shapes, floors):
     if not want:
         return
     trees = []
+    lo, hi = np.min([s.box[0] for s in want.values()], 0) - 3, np.max([s.box[1] for s in want.values()], 0) + 3
     for o in floors:
+        c = np.array(o.bound_box)
+        if (c.min(0)[:2] > hi[:2]).any() or (c.max(0)[:2] < lo[:2]).any():  # nothing can fall onto it
+            continue
         me = whole(o)
         co = np.empty(len(me.vertices) * 3)
         me.vertices.foreach_get("co", co)
@@ -1028,10 +1078,21 @@ def touched(root):
 
 def inside_test(shapes):
     """What hung or stood where a shape now is, is gone too."""
+    if not shapes:
+        return lambda o: False
+    lo, hi = np.min([s.box[0] for s in shapes], 0) - .01, np.max([s.box[1] for s in shapes], 0) + .01
+
     def test(o):
+        b = o.bound_box
+        mid = o.matrix_local @ ((Vector(b[0]) + Vector(b[6])) / 2)
+        far = .5 if str(o.get("part_of", "")).startswith("tile") else 0
+        if not all(a - far < m < c + far for a, m, c in zip(lo, mid, hi)):
+            return False
         c = [o.matrix_local @ Vector(v) for v in o.bound_box]
         mid = np.array(sum(c, Vector()) / 8)
         low = np.array((mid[0], mid[1], min(v.z for v in c)))
+        if far:  # a loose tile falls down as soon as something reaches it
+            return any(s.plain(np.array([*c, mid])).min() < .01 for s in shapes if s.ob.liminal_break.on)
         if o.get("part_of") == "lamps":  # a lamp hangs on its own wires: it only goes where the shape is well round it
             return any(s.plain(mid[None])[0] < -.12 for s in shapes if s.ob.liminal_break.things)
         return any((s.box[0] < mid).all() and (s.box[1] > mid).all() and s.plain(np.stack((mid, low))).min() < 0 for s in shapes if s.ob.liminal_break.things)
@@ -1083,13 +1144,15 @@ def owner(o):
 def follow(scene, dg):
     if WAIT.get("busy"):
         return
+    looked = False
     for u in dg.updates:
         o = u.id
         if isinstance(o, bpy.types.Object) and o.type == "MESH" and (u.is_updated_transform or u.is_updated_geometry) and o.liminal_break.on:
             v = owner(o.original)
             if v:
                 later(v.name)
-        elif isinstance(o, (bpy.types.Collection, bpy.types.Scene)):  # one was deleted, or copied
+        elif not looked and isinstance(o, (bpy.types.Collection, bpy.types.Scene)):  # one was deleted, or copied
+            looked = True
             for v in scene.objects:
                 if v.type == "MESH" and v.liminal.is_volume and v.get("breaks", "") != " ".join(sorted(q.name for q in shapes_of(v))):
                     later(v.name)

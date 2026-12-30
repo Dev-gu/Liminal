@@ -1,8 +1,10 @@
 """Puts the pictures of a VFX breakdown together. Runs outside of Blender, with Blender's own Python: numpy and OpenImageIO are all it needs.
 What reveals the next stage is a volume in the space of the rooms. It moves slowly through them, and every spot of the picture is asked where in the rooms it lies.
 So the edge runs round walls, things and people, and nothing slides flat over the picture."""
+import functools
 import json
 import os
+import shutil
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -50,6 +52,7 @@ def write(path, a):
     o.close()
 
 
+@functools.lru_cache(4)
 def where(k):
     """The spot in the rooms each pixel shows, and which pixels show nothing at all."""
     path, i, p = os.path.join(D, "where", "%04d.exr" % k), 0, None
@@ -265,6 +268,7 @@ def bare(k):
     return im
 
 
+@functools.lru_cache(6)
 def stage(name, k):
     if name == "gray":
         return bare(k)
@@ -294,7 +298,7 @@ class Sweep:
     """One change from a stage to the next."""
 
     def __init__(self, n, ks):
-        self.n, self.ks = n, ks
+        self.n, self.ks, self.had = n, ks, None
         how = PLAN["mask"]
         self.how = ("THROUGH", "SIDE", "RISE", "AROUND", "THROUGH")[n % 5] if how == "MIX" else how
         some = [where(k) for k in ks[::max(1, len(ks) // 8)]]
@@ -318,10 +322,15 @@ class Sweep:
         f = np.linalg.norm(p - self.mid, axis=2) if self.how == "AROUND" else (p - self.eye) @ self.dir.astype(np.float32)
         return f + rough(p, 7 + self.n) * self.wave
 
+    def deep(self, k):
+        if self.had is None or self.had[0] != k:  # a film that stands still asks for the same picture again and again
+            self.had = k, self.field(where(k)[0])
+        return self.had[1]
+
     def mix(self, a, b, k, t):
         p, no = where(k)
         front = np.interp(t, self.u, self.at)
-        d = front - self.field(p)  # metres behind the front
+        d = front - self.deep(k)  # metres behind the front
         soft = .05
         m = np.clip(d / soft + .5, 0, 1)
         m[no] = 1. if t > .97 else 0.
@@ -343,9 +352,62 @@ def one(k):
     write(os.path.join(D, "out", "%04d.png" % k), im)
 
 
+def still(i):
+    """One picture of a breakdown that stops at points: the film, a stage, two of them with the mask between, or the flight."""
+    q, p = PLAN["row"][i], os.path.join(D, "out", "%05d.png" % (i + 1))
+    if os.path.exists(p):
+        os.remove(p)  # it may be the film's own picture under a second name: never write into it
+    if len(q) == 2:
+        if q[1] == "final":  # as it is
+            f = os.path.join(PLAN["final"], "%04d.png" % q[0])
+            try:
+                return os.link(f, p)
+            except OSError:
+                return shutil.copyfile(f, p)
+        im = stage(q[1], q[0])
+    elif q[2] == "fly":
+        im = fit(read(os.path.join(D, "fly", "%04d" % q[0], "%04d.png" % q[3])))
+        if q[4] < 1:
+            t = q[4] * q[4] * (3 - 2 * q[4])
+            im = stage("final", q[0]) * (1 - t) + im * t
+    else:
+        im = SWEEPS[q[4]].mix(stage(q[1], q[0]), stage(q[2], q[0]), q[0], q[3])
+    write(p, im)
+
+
+def stops():
+    """A breakdown that stops at points. One point after the other, so that little has to be kept in memory."""
+    row, own = PLAN["row"], {}
+    for i, q in enumerate(row):
+        own.setdefault(q[0], []).append(i)
+    ks, n = [k for k in sorted(own) if any(len(row[i]) > 2 or row[i][1] != "final" for i in own[k])], 0
+    say("Measuring the tracked points", .02)
+    if any(row[i][1] == "track" for k in ks for i in own[k]):
+        POINTS.update(points(sorted(int(k) for k in PLAN["cam"])))
+    with ThreadPoolExecutor(min(6, max(2, (os.cpu_count() or 4) // 2))) as ex:
+        for k in [None, *ks]:
+            todo = own[k] if k is not None else [i for j in own if j not in ks for i in own[j]]
+            for i in todo:
+                if len(row[i]) == 5 and row[i][2] != "fly" and row[i][4] not in SWEEPS:
+                    SWEEPS[row[i][4]] = Sweep(int(row[i][4].split()[1]), [k])
+                    for s in row[i][1:3]:
+                        stage(s, k)
+                    SWEEPS[row[i][4]].deep(k)
+            for _ in ex.map(still, todo):
+                n += 1
+                if n % 10 == 0:
+                    say("Putting the stages together", .04 + .95 * n / len(row))
+            SWEEPS.clear()
+
+
+POINTS, SWEEPS = {}, {}
 if __name__ == "__main__":
     try:
         os.makedirs(os.path.join(D, "out"), exist_ok=True)
+        if PLAN.get("row"):
+            stops()
+            say("Done", 1, done=True, points={str(k): len(v) for k, v in POINTS.items()})
+            sys.exit(0)
         ks = sorted(int(k) for k in PLAN["when"])
         shown = lambda name: [k for k in ks if name in [STAGES[i] for i in PLAN["when"][str(k)][:2] if i is not None]]
         say("Measuring the tracked points", .02)

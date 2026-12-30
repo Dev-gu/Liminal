@@ -69,6 +69,8 @@ export function bones({m,walls,holes,ox,oy,base,fl,cx,cy,roomAt,roomNo,above,wan
       const up=ar>0;if(up?Math.abs(z-R.fz)>.002:Math.abs(z-R.H)>.031||z<R.H-.002)continue;if(!up)P.reverse();P.box=ends(P);const by=up?floors:ceils,l=by.get(R)||by.set(R,[]).get(R);l.push(P);l.mt=F.m}
   const sheets=(L,w,l,gap,go,turn=0)=>{for(const P of L){const[x0,y0,x1,y1]=P.box;for(let j=Math.floor((y0+oy)/w);j*w<y1+oy;j++)for(let i=Math.floor((x0+ox)/l-(j&1?.5:0));(i+(j&1?.5:0))*l<x1+ox;i++){const X=(i+(j&1?.5:0))*l-ox,Y=j*w-oy,r=inRect(P,X+gap,Y+gap,X+l-gap,Y+w-gap);if(r.length>2&&Math.abs(size(r))>1e-4)go(r,i,j)}}};
   const lay=(P,z,mt,up,du=0,dv=0,turn=false)=>{const V=up?P:[...P].reverse();f(V.map(p=>[p[0],p[1],z]),mt,V.map(p=>turn?[p[1]+oy+dv,p[0]+ox+du]:[p[0]+ox+du,p[1]+oy+dv]))};
+  // the backs of ceiling tiles: one for every square of the grid that is seen from below
+  const squares=(L,gap,go)=>{const s=.61;for(const P of L){const[x0,y0,x1,y1]=P.box;for(let j=Math.floor((y0+oy-.305)/s);j*s+.305<y1+oy;j++)for(let i=Math.floor((x0+ox-.305)/s);i*s+.305<x1+ox;i++){const X=i*s+.305-ox,Y=j*s+.305-oy,r=inRect(P,X+gap,Y+gap,X+s-gap,Y+s-gap);if(r.length>2&&Math.abs(size(r))>1e-4)go(r,i,j)}}};
   const lines=(L,a,step,o,go,shift=0)=>{const b=ends(L.flat()),k0=Math.ceil((b[a]+(a?oy:ox)-shift)/step);for(let k=k0;k*step+shift-(a?oy:ox)<b[a+2];k++){const v=k*step+shift-(a?oy:ox);for(const r of runs(L,a,v,o))go(v,r[0],r[1],k)}};
 
   const box=h=>{const P=[[h[0],h[1]],[h[2],h[1]],[h[2],h[3]],[h[0],h[3]]];P.box=ends(P);return P};
@@ -92,11 +94,11 @@ export function bones({m,walls,holes,ox,oy,base,fl,cx,cy,roomAt,roomNo,above,wan
   for(const[R,L]of ceils){ if(!want(INCEIL,R))continue; on(INCEIL,R);const z=R.H,tile=kindOf(L.mt)==='tile',up=(R.lv||0)+1,mid=L.flatMap(P=>four(P).map(p=>above(p[0],p[1],up))),roof=!mid.some(Boolean),top=up*FH+(roof?LIFT:Math.min(0,...mid.map(q=>q?q.fz:0))),free=top-DEEP; if(free-z<.05)continue;
     const hs=holes.filter(h=>Math.abs(h[4]-z)<.05&&L.some(P=>inside(P,(h[0]+h[2])/2-.3,(h[1]+h[3])/2-.02)||inside(P,h[0]-.02,(h[1]+h[3])/2)||inside(P,(h[0]+h[2])/2,h[1]-.02))),inHole=(x,y,p)=>hs.some(h=>x>h[0]-p&&x<h[2]+p&&y>h[1]-p&&y<h[3]+p);
     const B=[...L,...hs.map(box)];
-    if(tile){ mark=1;sheets(L,.61,1.22,.003,(P,i,j)=>lay(P,z+FOIL,MAT.tileCore,true,U(seed,i,j,31)*2,U(seed,i,j,32)*2));mark=0;
-    lines(L,1,1.22,.1,(y,a,b)=>{beam([a,y],[b,y],.0016,z+.002,z+.034,MAT.steelW,{nob:1});beam([a,y],[b,y],.007,z+.030,z+.038,MAT.steelW)});
-    lines(L,0,.61,.1,(x,a,b)=>beam([x,a],[x,b],.0016,z+.002,z+.028,MAT.steelW,{nob:1}));
+    if(tile){ mark=1;squares(L,.0015,(P,i,j)=>lay(P,z+FOIL,MAT.tileCore,true,U(seed,i,j,31)*2,U(seed,i,j,32)*2));mark=0;
+    lines(L,1,1.22,.1,(y,a,b)=>{beam([a,y],[b,y],.0016,z+.002,z+.034,MAT.steelW,{nob:1});beam([a,y],[b,y],.007,z+.030,z+.038,MAT.steelW)},.305);lines(L,1,1.22,.1,(y,a,b)=>beam([a,y],[b,y],.0016,z+.002,z+.028,MAT.steelW,{nob:1}),.915);
+    lines(L,0,.61,.1,(x,a,b)=>beam([x,a],[x,b],.0016,z+.002,z+.028,MAT.steelW,{nob:1}),.305);
     // a wire at every crossing of the main rails, twisted round itself at its foot
-    lines(B,1,1.22,.1,(y,a,b,j)=>{for(let k=Math.ceil((a+ox)/1.22);k*1.22-ox<b;k++){const x=k*1.22-ox;if(inHole(x,y,.01))continue;const s=.012*(U(seed,k,j,33)-.5);tube([[x,y,z+.030],[x+s*.2,y,z+.075],[x+s,y+s,free+.05]],.0014,MAT.steelW,4);tube([[x+.003,y,z+.034],[x-.003,y+.002,z+.075]],.0024,MAT.steelW,5)}}) }
+    lines(B,1,1.22,.1,(y,a,b,j)=>{for(let k=Math.ceil((a+ox-.305)/1.22);k*1.22+.305-ox<b;k++){const x=k*1.22+.305-ox;if(inHole(x,y,.01))continue;const s=.012*(U(seed,k,j,33)-.5);tube([[x,y,z+.030],[x+s*.2,y,z+.075],[x+s,y+s,free+.05]],.0014,MAT.steelW,4);tube([[x+.003,y,z+.034],[x-.003,y+.002,z+.075]],.0024,MAT.steelW,5)}},.305) }
     else { mark=1;sheets(L,1.22,2.44,.0016,(P,i,j)=>lay(P,z+FOIL,MAT.boardBack,true,U(seed,i,j,31)*2,U(seed,i,j,32)*2));mark=0; lines(L,0,STEP16,.05,(x,a,b,k)=>{for(const[s,e]of without([[a,b]],hs.filter(h=>h[0]-.03<x&&h[2]+.03>x).map(h=>[h[1]-.04,h[3]+.04])))beam([x,s],[x,e],.038,z+FOIL,Math.min(z+FOIL+.07,free-.004),MAT.stud,{u:k*1.3})}) }
     // the lamps hang on threaded rods, one near each corner, with a nut under the plate; a cable goes from lamp to lamp
     hs.forEach((h,i)=>{const e=.045,t=z+.105;for(const x of[h[0]+e,h[2]-e])for(const y of[h[1]+e,h[3]-e]){tube([[x,y,t-.004],[x,y,free+.06]],.0042,MAT.steelW,6);tube([[x,y,t],[x,y,t+.008]],.0085,MAT.steelW,6)}

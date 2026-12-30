@@ -8,7 +8,7 @@ liminal.register();s=bpy.context.scene;D=sys.argv[-1];V=bpy.context.view_layer;b
 for o in list(s.objects):bpy.data.objects.remove(o)
 def ok(n,c,*x):
     global bad;bad+=not c;print('TEST','ok  ' if c else 'FAIL',n,*x,'(%.0f s)'%(time.time()-T),flush=True)
-film.begin=lambda kind,args,folder,after,keep=():after()   # the people are cut out already
+film.begin=lambda kind,args,folder,after,keep=(),older=False:after()   # the people are cut out already
 film.ai_ready=lambda:True
 one,two=D+'/one.zip',D+'/two.zip'
 bpy.ops.liminal.volume();v=bpy.context.object;v.liminal.seed=7;v.liminal.place=(40,-25);f=s.liminal_film;f.tall,f.rate='720','30';bpy.ops.liminal.generate()

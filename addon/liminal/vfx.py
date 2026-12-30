@@ -1,22 +1,34 @@
-"""The VFX breakdown: one video in which the film keeps playing while a volume moves slowly through the rooms and uncovers one stage of the work after the other.
-Footage, camera track, cutout, plain gray rooms, lit rooms, final picture. The normal film is never touched by this."""
+"""The VFX breakdown: a video that shows how the film was made. Footage, camera track, cutout, plain gray rooms, lit rooms, final picture.
+The film stops at points that are markers in the timeline, goes through its stages while a volume moves through the rooms and uncovers them, flies out over the rooms, and goes on.
+Or it keeps playing meanwhile, as it did at first. The normal film is never touched by this."""
 import json
+import math
 import os
 import shutil
+import struct
+import time
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
+from mathutils import Quaternion, Vector
 
-from . import film, post, volume
+from . import film, flight, person, post, volume
 from .ui import Op, Side, active_volume
 
 STAGES = (("footage", "Footage", "The clip as it was filmed"), ("track", "Camera track", "The floor and the points the camera movement is measured from"), ("cutout", "Cutout", "Only the people, cut out"),
           ("gray", "Plain gray rooms", "The bare shapes of the rooms and the people"), ("lit", "Lit rooms", "The rooms with their materials and lamps, without people"), ("final", "Final picture", "The finished film"))
 RUN = {}
+MARK = "Breakdown"  # what the points are called in the timeline
 
 
 class Vfx(PropertyGroup):
+    way: EnumProperty(name="The film", default="STOPS", items=[
+        ("STOPS", "Stops at points", "The film stops at every point, goes through all stages and then goes on"), ("PLAYS", "Keeps playing", "The stages change while the film goes on")])
+    hold: FloatProperty(name="Seconds for each stage", default=2, min=.3, soft_max=10, description="How long one stage lasts at a point, with the mask that uncovers it")
+    fly: BoolProperty(name="Fly out over the rooms", default=True, description="After the stages the camera rises out of its place and looks at the rooms from above, on black. Ceiling panels and the walls in the way lift off, the view turns slowly, and everything goes back to its place on the way in. These pictures have to be rendered")
+    long: FloatProperty(name="Seconds for the flight", default=10, min=4, soft_max=30, description="Longer is calmer, and more pictures to render")
+    turn: FloatProperty(name="Turn", default=60, min=-180, max=180, description="How far the view turns over the rooms, in degrees. Below 0: the other way round")
     footage: BoolProperty(name="Footage", default=True, description=STAGES[0][2])
     track: BoolProperty(name="Camera track", default=True, description=STAGES[1][2])
     cutout: BoolProperty(name="Cutout", default=True, description=STAGES[2][2])
@@ -81,8 +93,126 @@ def words(when, stages, first):
     return [tuple(q[:3]) for q in out]
 
 
+# ---- points at which the film stops
+def points(scene):
+    """The markers, in order, one for each picture."""
+    return sorted({m.frame for m in scene.timeline_markers if m.name.startswith(MARK) and scene.frame_start <= m.frame <= scene.frame_end})
+
+
+def shown(q, k):
+    """How much of picture k of the film is taken up by people that were cut out, roughly: 0 for nobody, 1 for a lot. Told by the size of the files, which are nearly empty when nobody is there."""
+    much, n = 0., k - q.start + 1
+    for o in film.cast(q):
+        if not o.get("liminal_person") or o.get("left_out") or o.get("empty"):
+            continue
+        l = person.layer_of(o)
+        p = os.path.join(q.folder, "cutout", "person" + (" %d" % (l + 1) if l else ""), "%04d.png" % n)
+        try:
+            with open(p, "rb") as t:
+                w, h = struct.unpack(">II", t.read(24)[16:24])
+            much += max(0, os.path.getsize(p) / (w * h) - .025) / .2
+        except (OSError, struct.error, ZeroDivisionError):
+            pass
+    return min(1., much)
+
+
+def good(scene, every=22.):
+    """Points that show something: somebody in the picture, a calm camera that looks along the rooms, spread over the film. At least one for each clip."""
+    from .camtrack import pose
+    f = scene.liminal_film
+    film.stow(f)
+    fps, out = scene.render.fps / scene.render.fps_base, []
+    dg = bpy.context.evaluated_depsgraph_get()
+    for q in film.reel(f):
+        a, b = max(q.start, scene.frame_start), min(q.start + q.length - 1, scene.frame_end)
+        if not q.camera or b - a < 2 * fps:
+            continue
+        n, edge, M = max(1, round((b - a + 1) / fps / every)), min(1.2 * fps, (b - a) / 5), q.place.matrix_world
+        for i in range(n):
+            x, y = a + (b - a) * i / n, a + (b - a) * (i + 1) / n
+            x, y = max(x, a + edge) + (.12 * (y - x) if i else 0), min(y, b - edge)
+            best, step = None, max(1, round(fps / 10))
+            for k in range(round(x), max(round(x), round(y)) + 1, step):
+                (p0, r0), (p1, r1) = pose(q.camera, k - 1), pose(q.camera, k + 1)
+                p0, p1, r0, r1 = Vector(p0), Vector(p1), Quaternion(r0), Quaternion(r1)
+                speed = (p1 - p0).length * fps / 2 + 1.5 * r0.rotation_difference(r1).angle * fps / 2
+                look = (M.to_3x3() @ (r1 @ Vector((0, 0, -1)))).normalized()
+                hit = scene.ray_cast(dg, M @ p1 + look * .3, look, distance=8)
+                d = 0 if f.only else shown(q, k)
+                v = -1.2 * min(speed, 3) - 1.6 * abs(look.z) + .22 * ((hit[1] - M @ p1).length if hit[0] else 8) + (1.5 + 2.5 * min(1, 2 * d) if d > .1 else 0)
+                if best is None or v > best[0]:
+                    best = v, k
+            out.append(best[1])
+    return out
+
+
+def place(scene, ks):
+    """New points in the timeline."""
+    have = points(scene)
+    for k in ks:
+        if k not in have:
+            scene.timeline_markers.new(MARK, frame=k)
+
+
+def at_stop(scene, k, stages):
+    """The stages of one point: nobody in the picture means nothing to cut out, and the lit rooms are the final picture already."""
+    q = next((q for q in reversed(film.reel(scene.liminal_film)) if q.camera and q.start <= k), None)
+    if q is None or scene.liminal_film.only or not shown(q, k):
+        return [s for s in stages if s not in ("cutout", "lit")]
+    return list(stages)
+
+
+def rows(first, last, stops, fps, hold, slow, fly):
+    """Every picture of the breakdown, and which stretches of the film are heard in it.
+    stops: (picture of the film, its stages, the last one being the final picture). fly: how many pictures the flight has, or 0"""
+    out, heard, at = [], [], first
+    still = max(1, round(.35 * fps))
+    for n, (k, stages) in enumerate(stops):
+        heard.append([len(out), at, k - at + 1])
+        out += [[j, "final"] for j in range(at, k + 1)]
+        at = k + 1
+        now = "final"
+        out += [[k, "final"]] * still
+        for i, s in enumerate(stages if len(stages) > 1 else ()):
+            N = max(4, round(hold * fps))
+            move = max(2, round(N * slow))
+            out += [[k, now, s, round((j + 1) / (move + 1), 4), "%d %d" % (n, i)] for j in range(move)]
+            out += [[k, s]] * (N - move if s != "final" else still)
+            now = s
+        if fly:
+            fade = max(2, round(.2 * fps))
+            for j in range(fly):
+                out.append([k, "final", "fly", j, round(min(1, (j + 1) / fade, (fly - j) / fade), 3)])
+            out += [[k, "final"]] * still
+    if at <= last:
+        heard.append([len(out), at, last - at + 1])
+        out += [[j, "final"] for j in range(at, last + 1)]
+    return out, heard
+
+
+def named(row, stops):
+    """What is written at the bottom, and from which picture to which. Nothing while the film plays."""
+    nice, out, there = {k: n for k, n, _ in STAGES}, [], {k: len(s) > 1 for k, s in stops}
+    nice["fly"] = "The rooms from above"
+    was = None
+    for i, q in enumerate(row):
+        s = q[1] if len(q) == 2 or q[2] != "fly" and q[3] < .5 else q[2]
+        t = nice[s] if len(q) > 2 or s != "final" else None
+        if t is None and i and was == nice["final"] and row[i - 1][0] == q[0]:
+            t = was
+        if t and out and was == t:
+            out[-1][2] = i + 2
+        elif t:
+            out.append([t, i + 1, i + 2])
+        was = t
+    return [tuple(q) for q in out]
+
+
 def folder(scene):
     return os.path.join(film.out_folder(scene), "vfx")
+
+
+AROUND = 60  # pictures before and after a point that are looked at to find what stays in place
 
 
 def plan(scene):
@@ -92,7 +222,12 @@ def plan(scene):
     stages, a, b = chosen(scene), scene.frame_start, scene.frame_end
     size = [round(r.resolution_x * r.resolution_percentage / 100), round(r.resolution_y * r.resolution_percentage / 100)]
     row = [(q.start, q.length) for q in film.reel(f) if q.camera]
-    when = over(row if p.each and len(row) > 1 else [(a, b - a + 1)], a, b, stages, r.fps / r.fps_base, p.pace, p.slow / 100)
+    stops = p.way == "STOPS"
+    fps = r.fps / r.fps_base
+    marks = [(k, at_stop(scene, k, stages)) for k in points(scene)] if stops else []
+    N = flight.length(p.long, fps) if p.fly else 0
+    line, heard = rows(a, b, marks, fps, p.hold, p.slow / 100, N) if stops else ([], [])
+    when = {} if stops else over(row if p.each and len(row) > 1 else [(a, b - a + 1)], a, b, stages, fps, p.pace, p.slow / 100)
     shots, cam = [], {}
     from .camtrack import pose
     from .volume import bags
@@ -112,11 +247,13 @@ def plan(scene):
             pass
         shots.append({"start": q.start, "place": [list(x) for x in q.place.matrix_world], "people": who, "cutout": os.path.join(q.folder, "cutout")})
         lens = next(c for g in bags(q.camera.data.animation_data.action) for c in g.fcurves if c.data_path == "lens")
-        for k in range(max(a, q.start), min(b, q.start + q.length - 1) + 1):
-            if stages[when[k][0]] != "final":
+        x, y = max(a, q.start), min(b, q.start + q.length - 1)
+        for k in sorted({j for k, _ in marks if x <= k <= y for j in range(max(q.start, k - AROUND), min(q.start + q.length - 1, k + AROUND) + 1)}) if stops else range(x, y + 1):
+            if stops or stages[when[k][0]] != "final":
                 at, turn = pose(q.camera, k)
                 cam[str(k)] = [*at, *turn, lens.evaluate(k) / 36]
-    return {"folder": folder(scene), "final": os.path.join(film.out_folder(scene), "pictures"), "size": size, "stages": stages, "shots": shots, "cam": cam, "when": when, "mask": p.mask, "glow": p.glow}
+    return {"folder": folder(scene), "final": os.path.join(film.out_folder(scene), "pictures"), "size": size, "stages": stages, "shots": shots, "cam": cam, "when": when, "mask": p.mask, "glow": p.glow,
+            "row": line, "heard": heard, "stops": marks, "fly": N}
 
 
 def stamp(scene, info):
@@ -268,38 +405,90 @@ def work(name):
     shutil.rmtree(os.path.join(D, "out"), ignore_errors=True)
     if film.moved(scene.liminal_film):
         film.bake(scene)
-    when, stages = info["when"], info["stages"]
-    seen = {s: [k for k, (a, b, _) in when.items() if stages[a] == s or b is not None and stages[b] == s] for s in stages}
-    yield from footage(scene, missing(scene, "footage", sorted({*seen.get("footage", ()), *seen.get("track", ())})))
-    someone = {q["start"] + int(k) - 1 for q in info["shots"] for _, rows in q["people"] for k in rows}
-    todo = [("gray", seen.get("gray", ())), ("body", [k for k in seen.get("gray", ()) if k in someone]), ("where", [k for k, q in when.items() if q[1] is not None]), ("lit", seen.get("lit", ())), ("final", range(scene.frame_start, scene.frame_end + 1) if scene.liminal_vfx.both else seen["final"])]
+    p, when, stages, stops = scene.liminal_vfx, info["when"], info["stages"], info["stops"]
+    if p.way == "STOPS":
+        seen = {s: [k for k, own in stops if s in own and len(own) > 1] for s in stages}
+        around = {k for q in seen.get("track", ()) for k in map(int, info["cam"]) if abs(k - q) <= AROUND}
+        where = [k for k, own in stops if len(own) > 1]
+        whole = range(scene.frame_start, scene.frame_end + 1)
+    else:
+        seen = {s: [k for k, (a, b, _) in when.items() if stages[a] == s or b is not None and stages[b] == s] for s in stages}
+        around, where, whole = seen.get("track", ()), [k for k, q in when.items() if q[1] is not None], range(scene.frame_start, scene.frame_end + 1) if p.both else seen["final"]
+    yield from footage(scene, missing(scene, "footage", sorted({*seen.get("footage", ()), *around})))
+    someone = {q["start"] + int(k) - 1 for q in info["shots"] for _, rows_ in q["people"] for k in rows_}
+    todo = [("gray", seen.get("gray", ())), ("body", [k for k in seen.get("gray", ()) if k in someone]), ("where", where), ("lit", seen.get("lit", ())), ("final", whole)]
     for kind, ks in todo:
         for a, b in spans(missing(scene, kind, ks)):
             yield {"render": kind, "from": a, "to": b, "text": {"gray": "Rendering the plain gray rooms", "body": "Rendering the people in gray", "where": "Measuring where everything is, for the mask", "lit": "Rendering the lit rooms", "final": "Rendering final pictures that are missing"}[kind]}
+            scene = bpy.data.scenes[name]
+    if info["fly"]:
+        for i, (k, _) in enumerate(stops):
+            yield from flown(name, k, "Flight %d of %d" % (i + 1, len(stops)))
             scene = bpy.data.scenes[name]
     with open(os.path.join(D, "plan.json"), "w", encoding="utf8") as t:
         json.dump(info, t)
     yield {"helper": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "passes.py"), os.path.join(D, "plan.json")], "folder": D}
     scene = bpy.data.scenes[name]
+    p, O = scene.liminal_vfx, os.path.join(D, "out")
+    names = sorted(n for n in os.listdir(O) if n.endswith(".png")) if info["row"] else film.numbered(scene, O)
+    heard = info["heard"] or None
     texts = []
-    if scene.liminal_vfx.labels:
+    if p.labels:
         nice = {k: n for k, n, _ in STAGES}
-        texts = [(nice[s], a, b) for s, a, b in words(when, stages, scene.frame_start)]
+        texts = named(info["row"], stops) if info["row"] else [(nice[s], a, b) for s, a, b in words(when, stages, scene.frame_start)]
     if scene.liminal_vhs.on and post.works():  # the tape look goes over everything but the names of the stages
-        for d in (os.path.join(D, "out"), *([os.path.join(film.out_folder(scene), "pictures")] if scene.liminal_vfx.both else [])):
-            out, job = post.tape(scene, d, film.numbered(scene, d))
+        F = os.path.join(film.out_folder(scene), "pictures")
+        for d, ns in ((O, names), *([(F, film.numbered(scene, F))] if p.both else [])):
+            out, job = post.tape(scene, d, ns)
             if job:
                 yield {"helper": post.helper(job), "folder": out}
                 scene = bpy.data.scenes[name]
-    out = film.join(scene, os.path.join(D, "out"), "vfx breakdown", texts)
+    out = film.join(scene, O, "vfx breakdown", texts, names=names, heard=heard)
     if scene.liminal_vfx.both:
         if not film.joined(scene):
             yield "Putting the film together"
             film.join(scene)
         yield "Putting the film and the breakdown together"
-        out = film.join(scene, None, "backrooms with vfx breakdown", (), [(os.path.join(D, "out"), texts)])
+        out = film.join(scene, None, "backrooms with vfx breakdown", (), [(O, texts, names, heard)])
     film.JOB_LAST["text"] = "VFX breakdown ready: " + out
     shutil.rmtree(os.path.join(D, "where"), ignore_errors=True)  # large, and only needed for the masks
+
+
+def flown(name, k, text):
+    """The pictures of the flight at one point. The film stands still, so every one of them is rendered as a single picture."""
+    scene = bpy.data.scenes[name]
+    p, fps = scene.liminal_vfx, scene.render.fps / scene.render.fps_base
+    N, d = flight.length(p.long, fps), os.path.join(folder(scene), "fly", "%04d" % k)
+    how = {"of": [N, round(p.turn, 2), flight.VERSION]}
+    if film.note(os.path.join(d, "made.json")) != how:
+        shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "made.json"), "w", encoding="utf8") as t:
+        json.dump(how, t)
+    need = [i for i in range(N) if not os.path.exists(os.path.join(d, "%04d.png" % i))]
+    if not need:
+        return
+    yield text + ": taking the rooms apart"
+    scene = bpy.data.scenes[name]
+    kept, fly, was = Kept(), None, scene.frame_current
+    part = os.path.join(d, "part.png")
+    try:
+        r = scene.render
+        kept.set(r, use_sequencer=False, use_compositing=scene.liminal_post.on, use_persistent_data=True, use_motion_blur=False, use_overwrite=True, use_placeholder=False, use_file_extension=True, filepath=part)
+        kept.set(scene.cycles, samples=scene.liminal_film.samples)
+        png(kept, r)
+        fly = flight.Flight(scene, active_volume(bpy.context), k, p.long, p.turn, kept)
+        T = time.time()
+        for n, i in enumerate(need):
+            fly.show(i)
+            left = (time.time() - T) / n * (len(need) - n) / 60 if n else 0
+            yield {"one": part, "text": "%s: picture %d of %d%s" % (text, i + 1, N, "" if n < 4 else ", about %d minutes" % math.ceil(left) if left > 1 else ", less than a minute")}
+            os.replace(part, os.path.join(d, "%04d.png" % i))
+    finally:
+        if fly:
+            fly.close()
+        kept.back()
+        scene.frame_set(was)
 
 
 def window():
@@ -336,8 +525,21 @@ def advance():
         if not bpy.app.background:
             bpy.app.timers.register(lambda: None if not RUN else (.5 if film.JOB else lost()), first_interval=1.)
         return None
-    scene, kept = bpy.data.scenes[RUN["scene"]], Kept()
-    RUN.update(busy=True, kept=kept)
+    scene = bpy.data.scenes[RUN["scene"]]
+    if "one" in q:  # a single picture, everything is set up already
+        film.JOB_LAST["text"] = q["text"]
+        if bpy.app.background:
+            bpy.ops.render.render(write_still=True, scene=scene.name)
+            return .01
+        RUN.update(busy=True, kept=None, quick=True)
+        h = bpy.app.handlers
+        h.render_complete.append(done)
+        h.render_cancel.append(cancelled)
+        film.open_render(bpy.context, still=True, again=RUN.get("open"))
+        RUN["open"] = True
+        return None
+    kept = Kept()
+    RUN.update(busy=True, kept=kept, quick=False, open=False)
     prepare(kept, scene, q["render"], q["from"], q["to"])
     film.JOB_LAST["text"] = "%s, %d pictures" % (q["text"], q["to"] - q["from"] + 1)
     if bpy.app.background:
@@ -385,8 +587,8 @@ def done(*_):
         if RUN.get("kept"):
             RUN["kept"].back()
         RUN["busy"] = False
-        again(.1)
-    bpy.app.timers.register(later, first_interval=1.)
+        again(.02 if RUN.get("quick") else .1)
+    bpy.app.timers.register(later, first_interval=.02 if RUN.get("quick") else 1.)
 
 
 def cancelled(*_):
@@ -409,7 +611,11 @@ def halt():
 def make(context):
     if RUN:
         raise RuntimeError("The VFX breakdown is already being made")
-    RUN.update(steps=work(context.scene.name), scene=context.scene.name)
+    flight.tidy()
+    s = context.scene
+    if s.liminal_vfx.way == "STOPS" and not points(s):
+        place(s, good(s))
+    RUN.update(steps=work(s.name), scene=s.name)
     if not bpy.app.background:
         return again(.1)
     while RUN:
@@ -420,8 +626,41 @@ def make(context):
                 RUN.clear()
 
 
+class LIMINAL_OT_point(Op, Operator):
+    """A point at which the film stops and shows how it was made"""
+    bl_idname, bl_label = "liminal.point", "Breakdown point"
+    bl_options = {"REGISTER", "UNDO"}
+    how: EnumProperty(items=[("ADD", "Stop here", "The film stops at the picture that is shown now. It is a marker in the timeline and can be dragged there"),
+                             ("GOOD", "Pick good ones", "Looks for calm pictures with somebody in them, spread over the film, and puts points there. Yours stay"),
+                             ("GO", "Show", "Goes to this picture"), ("REMOVE", "Remove", "The film no longer stops here"), ("CLEAR", "Remove all", "Takes all points away")], options={"SKIP_SAVE"})
+    frame: IntProperty(options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return not RUN and context.scene.liminal_film.camera is not None
+
+    @classmethod
+    def description(cls, context, p):
+        return next(i.description for i in p.bl_rna.properties["how"].enum_items if i.identifier == p.how)
+
+    def go(self, context):
+        s = context.scene
+        if self.how == "ADD":
+            k = s.frame_current
+            if not s.frame_start <= k <= s.frame_end:
+                raise RuntimeError("Go to a picture of the film first")
+            place(s, [k])
+        elif self.how == "GOOD":
+            place(s, good(s))
+        elif self.how == "GO":
+            s.frame_set(self.frame)
+        else:
+            for m in [m for m in s.timeline_markers if m.name.startswith(MARK) and (self.how == "CLEAR" or m.frame == self.frame)]:
+                s.timeline_markers.remove(m)
+
+
 class LIMINAL_OT_vfx(Op, Operator):
-    """Makes a video of how the film was made. It keeps playing while a mask moves slowly through the rooms and uncovers one stage after the other. Pictures of the finished film that are there already are used"""
+    """Makes a video of how the film was made. Pictures of the finished film that are there already are used"""
     bl_idname, bl_label = "liminal.vfx", "Render VFX breakdown"
 
     @classmethod
@@ -442,12 +681,32 @@ class LIMINAL_PT_vfx(Side, Panel):
     bl_label = "VFX breakdown"
     bl_options = {"DEFAULT_CLOSED"}
 
+    def stops(self, context, c):
+        s = context.scene
+        fps, ks = s.render.fps / s.render.fps_base, points(s)
+        for k in ks:
+            r = c.row(align=True)
+            o = r.operator("liminal.point", text="%d:%04.1f   picture %d" % (int((k - s.frame_start) / fps // 60), (k - s.frame_start) / fps % 60, k), depress=k == s.frame_current)
+            o.how, o.frame = "GO", k
+            o = r.operator("liminal.point", text="", icon="X")
+            o.how, o.frame = "REMOVE", k
+        if not ks:
+            c.label(text="No points yet. Without any, good ones are picked", icon="INFO")
+        r = c.row(align=True)
+        r.operator("liminal.point", text="Stop here", icon="ADD").how = "ADD"
+        r.operator("liminal.point", text="Pick good ones", icon="VIEWZOOM").how = "GOOD"
+        if len(ks) > 1:
+            r.operator("liminal.point", text="", icon="TRASH").how = "CLEAR"
+
     def draw(self, context):
         c, p = self.layout.column(), context.scene.liminal_vfx
         c.use_property_split = True
         if context.scene.liminal_film.camera is None:
             c.label(text="Import a clip first", icon="INFO")
             return
+        c.row().prop(p, "way", expand=True)
+        if p.way == "STOPS":
+            self.stops(context, c.box().column())
         k = c.column(heading="Stages")
         own = chosen(context.scene)
         for n, (q, name, _) in enumerate(STAGES[:-1]):
@@ -455,9 +714,21 @@ class LIMINAL_PT_vfx(Side, Panel):
             r.active = q in own or not getattr(p, q)
             r.prop(p, q)
         k.label(text="Final picture always comes last")
-        for q in ("mask", "pace", "slow", "glow", "labels", "both"):
+        stops = p.way == "STOPS"
+        for q in ("mask", "hold" if stops else "pace", "slow", "glow", "labels", "both"):
             c.prop(p, q)
-        if len(context.scene.liminal_film.shots) > 1:
+        if stops:
+            c.prop(p, "fly")
+            k = c.column()
+            k.active = p.fly
+            k.prop(p, "long")
+            k.prop(p, "turn")
+            s = context.scene
+            n, fps = len(points(s)), s.render.fps / s.render.fps_base
+            if n:
+                own = (len(own) * p.hold + .7 if len(own) > 1 else .35) + (p.long + .35 if p.fly else 0)
+                c.label(text="%d s longer than the film%s" % (n * own, ", %d pictures to render" % (n * flight.length(p.long, fps)) if p.fly else ""), icon="TIME")
+        elif len(context.scene.liminal_film.shots) > 1:
             c.prop(p, "each")
         r = c.row()
         r.scale_y = 1.5
@@ -466,7 +737,7 @@ class LIMINAL_PT_vfx(Side, Panel):
             c.label(text=film.JOB_LAST["text"], icon="TIME")
 
 
-CLASSES = (Vfx, LIMINAL_OT_vfx, LIMINAL_PT_vfx)
+CLASSES = (Vfx, LIMINAL_OT_point, LIMINAL_OT_vfx, LIMINAL_PT_vfx)
 
 
 def register():
