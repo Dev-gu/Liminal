@@ -41,6 +41,7 @@ All buttons are in the panel **Clip and video**.
 | Import CamTrack clip | Brings in the camera with its lens and frame rate |
 | Another spot | Looks for another place in the rooms where the walk fits |
 | Cut me out | Cuts out everybody in the clip, also when only a hand is in the picture |
+| Click a wrong piece away | Takes out a thing that was taken for a person. See below |
 | Make the sound | Hum of the lamps, air, echo and the sound of your clip |
 | Set brightness | Sets the exposure to the rooms you are in |
 | Render video | Renders and joins the pictures and the sound |
@@ -56,6 +57,21 @@ Settings worth knowing:
 - Every person has their own box with *Lit by the room*, *Brightness*, *Nearer or farther* and a button that hides them.
 
 Shadows need no setting. The add-on follows head, arms, hands, legs and feet of everybody and lets a body in the same pose throw the shadow, also where the picture cuts somebody off.
+
+### Click a wrong piece away
+
+Sometimes a photo on the wall or a piece of furniture is taken for a person.
+
+1. Go to a picture of the clip that shows it.
+2. Press **Click a wrong piece away** and click right on it. Right click or Esc stops without changing anything.
+3. Wait until the bar at the top of the panel is done. That can take a minute in a long clip.
+
+It goes away in the whole clip, with its shadow. You stay as you are, also where you pass in front of it, and nothing is cut out again. If slivers of it are left, click those too.
+
+- **Put back**, under the button, brings a piece back. Ctrl+Z does not.
+- Do not use Blender's own Delete key for this: the thing is often in the same object as you, and you would go with it.
+- If part of the video is rendered already, **Go on** renders only the pictures that changed.
+- Pressing *Cut me out* again with other settings makes a new cutout, and wrong pieces have to be clicked away again.
 
 ## Rooms from your walk
 
@@ -163,6 +179,7 @@ A video that shows how the film was made. The film keeps playing while a mask mo
 | This walk goes through a wall here | Press *Another spot*, move the shot, make the box larger, or switch on *Rooms from your walk* |
 | Somebody looks too near or too far away | Use *Nearer or farther* in their box |
 | Somebody in the background should not be there | Hide them with the button in their box |
+| A photo or furniture was cut out as a person | *Click a wrong piece away*, then click it |
 | Too dark or too bright | Press *Set brightness*, or use *Exposure* |
 | Blender was closed while people were cut out | That work goes on by itself. Pick the same clip again and it is taken over |
 | The render was stopped | Press *Go on*. Finished pictures are kept |

@@ -816,6 +816,47 @@ def cut(scene, after=None):
     begin("cutout", [os.path.join(HERE, "ai", "cutout.py"), ai_folder(), f.video, out, str(fps), f.sharp, "%.5f" % f.get("zoom", .75), "%.3f" % f.even, "%.3f" % f.crisp], out, done, (os.path.join(HERE, "ai", "cutout.py"), os.path.join(HERE, "ai", "pose.py"), f.video))
 
 
+def taken(f):
+    """What was clicked away in this clip, the newest last."""
+    d = os.path.join(bpy.path.abspath(f.folder), "cutout", "taken out")
+    if not f.folder or not os.path.isdir(d):
+        return []
+    when = lambda p: os.path.getmtime(p) if os.path.exists(p) else 0
+    made = when(os.path.join(os.path.dirname(d), "job.json"))  # what was taken out of an older cutout does not fit the new one
+    got = [note(p) for p in (os.path.join(d, k, "what.json") for k in sorted(os.listdir(d)) if k.isdigit()) if when(p) >= made]
+    return [w for w in got if w.get("id")]
+
+
+def take_out(scene, q, job):
+    """Takes one thing out of the finished cutout of clip q, or brings it back. The cutting out itself is not done again."""
+    out, name, uid = os.path.join(bpy.path.abspath(q.folder), "cutout"), scene.name, q.uid
+    aside = os.path.join(out, "taken out")
+    os.makedirs(aside, exist_ok=True)
+    with open(os.path.join(aside, "now.json"), "w", encoding="utf8") as t:
+        json.dump(job, t)
+    old = next((w for w in taken(q) if w["id"] == job["id"]), None)
+
+    def done():
+        s = bpy.data.scenes[name]
+        g = s.liminal_film
+        me = next((i for i, c in enumerate(reel(g)) if c.uid == uid), None)
+        if me is None:
+            return
+        n = note(os.path.join(aside, "progress.json")).get("pictures", 0)
+        seen = g.now
+        pick(g, me)
+        what = old or next(w for w in taken(g) if w["id"] == job["id"])
+        person.absent(out, what, cast(g), g.start, job["do"] == "back")
+        person.renew(out, cast(g))
+        again = outdated(s, g, out)
+        pick(g, seen)
+        s.frame_set(s.frame_current)
+        JOB_LAST["text"] = ("Taken out of %d pictures. Not right? Put it back below" if job["do"] == "take" else "Back in %d pictures") % n
+        if again:
+            JOB_LAST["text"] += ". Go on renders %d again" % again
+    begin("remove", [os.path.join(HERE, "ai", "remove.py"), ai_folder(), out, os.path.join(aside, "now.json")], aside, done)
+
+
 def outdated(scene, f, out):
     """Pictures of the video that show the cutout as it was before are put aside, so Go on renders those and no others again."""
     p = os.path.join(out, "clip.json")
@@ -1384,6 +1425,92 @@ class LIMINAL_OT_hide_person(Op, Operator):
         shown(context.scene)
 
 
+def free(cls, context):
+    if bpy.app.is_job_running("RENDER"):
+        cls.poll_message_set("Wait until the render is done, or stop it")
+        return False
+    return not JOB and any(q.camera and person.everyone(q.place)[0] for q in reel(context.scene.liminal_film))
+
+
+class LIMINAL_OT_take(Operator):
+    """Click a thing that was taken for a person, such as a photo on the wall. It goes away in the whole clip, with its shadow. You stay, and nothing is cut out again"""
+    bl_idname, bl_label = "liminal.take", "Click a wrong piece away"
+    bl_options = {"REGISTER"}
+    poll = classmethod(free)
+
+    def invoke(self, context, event):
+        if context.area is None or context.area.type != "VIEW_3D":
+            self.report({"ERROR"}, "Press this in the 3D view")
+            return {"CANCELLED"}
+        context.window.cursor_modal_set("EYEDROPPER")
+        context.workspace.status_text_set("Click the piece that shall go. Right click or Esc: never mind")
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
+            return {"PASS_THROUGH"}
+        if event.type in {"RIGHTMOUSE", "ESC"} or event.type == "LEFTMOUSE" and event.value == "PRESS":
+            context.window.cursor_modal_restore()
+            context.workspace.status_text_set(None)
+            if event.type != "LEFTMOUSE":
+                return {"CANCELLED"}
+            from bpy_extras import view3d_utils as u
+            reg, see = next((q for q in context.area.regions if q.type == "WINDOW"), context.region), context.space_data.region_3d
+            x, y = event.mouse_x - reg.x, event.mouse_y - reg.y
+            for r in (0, 5, 12, 22):  # thin things are hard to hit exactly
+                for i in range(8 if r else 1):
+                    xy = x + r * math.cos(i * math.pi / 4), y + r * math.sin(i * math.pi / 4)
+                    if self.away(context, u.region_2d_to_origin_3d(reg, see, xy), u.region_2d_to_vector_3d(reg, see, xy)):
+                        return {"FINISHED"}
+            self.report({"ERROR"}, "Nothing cut out there. Go to a picture that shows it, then click right on it")
+            return {"CANCELLED"}
+        return {"RUNNING_MODAL"}
+
+    def away(self, context, at, way):
+        s, best = context.scene, None
+        for q in reel(s.liminal_film):
+            if not q.camera or not q.start <= s.frame_current < q.start + max(1, q.length):
+                continue
+            for o in person.everyone(q.place)[0]:
+                p = None if o.hide_viewport else person.hit(o, at, way)
+                if p and (best is None or p[0] < best[0]):
+                    best = *p, q, o
+        if not best:
+            return False
+        _, x, y, q, o = best
+        feet = {}
+        from .volume import bags
+        for b in person.everyone(q.place)[0]:
+            c = next((c for g in bags(b.animation_data.action) for c in g.fcurves if c.data_path == '["feet"]'), None) if b.animation_data and b.animation_data.action else None
+            if c:
+                feet[str(person.layer_of(b))] = [round(c.evaluate(q.start + k), 4) for k in range(max(1, q.length))]
+        try:
+            take_out(s, q, {"do": "take", "id": str(int(time.time() * 1000)), "layer": person.layer_of(o), "k": s.frame_current - q.start + 1, "x": x, "y": y, "zoom": q.camera.data.lens / 36, "feet": feet})
+        except (RuntimeError, OSError) as e:
+            self.report({"ERROR"}, str(e))
+        return True
+
+
+class LIMINAL_OT_put_back(Operator):
+    """Brings this piece back into the cutout"""
+    bl_idname, bl_label = "liminal.put_back", "Put back"
+    bl_options = {"REGISTER"}
+    poll = classmethod(free)
+    clip: StringProperty()
+    id: StringProperty()
+
+    def execute(self, context):
+        q = next((q for q in reel(context.scene.liminal_film) if str(q.uid) == self.clip), None)
+        try:
+            if q:
+                take_out(context.scene, q, {"do": "back", "id": self.id})
+        except (RuntimeError, OSError) as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 class LIMINAL_OT_cut(HasClip, Operator):
     """Cuts whoever is in the clip out, without a green screen, even if it is only a hand, and puts them into the rooms as a 3D shape"""
     bl_idname, bl_label = "liminal.cut", "Cut me out"
@@ -1492,7 +1619,18 @@ class LIMINAL_PT_film(Side, Panel):
             for k in ("sharp", "crisp", "even"):
                 c.prop(f, k)
             c.operator("liminal.cut", icon="OUTLINER_OB_ARMATURE")
+        if not f.only and person.everyone(f.place)[0]:
+            r = c.row()
+            r.scale_y = 1.4
+            r.operator("liminal.take", icon="EYEDROPPER")
+            for w in taken(f):
+                r = c.row(align=True)
+                r.label(text="Taken out: pictures %d to %d" % (f.start + w["first"] - 1, f.start + w["last"] - 1), icon="TRASH")
+                r = r.operator("liminal.put_back", icon="LOOP_BACK")
+                r.clip, r.id = str(f.uid), w["id"]
         for o in person.everyone(f.place)[0] if not f.only else ():
+            if o.get("empty"):
+                continue
             k = c.box().column(align=True)
             r = k.row(align=True)
             r.prop(o, "name", text="", icon="OUTLINER_OB_ARMATURE")
@@ -1564,7 +1702,7 @@ class LIMINAL_PT_sound(Side, Panel):
         c.operator("liminal.sound", icon="SPEAKER")
 
 
-CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
+CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
 
 
 def register():

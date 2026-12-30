@@ -36,6 +36,8 @@ Endless back rooms inside a box you shape, with the same generator, materials an
 
 **Several people in one clip:** everybody is followed on their own and stands in the rooms as their own 3D stand-in, whole people with their feet on the floor. Each has their own sliders and a button that hides them. The light on them is evened out over the clip.
 
+**Click a wrong piece away:** a photo on the wall or furniture that was taken for a person goes away in the whole clip with one click, together with its shadow. *Put back* brings it back.
+
 **Flashlight:** adds the beam of a flashlight to the camera; the flashlight itself is never seen. *Up* lifts the beam into the picture and lowers it to the floor and can be keyed; *Pull up* and *Put down* key the movement from the picture shown now. Brightness, bright spot, the light around it, colour and how much of the beam shows in the air have sliders.
 
 **Clip to finished video:** pick the zip that the CamTrack AR app exports, or drag it from its folder straight into the 3D view. It does not need to be unzipped. Rooms, camera, cutout without a green screen, sound that comes from where the lamps hang and the video are made by themselves. Everything can also be done step by step. *Look through the clip's camera* shows the shot in the 3D view. If Blender is closed while people are being cut out, that work goes on; pick the same clip again and it is taken over. A render that was stopped goes on by itself after 3 seconds, unless *Go on if it is stopped* is off.

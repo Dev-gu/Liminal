@@ -158,7 +158,7 @@ def add(folder, scene, cam, name="Person"):
     lift(folder, info, cam)
     for n, layer in enumerate(info.get("layers") or [{"people": info["people"], "scale": info.get("scale")}]):
         if layer["people"]:
-            if n == 0:
+            if not out:
                 cam.parent["liminal_cast"] = []
                 eye = Eye(cam, *info["size"])
                 lay = leaning(folder, eye, ruler(folder, info.get("layers") or [layer], eye, info["frames"]), info["frames"])
@@ -236,6 +236,86 @@ def later(obs, d):
         for n in m.node_tree.nodes:
             if n.type == "TEX_IMAGE":
                 n.image_user.frame_start += d
+
+
+def layer_of(ob):
+    """Which layer of the cutout this shape shows, counted from 0."""
+    im = next((n.inputs["Image"].default_value for n in ob.modifiers["Person"].node_group.nodes if n.type == "IMAGE_TEXTURE"), None)
+    tail = os.path.basename(os.path.dirname(im.filepath.replace("\\", "/"))).rpartition(" ")[2] if im else ""
+    return int(tail) - 1 if tail.isdigit() else 0
+
+
+def hit(ob, at, way):
+    """Where in its picture a line through the scene meets this shape: how far along the line, x, y from the upper left. Or None."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    e = ob.evaluated_get(dg)
+    if not len(e.data.polygons):
+        return None
+    back_ = e.matrix_world.inverted()
+    o = back_ @ at
+    ok, p, _, _ = e.ray_cast(o, (back_ @ (at + way) - o).normalized())
+    if not ok or p.z > -.001:
+        return None
+    with open(os.path.join(bpy.path.abspath(ob["liminal_person"]), "clip.json")) as f:
+        w, h = json.load(f)["size"]
+    zoom = ob.parent.data.lens / 36
+    return (e.matrix_world @ p - at).length, .5 + p.x / -p.z * zoom, .5 - p.y / -p.z * zoom * w / h
+
+
+def renew(folder, obs):
+    """The pictures of the cutout changed on the disk: shows what is there now, also in the shadows."""
+    with open(os.path.join(folder, "clip.json")) as f:
+        info = json.load(f)
+    layers = info.get("layers") or [{"people": info["people"]}]
+    home = os.path.normcase(os.path.abspath(folder))
+    for im in bpy.data.images:
+        if im.source == "SEQUENCE" and os.path.normcase(os.path.abspath(bpy.path.abspath(im.filepath))).startswith(home + os.sep):
+            im.reload()
+    for o in obs:
+        if o.get("liminal_person"):
+            n = layer_of(o)
+            o["empty"] = n < len(layers) and not layers[n]["people"]
+            o.modifiers["Person"].node_group.update_tag()
+            o.update_tag()
+    for b in obs:
+        who = b.get("liminal_body")
+        if not who:
+            continue
+        n = layer_of(who)
+        if n >= len(layers):
+            continue
+        if "Limbs" in b.modifiers:
+            P = pose(folder, info, layers[n])
+            if P is not None:
+                V = np.empty(len(b.data.vertices) * 3, np.float32)
+                b.data.vertices.foreach_get("co", V)
+                V[-P.size:] = P.ravel()
+                b.data.vertices.foreach_set("co", V)
+                b.data.update()
+        b.update_tag()
+
+
+def absent(folder, what, obs, start, again):
+    """The guessed body below somebody, in the pictures where they were taken out: far below the floor. again: back to where it was."""
+    from .volume import bags
+    for b in obs:
+        if not b.get("liminal_body") or "Body" not in b.modifiers or not (b.animation_data and b.animation_data.action):
+            continue
+        gone, n, key = what["people"], layer_of(b["liminal_body"]), "was " + what["id"]
+        at = {start + r[0] - 1 for r in gone[n]} if n < len(gone) else set()
+        old = {int(k): v for k, v in b.get(key, {}).items()}
+        for c in (c for g in bags(b.animation_data.action) for c in g.fcurves if c.data_path == "delta_location" and c.array_index == 2):
+            for k in c.keyframe_points:
+                t = round(k.co.x)
+                if again and t - start in old:
+                    k.co.y = old[t - start]
+                elif not again and t in at:
+                    old[t - start], k.co.y = k.co.y, -60.
+            c.update()
+        if again:
+            b.pop(key, None)
+        elif old:
+            b[key] = {str(k): v for k, v in old.items()}
 
 
 def everyone(place):
