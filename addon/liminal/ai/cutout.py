@@ -49,6 +49,101 @@ def say(text, share, **more):
     print("%s %.1f %%" % (text, share * 100), flush=True)
 
 
+class Shelf:
+    """Keeps big pictures in a file instead of in memory. They are ordinary arrays all the same: Windows holds as many of them in memory as there is room for and never runs out.
+    The file is gone by itself as soon as this program ends, however it ends."""
+    BLOCK = 1 << 30
+
+    def __init__(self, folder):
+        from threading import RLock  # an array can be thrown away at any moment, also while the lock is held
+        self.folder, self.lock, self.free, self.at, self.block, self.blocks = folder, RLock(), {}, self.BLOCK, None, 0
+
+    def more(self):
+        import mmap
+        import shutil
+        import tempfile
+        if shutil.disk_usage(self.folder).free < self.BLOCK + 4e9:
+            return False
+        name = tempfile.mktemp(".tmp", "working ", self.folder)
+        try:
+            fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_TEMPORARY", 0))
+        except OSError:
+            return False
+        try:
+            if os.name != "nt":
+                os.unlink(name)
+                os.ftruncate(fd, self.BLOCK)
+            self.block = mmap.mmap(fd, self.BLOCK)
+        except (OSError, ValueError):
+            return False
+        finally:
+            os.close(fd)
+        self.at, self.blocks = 0, self.blocks + 1
+        return True
+
+    def put(self, a):
+        import weakref
+        n = (a.nbytes + 4095) // 4096 * 4096
+        if not a.nbytes or n > self.BLOCK:
+            return a
+        with self.lock:
+            old = self.free.setdefault(n, [])
+            if old:
+                block, at = old.pop()
+            else:
+                if self.at + n > self.BLOCK and not self.more():
+                    return a  # the disk is full: then in memory after all
+                block, at = self.block, self.at
+                self.at += n
+        flat = np.frombuffer(block, np.uint8, a.nbytes, at)
+        weakref.finalize(flat, old.append, (block, at)).atexit = False
+        b = flat.view(a.dtype).reshape(a.shape)
+        b[...] = a
+        return b
+
+
+SHELF = None
+
+
+def shelved(a):
+    """The same picture, on the shelf if there is one."""
+    return a if SHELF is None else SHELF.put(a)
+
+
+def memory():
+    """Bytes that are free: in memory, and all that programs may still ask for."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            q = (ctypes.c_uint64 * 8)()
+            q[0] = 64  # the size of the list, then in how full it is
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(q))
+            return int(q[2]), int(q[4])
+        n = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        return n, n
+    except (OSError, ValueError, AttributeError):
+        return 0, 0
+
+
+def shelf(much):
+    """Is the clip too big for the memory? much: bytes of all its pictures. All the outlines together need about one and a half times as much again."""
+    global SHELF
+    import shutil
+    for n in os.listdir(OUT):
+        if n.startswith("working ") and n.endswith(".tmp"):
+            try:
+                os.remove(os.path.join(OUT, n))
+            except OSError:
+                pass
+    free, most = memory()
+    if 2.5 * much < .5 * free:
+        return
+    disk = shutil.disk_usage(OUT).free
+    if 2.5 * much > disk - 5e9 and 2.5 * much > most - 1e10:
+        raise ValueError("Not enough room: this clip needs about %d GB free on the disk its folder is on, and there are %d. Make room, or choose a smaller Cutout detail" % (2.5 * much / 1e9 + 5, disk / 1e9))
+    SHELF = Shelf(OUT)
+
+
 def frames():
     c = cv2.VideoCapture(CLIP)
     fps = c.get(cv2.CAP_PROP_FPS) or 30
@@ -60,7 +155,9 @@ def frames():
         s = HEIGHT / f.shape[0]
         if s < 1:
             f = cv2.resize(f, (round(f.shape[1] * s / 8) * 8, HEIGHT), interpolation=cv2.INTER_AREA)
-        out.append(f)
+        if not out:
+            shelf(f.nbytes * max(1, c.get(cv2.CAP_PROP_FRAME_COUNT)))
+        out.append(shelved(f))
         if len(out) % 50 == 0:
             say("Reading the clip", min(.08, len(out) / max(1, c.get(cv2.CAP_PROP_FRAME_COUNT)) * .08))
     if not out:
@@ -250,7 +347,7 @@ def outlines(fr, found):
         with torch.inference_mode():
             y = m(**x, multimask_output=False)
         k = pr.post_process_masks(y.pred_masks.cpu(), x["original_sizes"].cpu())[0]
-        out[i] = [(s, q) for (s, _), q in zip(boxes, k.reshape(-1, *k.shape[-2:]).numpy() > 0) if q.mean() > .002]
+        out[i] = [(s, shelved(q)) for (s, _), q in zip(boxes, k.reshape(-1, *k.shape[-2:]).numpy() > 0) if q.mean() > .002]
         if n % 10 == 0:
             say("Telling people apart", .16 + .06 * n / len(found))
     del m
@@ -279,10 +376,17 @@ def follow(fr, seq, mask, net, base, share):
     """Soft edges for the pictures in seq, starting from the outline of the first."""
     from matanyone2.inference.inference_core import InferenceCore
     core = InferenceCore(net, cfg=net.cfg, device=DEV)
+    # above 960 lines it no longer fits on a graphics card with 12 GB, and then takes many times as long. The fine edge comes from the other model and the full picture anyway
+    h, w = fr[0].shape[:2]
+    roomy = DEV == "cuda" and torch.cuda.get_device_properties(0).total_memory > 2e10
+    z = 1 if h <= 960 or roomy else 960 / h
+    less = (round(w * z / 8) * 8, round(h * z / 8) * 8) if z < 1 else (w, h)
+    if z < 1:
+        mask = cv2.resize(mask.astype(np.uint8) * 255, less, interpolation=cv2.INTER_AREA) > 127
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
     mk = cv2.erode(cv2.dilate(mask.astype(np.uint8) * 255, k), k).astype(np.float32)
     mk = torch.from_numpy(mk).to(DEV)
-    img = lambda i: torch.from_numpy(rgb(fr[i])).permute(2, 0, 1).float().to(DEV) / 255
+    img = lambda i: torch.from_numpy(rgb(fr[i] if z == 1 else cv2.resize(fr[i], less, interpolation=cv2.INTER_AREA))).permute(2, 0, 1).float().to(DEV) / 255
     out = {}
     with torch.inference_mode(), torch.autocast(DEV, enabled=DEV == "cuda"):
         x = img(seq[0])
@@ -293,7 +397,8 @@ def follow(fr, seq, mask, net, base, share):
             if n:
                 p = core.step(img(i))
             a = core.output_prob_to_mask(p)
-            out[i] = (a.float().clamp(0, 1).cpu().numpy() * 255).round().astype(np.uint8)
+            a = a.float().clamp(0, 1).cpu().numpy()
+            out[i] = shelved(((a if z == 1 else np.clip(cv2.resize(a, (w, h), interpolation=cv2.INTER_CUBIC), 0, 1)) * 255).round().astype(np.uint8))
             if n % 10 == 0:
                 say("Cutting out", base + share * n / len(seq))
     return out
@@ -348,17 +453,7 @@ def tracker():
 def room():
     """How many bytes of the computer's memory to use for keeping things: a third of what was free at the start."""
     if not hasattr(room, "much"):
-        try:
-            if os.name == "nt":
-                import ctypes
-                q = (ctypes.c_uint64 * 8)()
-                q[0] = 64  # the size of the list, then in how full it is
-                ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(q))
-                room.much = int(q[2]) // 3
-            else:
-                room.much = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 3
-        except (OSError, ValueError, AttributeError):
-            room.much = 0
+        room.much = memory()[0] // 3
     return room.much
 
 
@@ -405,7 +500,7 @@ def trail(net, fr, start, mask, fps, busy, known, step):
                     lost = 0 if known(i, p[::4, ::4] > 127) else lost + 1
                 if gone > fps * .7 or lost * step > 1.5 * fps:  # a second and a half
                     break
-                out[i] = p
+                out[i] = shelved(p)
     seen = [i for i, p in out.items() if (p > 127).mean() >= .0005 and not busy(i, p)]
     a, b = (min(seen), max(seen)) if seen else (start, start)
     still = lambda i: i in out and (out[i] > 127).mean() > .00008 and not busy(i, out[i])
@@ -625,7 +720,7 @@ def spurs(fr, one, two, fps):
     def drop(k, off, body):
         h, w = two[k].shape
         m = cv2.GaussianBlur((cv2.dilate(off, ker(4)) & (1 - body)).astype(np.float32), (0, 0), 1)
-        return (two[k] * (1 - cv2.resize(m, (w, h)))).round().astype(np.uint8)
+        return shelved((two[k] * (1 - cv2.resize(m, (w, h)))).round().astype(np.uint8))
     for k in sorted(two):
         if k not in one:
             continue
@@ -719,7 +814,7 @@ def steady(two, fps, again=1):
         if (add > 60).sum() < 40:
             continue
         h, w = two[k].shape
-        done[k] = np.clip(two[k] + cv2.resize(add, (w, h)), 0, 255).round().astype(np.uint8)
+        done[k] = shelved(np.clip(two[k] + cv2.resize(add, (w, h)), 0, 255).round().astype(np.uint8))
     two.update(done)
     return sorted({*done, *(steady(two, fps, again - 1) if again and done else ())})  # what is whole now helps its neighbours
 
@@ -889,7 +984,7 @@ def missed(fr, people, fps):
                             shut = cv2.morphologyEx(np.pad(b, 20, mode="edge"), cv2.MORPH_CLOSE, ker(9))[20:-20, 20:-20]
                             shut = np.where(cv2.resize(SEEN[j], b.shape[::-1]) > 230, shut, b)
                             a = np.maximum(a, cv2.resize(np.where(shut > b.astype(int) + 40, shut, 0).astype(np.uint8), (w, h)))
-                    q[d][j] = a
+                    q[d][j] = shelved(a)
         else:
             people.append({"start": i, "mask": k > 0, "soft": got, "other": dict(got)})
         for j in got:
@@ -969,7 +1064,7 @@ def together(fr, one, two, other, ids, fps, base, share):
                     off[l == j] = 0
             if off.any():
                 b = b * (1 - wide(cv2.dilate(off, ker(6)) & (x < .5)))
-        return ((b - 13.) * (255 / 234)).round().clip(0, 255).astype(np.uint8)  # no faint haze round the hair
+        return shelved(((b - 13.) * (255 / 234)).round().clip(0, 255).astype(np.uint8))  # no faint haze round the hair
     ids = [k for k in ids if k in one and k in two]
     with ThreadPoolExecutor(8) as e:
         one.update(zip(ids, e.map(join, ids)))
@@ -1004,7 +1099,7 @@ def calm(fr, soft, fps):
     wide = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
 
     def look(k):
-        return cv2.GaussianBlur(cv2.resize(fr[k], size, interpolation=cv2.INTER_AREA).astype(np.float32), (0, 0), 1.5), cv2.resize(soft[k], size, interpolation=cv2.INTER_AREA)
+        return shelved(cv2.GaussianBlur(cv2.resize(fr[k], size, interpolation=cv2.INTER_AREA).astype(np.float32), (0, 0), 1.5)), cv2.resize(soft[k], size, interpolation=cv2.INTER_AREA)
 
     def one(n):
         k = ks[n]
@@ -1027,7 +1122,7 @@ def calm(fr, soft, fps):
             return None
         t = cv2.GaussianBlur((cv2.dilate(t, ker) * (many >= 5)).astype(np.float32), (0, 0), 1.5)
         t = cv2.resize(t, (W, H))
-        return np.clip(soft[k] * (1 - t) + cv2.resize(mid, (W, H)) * t, 0, 255).round().astype(np.uint8)
+        return shelved(np.clip(soft[k] * (1 - t) + cv2.resize(mid, (W, H)) * t, 0, 255).round().astype(np.uint8))
     with ThreadPoolExecutor(6) as e:
         seen = dict(zip(ks, e.map(look, ks)))
         soft.update({k: v for k, v in zip(ks, e.map(one, range(len(ks)))) if v is not None})
@@ -1868,22 +1963,20 @@ def mended(fr, people):
 
 def followed(fr, fps):
     """Everybody in the clip, followed by both models, and all their outlines together."""
-    people = everybody(fr, fps)
-    every = {}
-    for q in people:
-        for i, p in q["soft"].items():
-            every[i] = np.maximum(every[i], p) if i in every else p
+    people, every = saved("people", lambda: everybody(fr, fps)), {}
     if people:
         net, total, done = network(), sum(len(q["soft"]) + 1 for q in people), 0
-        for q in people:
-            a, b, i = min(q["soft"]), max(q["soft"]), q["start"]
-            q["other"], q["soft"] = q["soft"], {}
+
+        def second(q, done):
+            a, b, i, out = min(q["soft"]), max(q["soft"]), q["start"], {}
             for seq in (list(range(i, b + 1)), list(range(i, a - 1, -1))):
                 got = follow(fr, seq, q["mask"], net, .38 + .2 * done / total, .2 * len(seq) / total)
-                q["soft"].update({k: v for k, v in got.items() if k != i or k not in q["soft"]})
+                out.update({k: v for k, v in got.items() if k != i or k not in out})
                 done += len(seq)
-            for k, v in q["soft"].items():
-                every[k] = np.maximum(every[k], v) if k in every else v
+            return [{"start": i, "mask": q["mask"], "soft": out, "other": {}}]
+        for n, q in enumerate(people):
+            got, much = saved("second %d" % n, lambda: second(q, done))[0]["soft"], len(q["soft"]) + 1
+            q["other"], q["soft"], done = q["soft"], got, done + much
         del net
         torch.cuda.empty_cache()
         # SAM2Matting, which is under "other" here, holds on to people better: it decides who is who
@@ -1901,52 +1994,97 @@ def followed(fr, fps):
         for q in people:
             for d in ("soft", "other"):
                 for i, a in q[d].items():
-                    every[i] = np.maximum(every[i], a) if i in every else a
+                    every[i] = shelved(np.maximum(every[i], a)) if i in every else a
     return people, every
 
 
 def stamp():
     """What following people depends on: the clip, its size, and this very code. Sliders for light and sharpness are not among them."""
     import hashlib
+    if hasattr(stamp, "is_"):  # an update of the add-on while this runs does not change what is running
+        return stamp.is_
     with open(__file__, encoding="utf8") as f:
         code = f.read()
     q = os.stat(CLIP)
-    return hashlib.sha256(json.dumps([code[:code.index("def together(")], followed_code(code), q.st_size, int(q.st_mtime), HEIGHT, LOOK]).encode()).hexdigest()
+    stamp.is_ = hashlib.sha256(json.dumps([code[:code.index("def together(")], followed_code(code), q.st_size, int(q.st_mtime), HEIGHT, LOOK]).encode()).hexdigest()
+    return stamp.is_
 
 
 def followed_code(code):
     return "".join(code[code.index("def %s(" % n):][:6000].split("\n\n\n")[0] for n in ("apart_again", "pale", "alone", "mended", "followed"))
 
 
-def kept():
-    """The outlines from last time, if nothing they depend on has changed."""
+def unpacked(path):
+    """What packed has written, if nothing it depends on has changed: the outlines of everybody, and all of them together."""
     try:
-        z = np.load(os.path.join(OUT, "followed.npz"))
-        if str(z["stamp"]) != stamp():
-            return None
-        get = lambda n: cv2.imdecode(z[n], -1)
-        people, every = [], {int(n[2:]): get(n) for n in z.files if n.startswith("e ")}
-        SEEN.update({int(n[6:]): get(n) for n in z.files if n.startswith("third ")})
-        for k in range(int(z["people"])):
-            q = {"start": int(z["start %d" % k]), "mask": get("mask %d" % k) > 127, "soft": {}, "other": {}}
-            for n in z.files:
-                t = n.split(" ")
-                if t[0] in ("soft", "other") and int(t[1]) == k:
-                    q[t[0]][int(t[2])] = get(n)
-            people.append(q)
-        return people, every
-    except (OSError, KeyError, ValueError):
+        with np.load(path) as z:
+            if str(z["stamp"]) != stamp():
+                return None
+            names = [n for n in z.files if n.split(" ")[0] in ("e", "third", "soft", "other", "mask")]
+            with ThreadPoolExecutor(8) as e:
+                a, jobs = {}, []
+                for n in names:  # reading one after the other, unpacking at the same time
+                    jobs.append((n, e.submit(lambda q: shelved(cv2.imdecode(q, -1)), z[n])))
+                    if len(jobs) > 32:
+                        n, j = jobs.pop(0)
+                        a[n] = j.result()
+                a.update({n: j.result() for n, j in jobs})
+            people, every = [], {int(n[2:]): a[n] for n in names if n.startswith("e ")}
+            SEEN.update({int(n[6:]): a[n] for n in names if n.startswith("third ")})
+            for k in range(int(z["people"])):
+                q = {"start": int(z["start %d" % k]), "mask": a["mask %d" % k] > 127, "soft": {}, "other": {}}
+                for n in names:
+                    t = n.split(" ")
+                    if t[0] in ("soft", "other") and int(t[1]) == k:
+                        q[t[0]][int(t[2])] = a[n]
+                people.append(q)
+            return people, every
+    except Exception as e:  # half written, from another version, damaged: then it is done again
+        if not isinstance(e, FileNotFoundError):
+            print("Not taken over:", path, repr(e), flush=True)
         return None
 
 
-def keep(people, every):
+def packed(path, people, every=None):
+    """Writes outlines without any loss. If there is no room for them, it goes on without."""
     put = lambda m: cv2.imencode(".png", m, [cv2.IMWRITE_PNG_COMPRESSION, 3])[1]
-    z = {"stamp": stamp(), "people": len(people), **{"e %d" % i: put(m) for i, m in every.items()}, **{"third %d" % i: put(m) for i, m in SEEN.items()}}
+    todo = {**{"e %d" % i: m for i, m in (every or {}).items()}, **({"third %d" % i: m for i, m in SEEN.items()} if every is not None else {})}
+    z = {"stamp": stamp(), "people": len(people)}
     for k, q in enumerate(people):
-        z["start %d" % k], z["mask %d" % k] = q["start"], put(np.asarray(q["mask"]).astype(np.uint8) * 255)
+        z["start %d" % k], todo["mask %d" % k] = q["start"], np.asarray(q["mask"]).astype(np.uint8) * 255
         for t in ("soft", "other"):
-            z.update({"%s %d %d" % (t, k, i): put(m) for i, m in q[t].items()})
-    np.savez(os.path.join(OUT, "followed.npz"), **z)
+            todo.update({"%s %d %d" % (t, k, i): m for i, m in q.get(t, {}).items()})
+    with ThreadPoolExecutor(8) as e:
+        z.update(zip(todo, e.map(put, todo.values())))
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "wb") as f:
+            np.savez(f, **z)
+        os.replace(path + ".new", path)
+    except OSError as e:
+        print("Could not keep the outlines:", e, flush=True)
+
+
+def saved(name, make):
+    """One step of following people. It is written down when it is done, so whatever ends the work before the end, the next time goes on after it."""
+    path = os.path.join(OUT, "so far", name + ".npz")
+    got = unpacked(path)
+    if got:
+        return got[0]
+    people = make()
+    packed(path, people)
+    return people
+
+
+def kept():
+    """The outlines from last time, if nothing they depend on has changed."""
+    return unpacked(os.path.join(OUT, "followed.npz"))
+
+
+def keep(people, every):
+    import shutil
+    packed(os.path.join(OUT, "followed.npz"), people, every)
+    shutil.rmtree(os.path.join(OUT, "so far"), ignore_errors=True)
     return people, every
 
 
@@ -2046,6 +2184,7 @@ def framed(soft):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    stamp()
     say("Reading the clip", 0)
     fr, fps = frames()
     h, w = fr[0].shape[:2]
@@ -2086,7 +2225,7 @@ def main():
     for q in people:
         del q["other"]
     for i in SEEN:  # what was taken away by now is not to come back
-        every[i] = np.maximum.reduce([q["soft"][i] for q in people if i in q["soft"]] or [np.zeros((h, w), np.uint8)])
+        every[i] = shelved(np.maximum.reduce([q["soft"][i] for q in people if i in q["soft"]] or [np.zeros((h, w), np.uint8)]))
     people = [q for q in people if len(q["todo"]) >= max(2, FPS / 10)]  # an arm swings past in no time
     say("Following the light", .67)
     picks = sorted({c for q in people for c, _ in list(q["todo"].values())[len(q["todo"]) // 24::max(1, len(q["todo"]) // 12)]})

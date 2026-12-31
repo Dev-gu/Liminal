@@ -6,9 +6,10 @@ import cv2
 import numpy as np
 
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "liminal", "ai", "cutout.py"), encoding="utf8").read()
-want = ("face", "enter", "see_through", "between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
+want = ("shelved", "face", "enter", "see_through", "between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
 from concurrent.futures import ThreadPoolExecutor
 SEEN = {}
+SHELF = None
 say = lambda *a: None
 exec("\n".join(ast.get_source_segment(src, n) for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in want))
 is_face = face

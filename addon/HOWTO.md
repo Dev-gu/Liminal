@@ -251,7 +251,9 @@ The stages at a point, in this order:
 | Blender was closed while people were cut out | That work ends together with Blender, and its files are free. Open the film again and press *Cut me out* |
 | The render was stopped | Press *Go on*. Finished pictures are kept |
 | The picture is too soft or too dark in the corners | Change or switch off *Post-processing* |
-| Out of memory while cutting out | Close other programs and set *Cutout detail* to *Fast* |
+| The cutout was stopped | Press *Cut me out* again. It goes on after the last finished step of following you, it does not start from nothing |
+| "Not enough room" while cutting out | The big pictures lie in the clip's cutout folder while it works. Free the space it names, or set *Cutout detail* to *Good* |
+| The graphics card runs out of memory while cutting out | Close other programs that use it and set *Cutout detail* to *Fast* |
 
 ## Licences
 
