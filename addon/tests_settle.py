@@ -107,5 +107,33 @@ got = S.gaps(paint((120, 170, 225)), m)
 check("a gap between fingers is opened", wrong(got) < .15 * wrong(m), "%d dots wrong before, %d after" % (wrong(m), wrong(got)))
 check("open fingers stay as they are", (S.gaps(paint((120, 170, 225)), true) == true).all())
 check("between dark hair nothing is opened", (S.gaps(paint((20, 20, 24)), m) == m).all())
+# dark hair with single strands before an even wall with a rail on it: the cutout has made a block of the strands
+wall = np.full((720, 960, 3), (118, 126, 132), np.float32) + np.linspace(-8, 8, 960)[None, :, None]
+cv2.rectangle(wall, (0, 520), (960, 532), (40, 30, 70), -1)
+true, m = np.zeros((720, 960), np.uint8), np.zeros((720, 960), np.uint8)
+for q in (true, m):
+    cv2.ellipse(q, (480, 520), (190, 230), 0, 0, 360, 255, -1, cv2.LINE_AA)
+for x in range(-1, 2):
+    cv2.line(true, (480 + 6 * x, 300), (510 + 13 * x, 215), 255, 2, cv2.LINE_AA)
+cv2.fillPoly(m, [np.int32([(468, 300), (492, 300), (526, 215), (494, 215)])], 255, cv2.LINE_AA)
+t = true[..., None] / 255.
+f = np.clip(wall * (1 - t) + np.float32((24, 24, 28)) * t, 0, 255).astype(np.uint8)
+cv2.ellipse(f, (480, 600), (120, 150), 0, 0, 360, (120, 150, 205), -1)  # the face
+got, how, _ = S.strands(f, m)
+zone = np.s_[205:292, 440:600]
+off = lambda q: np.abs(q[zone].astype(float) - true[zone]).mean()
+check("a block of hair becomes single strands", off(got) < .35 * off(m), "%.0f away from the truth before, %.0f after" % (off(m), off(got)))
+check("a rail on the wall is no hair", got[515:537, :285].max() < 30 and got[515:537, 675:].max() < 30, "%d" % max(got[515:537, :285].max(), got[515:537, 675:].max()))
+check("the head stays whole", (got[340:640, 330:630][m[340:640, 330:630] == 255] > 250).mean() > .99)
+g = np.clip(wall, 0, 255).astype(np.uint8)  # a dark shirt with a face above it, a cable beside the shoulder
+shirt = np.zeros((720, 960), np.uint8)
+cv2.ellipse(shirt, (480, 700), (260, 260), 0, 0, 360, 255, -1, cv2.LINE_AA)
+g[shirt > 127] = (28, 24, 24)
+cv2.ellipse(shirt, (480, 330), (110, 140), 0, 0, 360, 255, -1, cv2.LINE_AA)
+cv2.ellipse(g, (480, 330), (110, 140), 0, 0, 360, (120, 150, 205), -1)
+cv2.line(g, (300, 505), (250, 430), (20, 20, 20), 4)
+check("a cable beside a dark shirt is no hair", (S.strands(g, shirt)[0] == shirt).all())
+f[:300] = np.random.default_rng(2).integers(0, 255, (300, 960, 3))
+check("before a busy wall nothing changes", (np.abs(S.strands(f, m)[0][:290].astype(int) - m[:290]) > 20).sum() == 0)
 print("done, %d bad" % bad)
 sys.exit(bad > 0)
