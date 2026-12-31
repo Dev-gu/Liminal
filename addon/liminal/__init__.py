@@ -25,6 +25,15 @@ def opened(*_):
             world.short(o.data)
 
 
+@persistent
+def closing(*_):
+    """Another file is opened, or a new one: work for the one that closes ends with it."""
+    vfx.halt()
+    exr.RUN.clear()
+    if film.JOB.get("bound"):
+        film.end_work()
+
+
 def found_again():
     """The pictures on walls and floors belong to the add-on. A file that was moved, or comes from another computer, no longer knows where they are."""
     own = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
@@ -39,10 +48,13 @@ def found_again():
 def register():
     for p in PARTS:
         p.register()
+    bpy.app.handlers.load_pre.append(closing)
     bpy.app.handlers.load_post.append(opened)
 
 
 def unregister():
+    if closing in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(closing)
     if opened in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(opened)
     for p in reversed(PARTS):

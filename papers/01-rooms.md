@@ -176,11 +176,7 @@ The generator answers with one file: a header in JSON (rooms, lamps, objects, na
 
 With *Rooms along my walk* the order is reversed: the path of the real camera comes first.
 
-1. **Turn it.** Most of the walk should run along the walls. For steps with length $`\ell_i`$ and direction $`\theta_i`$ the best angle for a lattice with four-fold symmetry is
-```math
-\theta^\ast = \tfrac14 \arg \sum_i \ell_i\, e^{4 i \theta_i}.
-```
-   Multiplying the angle by four makes 0°, 90°, 180° and 270° count as the same direction.
+1. **Turn it.** Most of the walk should run along the walls. For steps with length $`\ell_i`$ and direction $`\theta_i`$ the best angle for a lattice with four-fold symmetry is $`\theta^\ast = \tfrac14 \arg \sum_i \ell_i\, e^{4 \mathrm{i} \theta_i}`$. Multiplying the angle by four makes 0°, 90°, 180° and 270° count as the same direction.
 2. **Cut it into stretches.** The path is simplified in the manner of Douglas and Peucker [Douglas and Peucker 1973](#ref-dp) with a tolerance of 1.3 cells.
 3. **Give each stretch a room.** Stretches at least 4.5 cells long and less than 2.2 wide become corridors, the rest are joined into rooms. A margin of 0.72 cells is kept, and rooms get 1 to 4 more cells per side.
 4. **Protect the way.** No wall stands within 0.75 cells of it and nothing is placed within 0.45 m of it. The warp field is zero there.

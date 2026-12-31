@@ -2,7 +2,7 @@
 
 *Ten papers on everything inside the Blender add-on, with the mathematics.*
 
-You press one button and get a film of yourself walking through rooms that do not exist. These papers explain what happens in between. They are written from the code as it was in version 1.6.1, and each names the files it describes, so everything can be checked.
+You press one button and get a film of yourself walking through rooms that do not exist. These papers explain what happens in between. They are written from the code as it was in version 1.6.2, and each names the files it describes, so everything can be checked.
 
 They are technical notes in the style of research papers. Nobody has peer-reviewed them. Where a number was found by trying until it looked right, they say so. Where something does not work well, they say that too.
 

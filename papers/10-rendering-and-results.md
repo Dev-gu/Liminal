@@ -27,7 +27,7 @@ flowchart TD
   H --> V
 ```
 
-Networks run outside Blender, in a Python of their own. They report progress through a small file. Blender stays usable, and if the graphics card runs out of memory, only that program ends.
+Networks run outside Blender, in a Python of their own. They report progress through a small file. Blender stays usable, and if the graphics card runs out of memory, only that program ends. The other way round they are tied to Blender: Windows ends them with it, also after a crash, so none keeps working unseen.
 
 ## 2. The renderer
 

@@ -9,6 +9,7 @@
 - **OpenEXR for compositing in other programs.** *Keep OpenEXR files* keeps every picture with its true colors and no effects, as the picture only or with all layers: depth, normals, light, reflections, materials and Cryptomatte. The panel shows how much space it needs before you start. With these files you can also change or switch off effects later without rendering again.
 - **Cutout:** small loose bits floating beside somebody go away by themselves, and so does a photo or a guitar that is taken for a person for a blink. What sticks to somebody in a single picture goes, and what is missing in a single one comes back. Bits of the floor or the wall shut in between fingers, or between a hand and a face, are opened. *Calm the edges* does the same for finished cutouts.
 - **1.6.1:** dark hair in front of an even, lighter wall comes out as single strands instead of a smooth block, without the colour of the wall in it. Gaps between the fingers of a hand open down to their shaded end, and the fingers keep their width. In front of a patterned wall or a poster, loose hair is still cut short, and between very fast fingers a dark haze can stay for a picture or two.
+- **1.6.2:** closing Blender, or opening another file, now also ends the cutout and any other work in the background, and its folder can be deleted right away. Before, it worked on unseen and held on to its files. The X beside the progress bar stops such work at any time.
 - Breakdowns made with 1.5 are made again when you press the button.
 
 **New in 1.5:**

@@ -107,6 +107,68 @@ class Film(PropertyGroup):
     own: FloatProperty(name="Sound of the clip", default=1, min=0, soft_max=3, description="What the phone recorded, placed in the same rooms")
 
 
+LEASH = []
+
+
+def kernel():
+    import ctypes
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype, k.CreateJobObjectW.argtypes = w.HANDLE, (w.LPVOID, w.LPCWSTR)
+    k.SetInformationJobObject.argtypes = (w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD)
+    k.AssignProcessToJobObject.argtypes = (w.HANDLE, w.HANDLE)
+    k.TerminateJobObject.argtypes = (w.HANDLE, w.UINT)
+    k.CloseHandle.argtypes = (w.HANDLE,)
+    return k
+
+
+def leash(handle):
+    """Ties a helper, and whatever it starts itself, to this Blender: Windows ends them together, however Blender ends, also when it crashes
+    or is ended in the Task Manager. Else a cutout would work on unseen, hold on to its files and fill the graphics card."""
+    if sys.platform != "win32" or not handle:
+        return
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("times", ctypes.c_int64 * 2), ("flags", w.DWORD), ("sets", ctypes.c_size_t * 2), ("processes", w.DWORD), ("affinity", ctypes.c_size_t),
+                    ("classes", w.DWORD * 2), ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+    k, q = kernel(), Limits(flags=0x2000)  # everything in it ends when its last handle is closed, which Windows does with Blender
+    h = k.CreateJobObjectW(None, None)
+    if h and k.SetInformationJobObject(h, 9, ctypes.byref(q), ctypes.sizeof(q)) and k.AssignProcessToJobObject(h, int(handle)):
+        LEASH.append(h)
+        return
+    print("Liminal: a helper cannot be tied to Blender", ctypes.get_last_error())
+    if h:
+        k.CloseHandle(h)
+
+
+def untie(end=False):
+    """The helper is done, or with end it has to be, with everything it started."""
+    while LEASH:
+        h, k = LEASH.pop(), kernel()
+        if end:
+            k.TerminateJobObject(h, 1)
+        k.CloseHandle(h)
+
+
+def end_work(text=""):
+    """Ends the helper that is at work and waits until its files are free."""
+    p, log = JOB.get("proc"), JOB.get("log")
+    if p is not None and p.poll() is None:
+        p.terminate()
+        untie(True)
+        for _ in range(50):
+            if p.poll() is not None:
+                break
+            time.sleep(.1)
+    if log:
+        log.close()
+    if JOB:
+        JOB_LAST["text"] = text
+    JOB.clear()
+
+
 class Left:
     """A helper that an earlier Blender started and that is still at work."""
 
@@ -120,7 +182,7 @@ class Left:
             for f in (k.WaitForSingleObject, k.TerminateProcess):
                 f.argtypes = (wintypes.HANDLE, wintypes.DWORD)
             k.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
-            h = k.OpenProcess(0x101001, False, pid)  # wait for it, end it, ask its name
+            h = k.OpenProcess(0x101101, False, pid)  # wait for it, end it, tie it to this Blender, ask its name
             name, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
             # numbers are given out again: it must be Blender's Python
             if h and k.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(n)) and os.path.normcase(os.path.abspath(name.value)) == os.path.normcase(os.path.abspath(python())):
@@ -167,6 +229,7 @@ def begin(kind, args, folder, after, keep=(), older=False):
     p = log = None
     if keep and old.get("what") == what and (left.poll() is None or state.get("done")):
         p = left
+        leash(left.h)
     else:
         if left and left.poll() is None:  # it would only take the graphics card away
             left.terminate()
@@ -176,12 +239,13 @@ def begin(kind, args, folder, after, keep=(), older=False):
                 os.remove(q)
         log = open(os.path.join(folder, kind + ".log"), "w", encoding="utf8", errors="replace")
         p = subprocess.Popen([python(), "-I", *args], stdout=log, stderr=subprocess.STDOUT, creationflags=QUIET)
+        leash(getattr(p, "_handle", None))
         if keep:
             with open(jo, "w", encoding="utf8") as f:
                 json.dump({"pid": p.pid, "what": what}, f)
-    JOB.update(proc=p, progress=pr, after=after, text=state.get("text", "Starting") if p is left else "Starting", share=0., log=log, name=os.path.join(folder, kind + ".log"))
+    JOB.update(proc=p, bound=kind != "fetch", progress=pr, after=after, text=state.get("text", "Starting") if p is left else "Starting", share=0., log=log, name=os.path.join(folder, kind + ".log"))
     if not bpy.app.background:
-        bpy.app.timers.register(watch, first_interval=.5)
+        bpy.app.timers.register(watch, first_interval=.5, persistent=True)
 
 
 def watch():
@@ -203,6 +267,7 @@ def watch():
     after, err = JOB["after"], JOB.get("error") or ("The helper stopped, see " + JOB["name"] if ended else None)
     if JOB["log"]:
         JOB["log"].close()
+    untie()
     JOB.clear()
     JOB_LAST["text"] = err or ""
     if not err and after:
@@ -1670,6 +1735,22 @@ class LIMINAL_OT_expose(Op, Operator):
         exposure.expose(context.scene)
 
 
+class LIMINAL_OT_halt(Op, Operator):
+    """Stops the work that is running in the background and lets go of its files"""
+    bl_idname, bl_label = "liminal.halt", "Stop this work"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(JOB)
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(self, event)
+
+    def go(self, context):
+        end_work("Stopped")
+        vfx.halt()
+
+
 class LIMINAL_OT_look(Op, Operator):
     """Shows the shot through the camera of the clip, and selects that camera"""
     bl_idname, bl_label = "liminal.look", "Look through the clip's camera"
@@ -1708,7 +1789,9 @@ class LIMINAL_PT_film(Side, Panel):
         if not JOB and not f.clip:
             c.label(text="Or drag the CamTrack AR zip in here", icon="IMPORT")
         if JOB:
-            c.progress(factor=JOB.get("share", 0), text=JOB["text"])
+            r = c.row(align=True)
+            r.progress(factor=JOB.get("share", 0), text=JOB["text"])
+            r.operator("liminal.halt", text="", icon="X")
         elif JOB_LAST["text"]:
             c.label(text=JOB_LAST["text"], icon="INFO")
         if f.camera:
@@ -1842,7 +1925,7 @@ class LIMINAL_PT_sound(Side, Panel):
         c.operator("liminal.sound", icon="SPEAKER")
 
 
-CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
+CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
 
 
 def register():
@@ -1853,10 +1936,10 @@ def register():
 
 def unregister():
     unhook()
-    JOB.clear()  # Blender comes here when it closes, too: the helper works on and is taken over the next time
+    end_work()  # Blender comes here when it closes, too
     del bpy.types.Scene.liminal_film
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
 
 
-from . import exr, post  # noqa: E402 - they need this module itself
+from . import exr, post, vfx  # noqa: E402 - they need this module itself

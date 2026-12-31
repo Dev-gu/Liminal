@@ -212,7 +212,7 @@ The stages at a point, in this order:
 | Somebody in the background should not be there | Hide them with the button in their box |
 | A photo or furniture was cut out as a person | *Click a wrong piece away*, then click it |
 | Too dark or too bright | Press *Set brightness*, or use *Exposure* |
-| Blender was closed while people were cut out | That work goes on by itself. Pick the same clip again and it is taken over |
+| Blender was closed while people were cut out | That work ends together with Blender, and its files are free. Open the film again and press *Cut me out* |
 | The render was stopped | Press *Go on*. Finished pictures are kept |
 | The picture is too soft or too dark in the corners | Change or switch off *Post-processing* |
 | Out of memory while cutting out | Close other programs and set *Cutout detail* to *Fast* |
