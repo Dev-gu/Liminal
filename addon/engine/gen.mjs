@@ -74,6 +74,8 @@ const only = (t, cx, cy) => { if (!q.inside.around) return t; const X = (cx - PX
 const plans = new Map(), other = (fl, cx, cy) => { const k = fl + ',' + cx + ',' + cy; let p = plans.get(k); if (!p) plans.set(k, p = planOf(base, fl, cx, cy)); return p; };
 if (need) hook.bones = (o, bend) => { const { fl, cx, cy } = o, t = only(bones({ ...o, roomNo: R => roomNo(R, fl), want: (cls, R) => need[cls - 5].has(R.id + '@' + fl), above: (x, y, n) => { const X = cx * K + x / Q, Y = cy * K + y / Q; if (!inside(fl - n, Math.floor(X), Math.floor(Y))) return null; const P = other(fl - n, cx, cy), r = P.R[P.at(X, Y)]; return r && !r.type && !r.lv ? r : { H, fz: 0 }; } }), cx, cy), mat = t.mat, mark = t.mark; t.mat = Uint32Array.from(mat, (_, i) => i); const b = bend(t); b.mark = Int32Array.from(b.mat, i => mark[i]); b.mat = Uint32Array.from(b.mat, i => mat[i]); return b; };
 hook.deep = true; // lamps are real: a tray with tubes over a sheet of plastic
+// A lamp belongs to the chunk its middle is in, and may reach a quarter of its length into the next one, to the right or further back. Those are built after it, and open their ceiling for it too
+const lamps = new Map(); hook.over = (b, fl, cx, cy, own) => { lamps.set(at(fl, cx, cy), own); const all = [...own]; for (const [i, j] of [[-1, 0], [0, -1], [-1, -1]]) for (const h of lamps.get(at(fl, cx + i, cy + j)) || []) { const n = [h[0] + i * SIZE, h[1] + j * SIZE, h[2] + i * SIZE, h[3] + j * SIZE, h[4]]; if (n[2] > 1e-4 && n[3] > 1e-4) all.push(n); } return all; };
 hook.extra = (b, fl) => spawned.get(fl) || [];
 hook.fits = (R, fl, x, y) => inside(fl, x, y) && (R.type !== 'void' || inside(fl + R.below, x, y));
 const OUT = flatRoom(1, { type: 'void', out: true, H: 0 });
