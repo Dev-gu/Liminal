@@ -2,7 +2,7 @@
 
 From a clip filmed with a phone to a finished video of you in the Backrooms, with one button. Everything can also be done step by step, and every room can be changed by hand.
 
-**Contents:** [What you need](#what-you-need) · [Install](#install) · [First video](#your-first-video) · [Step by step](#step-by-step) · [Rooms from your walk](#rooms-from-your-walk) · [Several clips](#several-clips-in-one-film) · [Rooms and light](#rooms-objects-and-light) · [Breaking walls open](#breaking-walls-floors-and-ceilings-open) · [Moving the shot](#moving-the-shot) · [Flashlight](#flashlight) · [Sound](#sound) · [Post-processing](#post-processing) · [VHS effect](#vhs-effect) · [VFX breakdown](#vfx-breakdown) · [Filming tips](#filming-tips) · [When something goes wrong](#when-something-goes-wrong) · [Licences](#licences)
+**Contents:** [What you need](#what-you-need) · [Install](#install) · [First video](#your-first-video) · [Step by step](#step-by-step) · [Rooms from your walk](#rooms-from-your-walk) · [Several clips](#several-clips-in-one-film) · [Rooms and light](#rooms-objects-and-light) · [Breaking walls open](#breaking-walls-floors-and-ceilings-open) · [Moving the shot](#moving-the-shot) · [Flashlight](#flashlight) · [Sound](#sound) · [Post-processing](#post-processing) · [VHS effect](#vhs-effect) · [Clean video and OpenEXR](#clean-video-and-openexr) · [VFX breakdown](#vfx-breakdown) · [Filming tips](#filming-tips) · [When something goes wrong](#when-something-goes-wrong) · [Licences](#licences)
 
 ## What you need
 
@@ -155,15 +155,36 @@ Off at first. Tick the box in the head of the panel **VHS effect** and everythin
 - A tape has a thin dark line at the left edge and some flicker at the very bottom. *Clean side edges* takes the line away.
 - It works on Windows.
 
+## Clean video and OpenEXR
+
+**Effects are on** in the panel *Clip and video* is one button for everything together: post-processing and VHS. Press it and the video comes out absolutely clean, straight from the renderer. Press it again and all your settings are back. Videos and pictures without effects get their own names and their own folder (`pictures clean`), so neither ever replaces the other.
+
+**Keep OpenEXR files** is for compositing in other programs. Every picture is also kept in the folder `OpenEXR`, with the true colors and brightness from the renderer and no effects.
+
+- With these files you can switch effects off and on, or change them, without rendering again. Press *Make the video again from its pictures*.
+- **What is in them:** *Picture only*, or *All layers*: also depth, normals, light, reflections and materials on their own, and Cryptomatte, with which you can pick out every person and thing.
+- **File size:** *Full quality* loses nothing. *Small* loses a little that nobody sees.
+- The panel shows how much space the whole film will need and how much is free. If it does not fit, nothing is started. *All layers* is more than ten times as large as the picture alone.
+- The colors are linear with Rec.709 primaries. A small text file in the folder says how to set the other program so that it looks like the video.
+- A film that is rendered already has no OpenEXR files. Switch it on and press *Go on* to render them; your finished pictures stay until the new ones replace them.
+
 ## VFX breakdown
 
-A video that shows how the film was made. The film stops at points you pick, goes back to the footage and through every stage while a mask moves through the rooms: camera track, cutout, plain gray rooms, lit rooms, final picture. Then the camera flies out over the rooms, and the film goes on where it stopped.
+A video that shows how a shot was made. Wherever you put a point, the film stops on that very picture and this shot is taken apart: the camera leaves its place and shows the rooms of the shot from outside, ceiling and walls lift off and go back. Then it goes back to your footage and through every layer of the shot until the finished picture stands there again, and the film goes on.
+
+The stages at a point, in this order:
+
+1. The flight: the rooms this shot sees, on black, with the measured 3D body of the person standing where they stood and thin lines for the camera.
+2. Footage, camera track and cutout.
+3. Plain rooms, built up piece by piece: floor, walls, ceiling, things.
+4. Wireframe, materials without light, light and shadows, reflections, lit rooms. These are the real passes of the render.
+5. The measured shape of the person, the person with their shadow in the rooms, and the final picture.
 
 ![The flight over the rooms: ceiling and near walls are gone, thin lines show where the camera was](guide/flight.jpg)
 
 **Pick the points.** Go to a picture in the timeline and press **Stop here**. Every point is a marker called *Breakdown*: drag it in the timeline, click it in the list to go there, take it away with the X. **Pick good ones** looks for calm pictures with somebody in them. If there are no points when you start, this happens by itself. Add as many as you like, also after rendering: what is there already is used again.
 
-**The flight** (on). The camera rises out of its place and looks at the rooms from above, on black. Ceiling panels and the walls in the way lift off one after the other, the view turns slowly, and everything goes back to its place on the way in. **Seconds for the flight** and **Turn** change it. The stages need only one picture each, but the flight has to be rendered: ten seconds at 30 pictures a second are 300 pictures for each point. The panel says how many it will be. Switch **Fly out over the rooms** off if you only want the stages.
+**The flight** (on). The camera rises out of its place and looks at the rooms from above, on black. Ceiling panels and the walls in the way lift off one after the other, the view turns slowly, and everything goes back to its place on the way in. **Seconds for the flight** and **Turn** change it. The stages need only a few pictures each, but the flight has to be rendered: ten seconds at 30 pictures a second are 300 pictures for each point. The panel says how many it will be. Switch **Fly out over the rooms** off if you only want the stages.
 
 - Finished pictures of your film are used. Only what is missing is rendered, and the film itself is not changed.
 - The sound of the film stops and goes on together with the picture.

@@ -1,5 +1,6 @@
-"""The flight over the rooms in a VFX breakdown. The film stands still, the camera rises out of its place and looks at the rooms from above on black.
-Ceiling panels and the walls that are in the way lift off one after the other, the view turns slowly, and on the way back everything goes to its place again.
+"""The rooms of one picture taken apart, for a VFX breakdown. The film stands still, the camera rises out of its place and looks at the rooms from above on black.
+Only what the picture shows is there. When the camera is up, ceiling panels, the walls that are in the way and the objects lift off one after the other. The view turns slowly, and on the way back everything goes to its place again.
+The same pieces also build the rooms up from nothing, as the film camera sees them.
 All of it is done with copies that are gone afterwards. The rooms themselves are only hidden for as long as it takes."""
 import math
 import random
@@ -14,8 +15,9 @@ from . import volume
 CELL = 1.22  # two ceiling tiles
 WIDE = 24.  # metres round the camera that are shown at most
 LENS = 70.
-LIFT = .85  # seconds one panel needs
-VERSION = 2  # pictures made by another one are made again
+LIFT = 1.15  # seconds one panel needs
+QUICK = .85  # the same for those that make room for the camera
+VERSION = 3  # pictures made by another one are made again
 KINDS = {"FLOAT": ("value", 1, np.float32), "INT": ("value", 1, np.int32), "INT8": ("value", 1, np.int32), "BOOLEAN": ("value", 1, bool), "FLOAT_VECTOR": ("vector", 3, np.float32), "FLOAT2": ("vector", 2, np.float32), "FLOAT_COLOR": ("color", 4, np.float32), "BYTE_COLOR": ("color", 4, np.float32)}
 
 
@@ -123,7 +125,7 @@ def groups(keys):
 
 
 class Piece:
-    __slots__ = ("ob", "home", "mid", "kind", "face", "late", "tilt", "g", "last", "lights")
+    __slots__ = ("ob", "home", "mid", "kind", "face", "late", "tilt", "g", "last", "lights", "rise", "from_")
 
     def __init__(self, ob, mid, kind, face=None):
         self.ob, self.home, self.mid, self.kind, self.face, self.last, self.lights = ob, ob.matrix_world.copy(), Vector(mid), kind, face, None, ()
@@ -171,8 +173,8 @@ class Flight:
         self.scene, self.k, self.kept = scene, k, kept
         self.fps = scene.render.fps / scene.render.fps_base
         self.N = length(secs, self.fps)
-        self.made, self.meshes = [], []
-        self.pieces = []
+        self.made, self.meshes, self.mats = [], [], []
+        self.pieces, self.floor = [], []
         e = scene.view_settings.exposure
         self.shine = e, min(e, 2.2)  # a film in a dark corner is exposed for it, but from above one sees the bright rooms too
         kept.set(scene.view_settings, exposure=e)
@@ -181,6 +183,7 @@ class Flight:
             for m in scene.timeline_markers:  # with several clips, markers say which camera is used
                 if m.camera:
                     kept.set(m, camera=None)
+            kept.set(scene, camera=self.film)  # taking it from one marker made the camera of the next one the scene's
         except BaseException:
             self.close()
             raise
@@ -209,7 +212,7 @@ class Flight:
         s, p = self.scene, box.liminal
         s.frame_set(self.k)
         dg = bpy.context.evaluated_depsgraph_get()
-        film = s.camera
+        film = self.film = s.camera
         eye = film.matrix_world.translation.copy()
         rooms, floors = {r.index: r for r in p.rooms}, {f.level: f for f in p.floors}
         all_ = [o for o in volume.members(volume.root_of(box)) if not o.hide_render]
@@ -225,6 +228,8 @@ class Flight:
         lo = [max(min(q[0][i] for q in mine), eye[i] - WIDE) for i in (0, 1)]
         hi = [min(max(q[1][i] for q in mine), eye[i] + WIDE) for i in (0, 1)]
         self.ground = float(np.median([q[1].z for q in mine]))
+        a, b = self.seen(film, dg, {o.name for o in all_})
+        lo, hi = [max(p_, q_) for p_, q_ in zip(lo, a)], [min(p_, q_) for p_, q_ in zip(hi, b)]
         out = lambda x, y: not (lo[0] - .2 <= x <= hi[0] + .2 and lo[1] - .2 <= y <= hi[1] + .2)
         scraps, full = [], []
         panels, whole = {}, []  # panels: walls of each room
@@ -285,8 +290,10 @@ class Flight:
                 kind = "up"
             elif part in ("lamps", "tile", "tile frame") or o.get("lamp_model") and a.z > z0 + 1.2:
                 kind = "ceiling"
-            elif a.z < z0 + .25:
-                continue  # stands on the floor
+            elif a.z < z0 + .25:  # stands on the floor
+                if o.type != "MESH" or any(d.type == "LIGHT" for d in o.children_recursive) or part in ("floor", "in floor") or max(b.x - a.x, b.y - a.y) > 6:
+                    continue
+                kind = "thing"
             else:
                 r = rooms.get(o.get("room", -1))
                 face = min(walls, key=lambda w: self.away(w, mid), default=None)
@@ -294,16 +301,17 @@ class Flight:
                 kind = "ceiling" if b.z > top - .3 or face is None else "wall"
                 if face is not None and self.away(face, mid) > .8:
                     kind, face = "ceiling", None  # hangs free
-            c = self.copy(o)
+            c = self.whole(o, dg)
             self.kept.set(o, hide_render=True)
             if kind != "wall":
                 face = None
             self.pieces.append(Piece(c, mid, kind, face))
             for d in o.children_recursive:
                 if d.type == "MESH" and not d.hide_render:
-                    e = self.copy(d)
+                    e = self.whole(d, dg)
                     self.kept.set(d, hide_render=True)
                     self.pieces.append(Piece(e, mid, kind, face))
+        self.floor = [q for q in self.pieces if q.kind == "stay"]
         self.pieces = [q for q in self.pieces if q.kind != "stay"]
         self.dim = []  # light of rooms that go away goes with them
         for o in all_:
@@ -315,6 +323,35 @@ class Flight:
         self.route(film, eye, lo, hi, turn)
         self.times(eye)
         self.people(film, dg)
+
+    def whole(self, o, dg):
+        """A copy of something that stays in one piece, with the shape its modifiers give it."""
+        if o.type == "MESH" and any(m.show_render for m in o.modifiers):
+            return self.copy(o, bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg))
+        return self.copy(o)
+
+    def seen(self, film, dg, known):
+        """From where to where the rooms reach that this picture shows, seen from above."""
+        s, d, M = self.scene, film.data, film.matrix_world.normalized()
+        eye, z = M.translation, d.sensor_width / 2 / d.lens
+        ratio, got = s.render.resolution_y / s.render.resolution_x, [eye[:2]]
+        for i in range(36):
+            for j in range(27):
+                v = (M.to_3x3() @ Vector(((i + .5) / 18 - 1, ((j + .5) / 13.5 - 1) * ratio, -1 / z))).normalized()
+                p = eye + v * .05
+                for _ in range(8):  # through the people, the volume and whatever else is not a part of the rooms
+                    hit, q, _n, _i, o, _m = s.ray_cast(dg, p, v, distance=WIDE)
+                    if not hit:
+                        break
+                    if o.name in known and o.get("part_of") != "volume":
+                        got.append(q[:2])
+                        break
+                    p = q + v * .01
+        P = np.array(got)
+        a, b = np.quantile(P, .01, 0), np.quantile(P, .99, 0)
+        a, b = np.minimum(a, P[0]) - 1.2, np.maximum(b, P[0]) + 1.2
+        less = np.maximum(0, 8 - (b - a)) / 2  # never less than a small room
+        return (a - less).tolist(), (b + less).tolist()
 
     @staticmethod
     def join(scraps, full):
@@ -336,26 +373,36 @@ class Flight:
                 q.face = (*q.face[:4], True)
 
     def people(self, film, dg):
-        """Somebody who was filmed is a shape that is only right from where the camera was, and it ends where the picture ended. So the picture is drawn round it, with lines to the camera.
-        The bodies that are there to throw shadows sink into the floor."""
-        s, self.sink, near_ = self.scene, [], []
+        """Somebody who was filmed is a shape that is only right from where the camera was. So it fades as soon as the camera leaves, and the measured body in 3D, which otherwise only throws the shadow, stands there instead.
+        The frame of the picture is drawn round it, with lines to the camera."""
+        s, self.fade, near_ = self.scene, [], []
         row = [q for q in film_of(s) if q.camera == film]
         for q in row:
             for o in cast(q):
                 if o.hide_render or o.type != "MESH":
                     continue
                 me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+                c = self.copy(o, me)
+                self.kept.set(o, hide_render=True)
                 if o.get("liminal_person"):
                     v = np.empty(len(me.vertices) * 3, np.float32)
                     me.vertices.foreach_get("co", v)
                     d = -v.reshape(-1, 3)[:, 2]
-                    bpy.data.meshes.remove(me)
                     if (d > .05).sum() > 50:
                         near_.append(float(np.median(d[d > .05])))
+                    self.fade.append((c, self.thin(me), 1))
                 else:
-                    c = self.copy(o, me)
-                    self.kept.set(o, hide_render=True)
-                    self.sink.append((c, c.matrix_world.copy()))
+                    m = bpy.data.materials.new("Breakdown body")
+                    if not m.node_tree:
+                        m.use_nodes = True
+                    n = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+                    n.inputs["Base Color"].default_value, n.inputs["Roughness"].default_value = (.35, .52, .58, 1), .55
+                    me.materials.clear()
+                    me.materials.append(m)
+                    c.visible_camera = c.visible_glossy = True
+                    got = self.thin(me)
+                    bpy.data.materials.remove(m)
+                    self.fade.append((c, got, 0))
         cam, ratio = film.data, s.render.resolution_y / s.render.resolution_x
         z = min(near_) if near_ else 1.
         x = z * cam.sensor_width / 2 / cam.lens
@@ -373,7 +420,7 @@ class Flight:
         m.node_tree.links.new(e.outputs[0], o.inputs[0])
         me.materials.append(m)
         self.meshes.append(me)
-        self.lines, eye = [], M.translation
+        self.lines, eye = [], M.translation.copy()
         for a, b in [(eye, q) for q in ends] + list(zip(ends, ends[1:] + ends[:1])):
             q = bpy.data.objects.new("Breakdown line", me)
             q["liminal_flight"] = True
@@ -382,6 +429,24 @@ class Flight:
             s.collection.objects.link(q)
             self.made.append(q)
             self.lines.append((q, a.copy(), b - a))
+
+    def thin(self, me):
+        """The materials of a mesh, as copies that can fade away. Gives the values to turn."""
+        out = []
+        for i, m in enumerate(me.materials):
+            if m is None or not m.node_tree:
+                continue
+            m = me.materials[i] = m.copy()
+            m.name = "Breakdown fade"
+            self.mats.append(m)
+            N, L = m.node_tree.nodes, m.node_tree.links
+            for o in [o for o in N if o.type == "OUTPUT_MATERIAL" and o.inputs[0].is_linked]:
+                a, x = N.new("ShaderNodeMixShader"), N.new("ShaderNodeBsdfTransparent")
+                L.new(o.inputs[0].links[0].from_socket, a.inputs[1])
+                L.new(x.outputs[0], a.inputs[2])
+                L.new(a.outputs[0], o.inputs[0])
+                out.append(a.inputs[0])
+        return out
 
     @staticmethod
     def away(w, mid):
@@ -504,12 +569,15 @@ class Flight:
         dist = np.hypot(P[:, 0] - eye.x, P[:, 1] - eye.y)
         wave = min(1.7, T * .16)
         span = max(1e-6, dist.max())
-        wide = max(3, round(LIFT * fps))
-        kernel = np.ones(wide) / wide
+        up = float(t[np.argmax(self.w > .8)])  # the camera is out, now one sees it happen
+        r0 = max(1e-6, max((d for q, d in zip(self.pieces, dist) if q.kind != "up"), default=1))
         for q, d, p in zip(self.pieces, dist, P):
-            late = (max(0, d - 2.2) / span) ** .8 * wave + r.uniform(0, .12) * (d > 2.2)
-            if q.kind == "wall":
-                late += .75  # walls that face away go, and so do those that are seen almost edge-on, which would only be a thin line
+            wide = max(3, round((LIFT if q.kind != "up" else QUICK) * fps))
+            if q.kind == "up":  # what is not in the picture goes while the camera leaves
+                late = (max(0, d - 2.2) / span) ** .8 * wave + r.uniform(0, .12) * (d > 2.2)
+            else:
+                late = up + d / r0 * wave * .8 + r.uniform(0, .15) + {"wall": .35, "thing": .7}.get(q.kind, 0)
+            if q.kind == "wall":  # walls that face away go, and so do those that are seen almost edge-on, which would only be a thin line
                 look = C[:, :2] - p[:2]
                 look = look / np.maximum(np.linalg.norm(look, axis=1), 1e-6)[:, None]
                 on = ((look @ np.array(q.face[0][:2]) < .24) | q.face[4]) & (t >= late) & (t <= T - late)
@@ -518,12 +586,18 @@ class Flight:
             # never through a panel: what is next to the way of the camera has made room before it comes
             h = np.hypot(C[:, 0] - p[0], C[:, 1] - p[1])
             moved = np.linalg.norm(C - C[0], axis=1) > .12
+            if q.kind == "wall":
+                e = C[:, :2] - p[:2]
+                n, tall = np.array(q.face[0][:2]), C[:, 2] - p[2]
+                h = np.where((np.abs(e @ np.array([-n[1], n[0]])) < q.face[2] / 2 + .45) & (np.abs(tall) < 1.9), np.abs(e @ n) + 1.05, 9)  # only one it would go through or scrape along
             hit = np.flatnonzero((h < 1.5) & (np.abs(C[:, 2] - p[2]) < 1.9) & moved)
             if len(hit):
+                wide = max(3, round(QUICK * fps))
                 j = int(wide * 1.1)
                 for a in hit:
                     on[max(0, a - j):a + j + 1] = True
             on[:wide // 2 + 2] = on[-(wide // 2 + 2):] = False  # everything starts and ends in its place, without a jump
+            kernel = np.ones(wide) / wide
             g = np.convolve(np.concatenate([np.zeros(wide), on.astype(float), np.zeros(wide)]), kernel, "same")[wide:-wide]
             g[0] = g[-1] = 0
             q.g = soft(g).astype(np.float32)
@@ -545,6 +619,9 @@ class Flight:
             if g <= 0:
                 q.ob.matrix_world = q.home
                 continue
+            if q.kind == "thing":
+                q.ob.matrix_world = Matrix.Translation((0, 0, .6 * g)) @ q.home
+                continue
             small = max(.0005, 1 - float(soft((g - .4) / .6)))
             up = Matrix.Translation(q.mid + Vector((0, 0, (2.6 if q.kind != "wall" else 2.) * g)))
             q.ob.matrix_world = up @ Matrix.Rotation(q.tilt[1] * g, 4, q.tilt[0]) @ Matrix.Scale(small, 4) @ Matrix.Translation(-q.mid) @ q.home
@@ -552,9 +629,13 @@ class Flight:
         for o, e, driven, c in self.dim:
             if not driven:
                 o.data.energy = e * (1 - w)
-        down = float(soft((w - .01) / .1))
-        for o, M in self.sink:
-            o.matrix_world = Matrix.Translation((0, 0, -3.5 * down)) @ M
+        gone = float(soft((w - .002) / .05))
+        some = any(not k for _, _, k in self.fade)
+        for o, vs, person in self.fade:
+            g = gone if person else 1 - gone
+            for v in vs:
+                v.default_value = g if person and some or not person else 0.  # without a body the picture of the person stays
+            o.hide_render = person and some and g >= 1
         at = self.path[i][0].translation
         for o, a, v in self.lines:  # as thin from far as from near
             thick = max(1e-5, (at - a - v / 2).length * .0011 * float(soft(w / .12)) * 27 / self.path[i][1])
@@ -567,6 +648,29 @@ class Flight:
         self.cam.data.lens = lens
         if s.camera != self.cam:
             self.kept.set(s, camera=self.cam)
+
+    # ---- the rooms going together, seen by the film camera
+    def stack(self, n):
+        """When each piece comes, in n pictures: the floor, then the walls, the ceiling and what stands in the rooms, each of them from near to far."""
+        r = random.Random(self.k + 1)
+        eye = self.scene.camera.matrix_world.translation
+        for o in self.made:
+            if o.name.startswith("Breakdown line") or any(o == q[0] for q in self.fade):
+                o.hide_render = True
+        for q in self.pieces + self.floor:
+            d = min(1., math.hypot(q.mid.x - eye.x, q.mid.y - eye.y) / 12) ** .7
+            kind = "ceiling" if q.kind == "up" else q.kind
+            at, long, q.from_ = {"stay": (0, .22, -.8), "wall": (.2, .24, -1.4), "ceiling": (.44, .24, 1.2), "thing": (.62, .2, .9)}[kind]
+            a = at + long * d * .9 + r.uniform(0, .03)
+            t = (np.arange(n) + 1) / n
+            q.rise = soft((t - a) / .15).astype(np.float32) if n > 1 else np.ones(1, np.float32)
+            q.rise[-1] = 1
+
+    def put(self, i):
+        for q in self.pieces + self.floor:
+            g = float(q.rise[i])
+            q.ob.hide_render = g <= 0
+            q.ob.matrix_world = q.home if g >= 1 else Matrix.Translation(q.mid + Vector((0, 0, q.from_ * (1 - g)))) @ Matrix.Scale(max(.001, g), 4) @ Matrix.Translation(-q.mid) @ q.home
 
     def close(self):
         self.kept.back()
@@ -586,10 +690,13 @@ class Flight:
                 bpy.data.meshes.remove(m)
             except ReferenceError:
                 pass
+        for m in self.mats:
+            bpy.data.materials.remove(m)
+        self.mats = []
         if getattr(self, "glow", None):
             bpy.data.materials.remove(self.glow)
             self.glow = None
-        self.made, self.meshes, self.pieces = [], [], []
+        self.made, self.meshes, self.pieces, self.floor = [], [], [], []
 
 
 def tidy():

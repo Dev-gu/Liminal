@@ -13,7 +13,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty
 from bpy.types import Operator, Panel, PropertyGroup
 
-from . import film
+from . import exr, film
 from .ui import Op, Side
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vhs")
@@ -191,7 +191,7 @@ def fit(scene):
         return
     p, t = scene.liminal_post, scene.compositing_node_group
     ours = [n for n in t.nodes if n.type == "GROUP" and n.node_tree and n.node_tree.name == scene.get("liminal_look")] if t else []
-    if not p.on:
+    if not on(scene):
         if t is not None and t.get("liminal"):
             scene.compositing_node_group = None
             bpy.data.node_groups.remove(t)
@@ -233,7 +233,7 @@ def fit(scene):
 def sign(scene):
     """What the post-processing is set to, to notice that finished pictures were made with something else."""
     p = scene.liminal_post
-    return [0] if not p.on else [str(tuple(v) if hasattr(v, "__len__") and not isinstance(v, str) else v) for v in (getattr(p, k) for k in sorted(Post.__annotations__))]
+    return [0] if not on(scene) else [str(tuple(v) if hasattr(v, "__len__") and not isinstance(v, str) else v) for v in (getattr(p, k) for k in sorted(Post.__annotations__))]
 
 
 # ---- the tape look ----
@@ -271,6 +271,15 @@ def fields():
 Vhs = type("Vhs", (PropertyGroup,), {"__annotations__": fields(), "__doc__": "The settings of the tape look, with the names and limits of ntsc-rs"})
 
 
+def on(scene):
+    """The post-processing is wanted: switched on, and the one button for all effects as well."""
+    return scene.liminal_post.on and scene.liminal_film.effects
+
+
+def tape_on(scene):
+    return scene.liminal_vhs.on and scene.liminal_film.effects and works()
+
+
 def works():
     return sys.platform == "win32" and bool(SETTINGS) and os.path.exists(os.path.join(HERE, "NtscRs.ofx"))
 
@@ -281,7 +290,7 @@ def told(scene):
 
 
 def tape_sign(scene):
-    return json.loads(json.dumps(told(scene))) if scene.liminal_vhs.on and works() else None
+    return json.loads(json.dumps(told(scene))) if tape_on(scene) else None
 
 
 def tape(scene, d, names):
@@ -328,9 +337,9 @@ def beside(job, out, then):
 
 def with_tape(scene, then):
     """Before a film is put together: the tape copies of its pictures, beside Blender. Then goes on with then()."""
-    if not scene.liminal_vhs.on or not works():
+    if not tape_on(scene):
         return then()
-    d = os.path.join(film.out_folder(scene), "pictures")
+    d = film.pictures(scene)
     out, job = tape(scene, d, film.numbered(scene, d))
     if job is None:
         return then()
@@ -388,7 +397,7 @@ def writes(scene, *_):
 def ended(scene, *_):
     """After a render of one's own: a single picture is shown with the tape look, pictures of an animation get copies in a folder beside them."""
     scene = bpy.data.scenes.get(scene.name) if scene else None
-    if scene is None or not scene.liminal_vhs.on or not works():
+    if scene is None or not tape_on(scene):
         return
     own = os.path.normcase(os.path.abspath(film.out_folder(scene)))
     wrote = [q for q in WROTE if os.path.exists(q) and os.path.splitext(q)[1].lower() in (".png", ".jpg", ".jpeg", ".tif", ".tiff")]
@@ -419,6 +428,13 @@ def ended(scene, *_):
 
 
 # ---- panels ----
+def all_on(context, c):
+    f = context.scene.liminal_film
+    if not f.effects:
+        c.prop(f, "effects", toggle=True, text="All effects are off. Switch on", icon="SHADERFX")
+    return f.effects
+
+
 class LIMINAL_OT_tape(Op, Operator):
     """Shows the picture that was rendered last with the VHS effect, without rendering it again"""
     bl_idname, bl_label = "liminal.tape", "Show on the last render"
@@ -437,8 +453,8 @@ class LIMINAL_OT_tape_join(Op, Operator):
 
     def go(self, context):
         s = context.scene
-        d = os.path.join(film.out_folder(s), "pictures")
-        if len(film.numbered(s, d)) < s.frame_end - s.frame_start + 1:
+        have = {int(n[:4]) for n in film.numbered(s, film.pictures(s))} | exr.there(s)
+        if len(have) < s.frame_end - s.frame_start + 1:
             raise RuntimeError("Not all pictures are rendered yet. Press Render video or Go on")
         film.together(s)
 
@@ -467,7 +483,9 @@ class LIMINAL_PT_post(Side, Panel):
 
     def draw(self, context):
         p, c = context.scene.liminal_post, self.head()
-        c.active = p.on
+        every = all_on(context, c)
+        c = c.column()
+        c.active = p.on and every
         for on, ks in (("bloom", ("bloom_strength", "bloom_size", "bloom_saturation", "bloom_tint", "bloom_threshold", "bloom_smoothness", "bloom_clamp", "bloom_max", "bloom_quality")), ("tones", ("contrast", "highlights")), ("lens", ("distortion", "dispersion", "fill", "jitter")),
                        ("sharp", ("soften", "outline")), ("vignette", ("vignette_strength", "vignette_feather", "vignette_round", "vignette_scale", "vignette_offset", "vignette_angle"))):
             b = c.box().column()
@@ -495,8 +513,9 @@ class LIMINAL_PT_vhs(Side, Panel):
         c.operator("liminal.tape", icon="IMAGE_DATA")
         if context.scene.liminal_film.camera is not None:
             c.operator("liminal.tape_join", icon="FILE_MOVIE")
+        every = all_on(context, c)
         c = c.column()
-        c.active = v.on
+        c.active = v.on and every
         c.prop(v, "lines")
         c.prop(v, "clean")
         boxes = {"": c}

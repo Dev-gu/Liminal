@@ -84,5 +84,28 @@ lost = lambda: (S.alike(f, m).astype(int) - m < -100).sum()
 whole, S.LONGER = lost(), 1e9
 bitten, S.LONGER = lost(), 1.5
 check("a shadow in the colour of the wall is no bite", bitten > 15 and whole < .2 * bitten, "%d dots gone without the rule, %d with it" % (bitten, whole))
+# a lamp that sticks to somebody in one picture, and a piece that is missing in one
+rows = {j: {"a": {0: body(j)}} for j in range(1, 6)}
+true = body(3)
+cv2.circle(rows[3]["a"][0], (400 + 6 + 190, 300), 45, 255, -1)
+rows[3]["a"][0][500:540, 380:440] = 0
+got = S.alone(3, rows, 0, rows[3]["a"][0].copy())
+check("what only one picture has goes, what it lacks comes back", (np.abs(got.astype(int) - true) > 100).sum() < 250, "%d dots wrong before, %d after" % ((np.abs(rows[3]["a"][0].astype(int) - true) > 100).sum(), (np.abs(got.astype(int) - true) > 100).sum()))
+got = S.alone(2, rows, 0, rows[2]["a"][0].copy())
+check("the pictures beside it stay", (got == rows[2]["a"][0]).all())
+# two fingers on a dark mat, the cutout has shut the gap between them; the same drawn as dark hair stays as it is
+m, true = np.zeros((720, 960), np.uint8), np.zeros((720, 960), np.uint8)
+for q, x0 in ((m, 395), (true, 395)):
+    cv2.rectangle(q, (x0, 300), (x0 + 130, 500), 255, -1)
+    for x in (x0 + 25, x0 + 95):
+        cv2.line(q, (x, 330), (x, 180), 255, 46, cv2.LINE_AA)
+cv2.rectangle(m, (440, 240), (475, 300), 255, -1)
+noise = np.random.default_rng(1).normal(0, 5, (720, 960, 1))
+paint = lambda who: np.clip(np.where(true[..., None] > 127, np.float32(who), np.float32((42, 46, 50))) + noise, 0, 255).astype(np.uint8)
+wrong = lambda q: (np.abs(q.astype(int) - true) > 100).sum()
+got = S.gaps(paint((120, 170, 225)), m)
+check("a gap between fingers is opened", wrong(got) < .15 * wrong(m), "%d dots wrong before, %d after" % (wrong(m), wrong(got)))
+check("open fingers stay as they are", (S.gaps(paint((120, 170, 225)), true) == true).all())
+check("between dark hair nothing is opened", (S.gaps(paint((20, 20, 24)), m) == m).all())
 print("done, %d bad" % bad)
 sys.exit(bad > 0)

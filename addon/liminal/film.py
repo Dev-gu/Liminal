@@ -95,6 +95,7 @@ class Film(PropertyGroup):
     rate: EnumProperty(name="Pictures a second", items=[("CLIP", "Like the clip", "Every picture of the recording"), ("30", "30", "Half as many to render if the phone recorded 60"), ("24", "24", "Like cinema")], default="CLIP", description="Used when a clip is imported")
     along: BoolProperty(name="Rooms from your walk", default=False, update=lambda s, c: walked(s), description="Builds the rooms round the way you walked with the phone: halls where you went straight on, rooms where you turned or stood, and a wall where you put the phone down at one. The walk never goes through a wall. Everything about the rooms can still be changed")
     tall: EnumProperty(name="Video size", items=[("CLIP", "Like the clip", "The size of the recording"), ("1080", "1080 lines", "Same shape, 1080 lines"), ("720", "720 lines", "Same shape, 720 lines")], default="CLIP", description="Used when a clip is imported")
+    effects: BoolProperty(name="Effects", default=True, update=lambda s, c: post.fit(s.id_data), description="All effects together: post-processing and VHS. Switched off, the video is absolutely clean, straight from the renderer. Your settings stay as they are, and the pictures with and without effects lie in folders of their own")
     keep_on: BoolProperty(name="Go on if it is stopped", default=True, description="If the render window is closed or Escape is pressed by accident, the video goes on after 3 seconds. Switch this off first to really stop")
     samples: IntProperty(name="Render quality", default=64, min=8, soft_max=1024, description="Rays per pixel. 64 looks as clean as 128 and takes little more than half the time")
     sharp: EnumProperty(name="Cutout detail", items=[("720", "Fast", "720 lines"), ("960", "Good", "960 lines"), ("1440", "Best", "Up to 1440 lines, needs more memory")], default="960")
@@ -909,14 +910,19 @@ def outdated(scene, f, out, little=False):
         return 0  # this cutout was looked at already, the pictures are from after it
     f["outdated"], d, n = stamp, os.path.join(out_folder(scene), "pictures"), 0
     since = os.path.getmtime(p) if stamp else 0
+    have = exr.there(scene)
     for k in note(p).get("again") or ():
         p = os.path.join(d, "%04d.png" % (f.start + k - 1))
-        if k <= f.length and os.path.exists(p) and os.path.getmtime(p) > since:
+        file = exr.path(scene, f.start + k - 1)
+        if k <= f.length and os.path.exists(p) and os.path.getmtime(file if f.start + k - 1 in have else p) > since:
             continue  # was rendered with the new cutout already
         if k <= f.length and os.path.exists(p):
             os.makedirs(d + " before", exist_ok=True)
             os.replace(p, os.path.join(d + " before", os.path.basename(p)))
             n += 1
+        for a in (os.path.join(d + " clean", os.path.basename(p)), file):
+            if k <= f.length and os.path.exists(a) and os.path.getmtime(a) <= since:
+                os.remove(a)
         for q in ("body/%04d.png", "where/%04d.exr"):  # the breakdown makes those of the people again too
             p = os.path.join(out_folder(scene), "vfx", q % (f.start + k - 1))
             if k <= f.length and os.path.exists(p):
@@ -952,10 +958,24 @@ def out_folder(scene):
     return os.path.join(bpy.path.abspath((row[0].folder if row else "") or "//") or bpy.app.tempdir, "video")
 
 
+def pictures(scene):
+    """The finished pictures. The ones without effects lie in a folder of their own, so neither ever replaces the other."""
+    return os.path.join(out_folder(scene), "pictures" if scene.liminal_film.effects else "pictures clean")
+
+
+def finished_so_far(scene):
+    have = exr.there(scene)
+    return len(have if scene.liminal_exr.on else have | {int(n[:4]) for n in numbered(scene, pictures(scene))})
+
+
 def ready_frames(scene, fresh):
-    d = os.path.join(out_folder(scene), "pictures")
+    exr.back()
+    d = pictures(scene)
     os.makedirs(d, exist_ok=True)
-    if fresh:
+    if fresh and not scene.liminal_exr.on:
+        exr.retire(scene)
+        if os.path.exists(os.path.join(d, "developed.json")):
+            os.remove(os.path.join(d, "developed.json"))
         for n in os.listdir(d):
             if re.fullmatch(r"\d{4}\.png", n):
                 os.remove(os.path.join(d, n))
@@ -966,6 +986,8 @@ def ready_frames(scene, fresh):
     r.image_settings.file_format, r.image_settings.color_mode, r.image_settings.color_depth = "PNG", "RGB", "8"
     r.filepath = os.path.join(d, "")
     scene.cycles.samples = scene.liminal_film.samples
+    if scene.liminal_exr.on:
+        exr.ready(scene, fresh)
 
 
 def numbered(scene, d):
@@ -979,7 +1001,7 @@ def together(scene):
     def then():
         s = bpy.data.scenes[name]
         JOB_LAST["text"] = "Video ready: " + join(s)
-    post.with_tape(scene, then)
+    exr.develop(scene, lambda: post.with_tape(bpy.data.scenes[name], then))
 
 
 def join(scene, d=None, title="backrooms", texts=(), more=(), names=None, heard=None):
@@ -987,11 +1009,11 @@ def join(scene, d=None, title="backrooms", texts=(), more=(), names=None, heard=
     names: which pictures, when they are not numbered like the film. heard: (picture of the video from 0, picture of the film, how many) for each stretch with sound, silence in between.
     more: other (folder, texts, names, heard) that follow in the same video, each with the sound from the start."""
     parts = []
-    for d, words, names, heard in ((d or os.path.join(out_folder(scene), "pictures"), texts, names, heard), *((*q, None, None)[:4] for q in more)):
+    for d, words, names, heard in ((d or pictures(scene), texts, names, heard), *((*q, None, None)[:4] for q in more)):
         names = names or numbered(scene, d)
         if not names:
             raise RuntimeError("There are no pictures to put together")
-        if scene.liminal_vhs.on and post.works():
+        if post.tape_on(scene):
             d, job = post.tape(scene, d, names)
             if job:
                 post.run(job)
@@ -1051,7 +1073,7 @@ def join(scene, d=None, title="backrooms", texts=(), more=(), names=None, heard=
         f.format, f.codec = "MPEG4", "H264"
         f.constant_rate_factor = "PERC_LOSSLESS"
         f.audio_codec, f.audio_bitrate = "AAC", 256
-        out = os.path.join(out_folder(scene), "%s %s.mp4" % (title, time.strftime("%Y-%m-%d %H.%M")))
+        out = os.path.join(out_folder(scene), "%s%s %s.mp4" % (title, "" if scene.liminal_film.effects else " clean", time.strftime("%Y-%m-%d %H.%M")))
         r.filepath, r.use_file_extension, r.use_sequencer = out, False, True
         bpy.ops.render.render(animation=True, scene=s.name)
     finally:
@@ -1060,7 +1082,7 @@ def join(scene, d=None, title="backrooms", texts=(), more=(), names=None, heard=
         raise RuntimeError("Blender could not write the video")
     scene["liminal_result"] = out
     if title == "backrooms":
-        scene["liminal_joined"] = {"file": out, "from": scene.frame_start, "to": scene.frame_end, "tape": json.dumps(post.tape_sign(scene))}
+        scene["liminal_joined"] = {"file": out, "from": scene.frame_start, "to": scene.frame_end, "tape": json.dumps(post.tape_sign(scene)), "clean": not scene.liminal_film.effects}
     return out
 
 
@@ -1068,11 +1090,11 @@ def joined(scene):
     """The film was put together already, and nothing in it has changed since."""
     q = scene.get("liminal_joined") or {}
     p, a, b = (q.get(k) for k in ("file", "from", "to"))
-    if q.get("tape", "null") != json.dumps(post.tape_sign(scene)):
+    if q.get("tape", "null") != json.dumps(post.tape_sign(scene)) or bool(q.get("clean")) == scene.liminal_film.effects or exr.todo(scene):
         return False
     if not p or not os.path.exists(p) or (a, b) != (scene.frame_start, scene.frame_end):
         return False
-    d = os.path.join(out_folder(scene), "pictures")
+    d = pictures(scene)
     parts = [os.path.join(d, "%04d.png" % k) for k in range(a, b + 1)]
     parts += [bpy.path.abspath(q.sound.filepath) for q in (scene.sequence_editor.strips if scene.sequence_editor else []) if q.type == "SOUND" and not q.mute]
     return all(os.path.exists(q) for q in parts) and max(map(os.path.getmtime, parts)) < os.path.getmtime(p)
@@ -1099,8 +1121,7 @@ def stopped(scene, *_):
         s = bpy.data.scenes.get(name)
         if s is None:
             return None
-        d = os.path.join(out_folder(s), "pictures")
-        n = sum(os.path.exists(os.path.join(d, "%04d.png" % k)) for k in range(s.frame_start, s.frame_end + 1))
+        n = finished_so_far(s)
         JOB_LAST["text"] = "Stopped at %d of %d. Press Go on" % (n, s.frame_end - s.frame_start + 1)
         if s.liminal_film.keep_on and not bpy.app.background:
             shoot(bpy.context, False)
@@ -1113,6 +1134,7 @@ def unhook(*_):
     for l, f in ((h.render_complete, finished), (h.render_cancel, stopped)):
         if f in l:
             l.remove(f)
+    exr.back()
 
 
 def shoot(context, fresh=True):
@@ -1122,12 +1144,13 @@ def shoot(context, fresh=True):
     post.fit(s)
     if fresh and moved(s.liminal_film):
         bake(s)
+    unhook()
     ready_frames(s, fresh)
     if bpy.app.background:
         bpy.ops.render.render(animation=True)
+        exr.back()
         together(s)
         return s.get("liminal_result")
-    unhook()
     bpy.app.handlers.render_complete.append(finished)
     bpy.app.handlers.render_cancel.append(stopped)
     open_render(context)
@@ -1233,9 +1256,9 @@ class Pick(Op):
 
 
 def idle(cls):
-    if JOB:
-        cls.poll_message_set("Still at work: " + JOB["text"])
-    return not JOB
+    if JOB or exr.RUN:
+        cls.poll_message_set("Still at work: " + (JOB or JOB_LAST)["text"])
+    return not JOB and not exr.RUN
 
 
 class LIMINAL_OT_clip(Pick, Operator):
@@ -1666,7 +1689,7 @@ class LIMINAL_OT_render(Op, Operator):
 
     @classmethod
     def poll(cls, context):
-        return context.scene.camera is not None and not JOB
+        return context.scene.camera is not None and idle(cls)
 
     def go(self, context):
         shoot(context, not self.go_on)
@@ -1748,6 +1771,18 @@ class LIMINAL_PT_film(Side, Panel):
         c.prop(context.scene.view_settings, "exposure", text="Exposure")
         c.prop(f, "samples")
         c.prop(f, "keep_on")
+        s = context.scene
+        r = c.row()
+        r.scale_y = 1.3
+        r.use_property_split = False
+        r.prop(f, "effects", toggle=True, text="Effects are on" if f.effects else "Effects are off: clean video", icon="SHADERFX" if f.effects else "X")
+        exr.draw(c, s)
+        if f.camera:
+            n, all_ = finished_so_far(s), s.frame_end - s.frame_start + 1
+            if n:
+                c.label(text="%s: %d of %d" % ("Finished pictures" if f.effects or s.liminal_exr.on else "Finished clean pictures", n, all_), icon="CHECKMARK" if n >= all_ else "TIME")
+            if n >= all_:
+                c.operator("liminal.tape_join", icon="FILE_MOVIE")
         r = c.row(align=True)
         r.operator("liminal.render", icon="RENDER_ANIMATION")
         r.operator("liminal.render", text="Go on", icon="PLAY").go_on = True
@@ -1824,4 +1859,4 @@ def unregister():
         bpy.utils.unregister_class(c)
 
 
-from . import post  # noqa: E402 - it needs this module itself
+from . import exr, post  # noqa: E402 - they need this module itself

@@ -22,7 +22,9 @@ Endless back rooms inside a box you shape, with the same generator, materials an
 
 **Camera only:** no people, just the movement of the phone. The sound of the clip stays.
 
-**VFX breakdown:** a second video that shows the making of the first. The film stops at points you pick, goes through footage, camera track, cutout, gray rooms and lit rooms, then the camera flies out over the rooms while ceiling and walls lift off, and the film goes on. *Film and breakdown in one video* joins both.
+**Clean video and OpenEXR:** one button switches all effects off and on. OpenEXR files keep the true colors for compositing elsewhere, with all layers if you like.
+
+**VFX breakdown:** a second video that shows the making of the first. The film stops at points you pick and that shot is taken apart: the camera flies out over its rooms while ceiling and walls lift off, then it goes through footage, camera track, cutout, plain rooms built up piece by piece, wireframe, materials, light, reflections and the people, until the final picture is back and the film goes on. *Film and breakdown in one video* joins both.
 
 **Post-processing:** every render gets a light finish in Blender's compositor by itself: a soft glow round lamps, the bend and thin color edges of a lens, a little softness and dark corners. Each part has its switch and sliders, and one box turns it all off. Nodes you made in the compositor stay; this goes behind them.
 

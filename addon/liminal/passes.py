@@ -1,6 +1,6 @@
 """Puts the pictures of a VFX breakdown together. Runs outside of Blender, with Blender's own Python: numpy and OpenImageIO are all it needs.
-What reveals the next stage is a volume in the space of the rooms. It moves slowly through them, and every spot of the picture is asked where in the rooms it lies.
-So the edge runs round walls, things and people, and nothing slides flat over the picture."""
+What reveals the next stage is a front in the space of the rooms. It moves slowly, and every spot of the picture is asked where in the rooms it lies,
+so its edge bends over walls, things and people."""
 import functools
 import json
 import os
@@ -257,7 +257,9 @@ def cut_out(k):
 
 
 def bare(k):
-    """The rooms in plain gray, and the people in it as the shapes they are measured as."""
+    """The rooms in plain gray. While the film goes on, with the people in it as the shapes they are measured as."""
+    if PLAN.get("row"):
+        return over(fit(read(os.path.join(D, "gray", "%04d.png" % k))), k)
     im, p = fit(read(os.path.join(D, "gray", "%04d.png" % k))), os.path.join(D, "body", "%04d.png" % k)
     if os.path.exists(p):
         a = np.zeros((H, W, 1))
@@ -268,8 +270,28 @@ def bare(k):
     return im
 
 
+def over(im, k):
+    """With the people laid over it."""
+    for p in people(k):
+        im = im * (1 - p[..., 3:]) + p[..., :3] * p[..., 3:]
+    return im
+
+
+def measured(k):
+    """The people as shapes, in the lit rooms."""
+    im, p = fit(read(os.path.join(D, "lit", "%04d.png" % k))), os.path.join(D, "body", "%04d.png" % k)
+    if not os.path.exists(p):
+        return im
+    a = np.zeros((H, W, 1))
+    for q in people(k):
+        a = np.maximum(a, q[..., 3:])
+    return im * (1 - a) + fit(read(p)) * np.array([.8, 1.02, 1.1]) * a
+
+
 @functools.lru_cache(6)
 def stage(name, k):
+    if name == "shape":
+        return measured(k)
     if name == "gray":
         return bare(k)
     if name == "footage":
@@ -300,7 +322,9 @@ class Sweep:
     def __init__(self, n, ks):
         self.n, self.ks, self.had = n, ks, None
         how = PLAN["mask"]
-        self.how = ("THROUGH", "SIDE", "RISE", "AROUND", "THROUGH")[n % 5] if how == "MIX" else how
+        self.how = ("ACROSS", "SIDE", "RISE", "AROUND", "THROUGH")[n % 5] if how == "MIX" else how
+        if self.how == "ACROSS":
+            return
         some = [where(k) for k in ks[::max(1, len(ks) // 8)]]
         P = np.concatenate([p[~no][::97] for p, no in some])
         T = [np.array(shot(k)["place"]) for k in ks]
@@ -309,7 +333,7 @@ class Sweep:
         self.dir = np.array([look[0], look[1], 0]) if self.how == "THROUGH" else np.array([look[1], -look[0], 0]) if self.how == "SIDE" else np.array([0, 0, 1.])
         self.eye = T[0][:3, :3] @ cam(ks[0])[0] + T[0][:3, 3]
         self.mid = np.median(P, 0)
-        self.wave = {"RISE": .16, "SIDE": .3}.get(self.how, .3)
+        self.wave = .06
         f = np.sort(self.field(P[None])[0])
         lo, hi = f[0] - .6, f[-1] + .6
         u = np.linspace(0, 1, 200)
@@ -327,11 +351,42 @@ class Sweep:
             self.had = k, self.field(where(k)[0])
         return self.had[1]
 
+    def across(self, k):
+        """How far to the side every spot lies, in parts of its distance: the same all along an upright line on a wall straight ahead, a little different where something stands in front of it."""
+        if self.had is None or self.had[0] != k:
+            p, no = where(k)
+            o, R, z = cam(k)
+            T = np.array(shot(k)["place"])
+            v = ((p - T[:3, 3]) @ T[:3, :3] / (T[:3, :3] ** 2).sum(0) - o) @ R
+            x = np.broadcast_to(((np.arange(W) + .5) / W - .5) / z, (H, W))
+            far = np.where(no, 40., np.clip(-v[..., 2], .05, 40))
+            f = x * far / (far + .35)
+            self.had = k, f, x, .5 / z
+        return self.had[1:]
+
+    def line(self, a, b, k, t):
+        f, x, end = self.across(k)
+        t = t * t * (3 - 2 * t)
+        if self.n % 2:
+            f = -f
+        end *= 1.03
+        px = 2 * end / W
+        d = (-end + 2 * end * t - f) / px  # pixels behind the front
+        m = np.clip(d / (W / 480) + .5, 0, 1)[..., None]
+        out = a * (1 - m) + b * m
+        if PLAN["glow"] > 0:
+            s = W / 1920
+            g = (np.exp(-(d / (1.6 * s)) ** 2) * .9 + np.exp(-np.abs(d) / (16 * s)) * .16) * PLAN["glow"] * min(1, 12 * t, 12 * (1 - t))
+            out = 1 - (1 - out.clip(0, 1)) * (1 - (g[..., None] * np.array([.75, .95, 1.])).clip(0, 1))
+        return out
+
     def mix(self, a, b, k, t):
+        if self.how == "ACROSS":
+            return self.line(a, b, k, t)
         p, no = where(k)
         front = np.interp(t, self.u, self.at)
         d = front - self.deep(k)  # metres behind the front
-        soft = .05
+        soft = .12
         m = np.clip(d / soft + .5, 0, 1)
         m[no] = 1. if t > .97 else 0.
         out = a * (1 - m[..., None]) + b * m[..., None]
@@ -370,6 +425,11 @@ def still(i):
         if q[4] < 1:
             t = q[4] * q[4] * (3 - 2 * q[4])
             im = stage("final", q[0]) * (1 - t) + im * t
+    elif q[2] == "build":  # the people stay where they are, the rooms come round them
+        im = fit(read(os.path.join(D, "build", "%04d" % q[0], "%04d.png" % q[3])))
+        if q[4] < 1:
+            im = stage(q[1], q[0]) * (1 - q[4]) + im * q[4]
+        im = over(im, q[0])
     else:
         im = SWEEPS[q[4]].mix(stage(q[1], q[0]), stage(q[2], q[0]), q[0], q[3])
     write(p, im)
@@ -388,11 +448,12 @@ def stops():
         for k in [None, *ks]:
             todo = own[k] if k is not None else [i for j in own if j not in ks for i in own[j]]
             for i in todo:
-                if len(row[i]) == 5 and row[i][2] != "fly" and row[i][4] not in SWEEPS:
+                if len(row[i]) == 5 and row[i][2] not in ("fly", "build") and row[i][4] not in SWEEPS:
                     SWEEPS[row[i][4]] = Sweep(int(row[i][4].split()[1]), [k])
                     for s in row[i][1:3]:
                         stage(s, k)
-                    SWEEPS[row[i][4]].deep(k)
+                    S = SWEEPS[row[i][4]]
+                    S.across(k) if S.how == "ACROSS" else S.deep(k)
             for _ in ex.map(still, todo):
                 n += 1
                 if n % 10 == 0:

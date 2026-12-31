@@ -1,6 +1,16 @@
-# What is new in 1.5
+# What is new in 1.6
 
 **Update:** download `liminal-blender.zip` below and install it over the old version (Edit, Preferences, Get Extensions, arrow at the top right, Install from Disk). Then restart Blender. Your scenes stay as they are; press *Generate* to get the new surfaces.
+
+- **The VFX breakdown takes your shot apart.** Wherever you put a point, the film stops on that picture. First the camera leaves its place and shows only the rooms this shot sees, with the measured 3D body of the person standing in them. Ceiling and walls lift off and go back.
+- **Then every real layer of that shot**: footage, camera track, cutout, plain rooms built up piece by piece, wireframe, materials, light and shadows, reflections, the measured shape, the person with their shadow, final picture. Each one can be switched off.
+- **Clean changes between the layers.** A straight, thin line moves across, once from the left and once from the right. The torn bands and scraps are gone.
+- **One button for all effects.** *Effects are on* switches post-processing and VHS off and on together. Off gives you an absolutely clean video. Your settings stay, and clean pictures lie in a folder of their own.
+- **OpenEXR for compositing in other programs.** *Keep OpenEXR files* keeps every picture with its true colors and no effects, as the picture only or with all layers: depth, normals, light, reflections, materials and Cryptomatte. The panel shows how much space it needs before you start. With these files you can also change or switch off effects later without rendering again.
+- **Cutout:** small loose bits floating beside somebody go away by themselves, and so does a photo or a guitar that is taken for a person for a blink. What sticks to somebody in a single picture goes, and what is missing in a single one comes back. Bits of the floor or the wall shut in between fingers, or between a hand and a face, are opened. *Calm the edges* does the same for finished cutouts.
+- Breakdowns made with 1.5 are made again when you press the button.
+
+**New in 1.5:**
 
 - **A new VFX breakdown.** Pick the points where the film stops: a click adds one, another takes it away, and in the timeline you can drag them. At each point the picture goes back to the footage and through every stage, then the film goes on. Sound stops and starts with it.
 - **A flight over your rooms** in the breakdown, on by default. The camera rises out of its place, ceiling panels and the walls in the way lift off one after the other, the view turns slowly over black, and everything goes back together on the way in.

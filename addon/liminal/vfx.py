@@ -1,6 +1,7 @@
-"""The VFX breakdown: a video that shows how the film was made. Footage, camera track, cutout, plain gray rooms, lit rooms, final picture.
-The film stops at points that are markers in the timeline, goes through its stages while a volume moves through the rooms and uncovers them, flies out over the rooms, and goes on.
-Or it keeps playing meanwhile, as it did at first. The normal film is never touched by this."""
+"""The VFX breakdown: a video that shows how the film was made.
+The film stops at points that are markers in the timeline. The rooms of that very picture come apart and go together again while the camera looks at them from above.
+Then the picture is built from nothing: footage, camera track, cutout, plain rooms piece by piece, wireframe, materials, light, reflections, everything together, final picture. Then the film goes on.
+Or it keeps playing meanwhile, as it did at first, with fewer stages. The normal film is never touched by this."""
 import json
 import math
 import os
@@ -13,11 +14,17 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, Po
 from bpy.types import Operator, Panel, PropertyGroup
 from mathutils import Quaternion, Vector
 
-from . import film, flight, person, post, volume
+from . import exr, film, flight, person, post, volume
 from .ui import Op, Side, active_volume
 
 STAGES = (("footage", "Footage", "The clip as it was filmed"), ("track", "Camera track", "The floor and the points the camera movement is measured from"), ("cutout", "Cutout", "Only the people, cut out"),
-          ("gray", "Plain gray rooms", "The bare shapes of the rooms and the people"), ("lit", "Lit rooms", "The rooms with their materials and lamps, without people"), ("final", "Final picture", "The finished film"))
+          ("gray", "Plain rooms", "The bare shapes of the rooms. At a point they are built up piece by piece: floor, walls, ceiling, objects"), ("wire", "Wireframe", "The edges of everything the rooms are made of"),
+          ("color", "Materials", "Only the colors and textures, without any light"), ("light", "Light and shadows", "Only what the lamps do, on white"), ("shine", "Reflections", "Only what shines and mirrors"),
+          ("lit", "Lit rooms", "The rooms with their materials and lamps, without people"), ("shape", "Measured shape", "The people as shapes in the room, as they get their light and throw their shadows"),
+          ("raw", "People and shadows", "The people in the lit rooms, before glow, lens and grain"), ("final", "Final picture", "The finished film"))
+STOPPED = ("wire", "color", "light", "shine", "shape", "raw")  # only where the film stands still: each of them would have to be rendered for every picture
+ALONE = ("cutout", "shape", "raw")  # nothing to show in a picture without people
+DEVELOPED = ("color", "light", "shine", "lit")  # made from one render with all its passes
 RUN = {}
 MARK = "Breakdown"  # what the points are called in the timeline
 
@@ -25,22 +32,30 @@ MARK = "Breakdown"  # what the points are called in the timeline
 class Vfx(PropertyGroup):
     way: EnumProperty(name="The film", default="STOPS", items=[
         ("STOPS", "Stops at points", "The film stops at every point, goes through all stages and then goes on"), ("PLAYS", "Keeps playing", "The stages change while the film goes on")])
-    hold: FloatProperty(name="Seconds for each stage", default=2, min=.3, soft_max=10, description="How long one stage lasts at a point, with the mask that uncovers it")
-    fly: BoolProperty(name="Fly out over the rooms", default=True, description="After the stages the camera rises out of its place and looks at the rooms from above, on black. Ceiling panels and the walls in the way lift off, the view turns slowly, and everything goes back to its place on the way in. These pictures have to be rendered")
-    long: FloatProperty(name="Seconds for the flight", default=10, min=4, soft_max=30, description="Longer is calmer, and more pictures to render")
+    hold: FloatProperty(name="Seconds for each stage", default=2.4, min=.3, soft_max=10, description="How long one stage lasts at a point, with the mask that uncovers it")
+    fly: BoolProperty(name="Take the rooms apart", default=True, description="First the camera rises out of its place and looks at the rooms of this picture from above, on black. Ceiling panels, the walls in the way and the objects lift off, the view turns slowly, and everything goes back to its place on the way in. These pictures have to be rendered")
+    build: FloatProperty(name="Seconds to build the rooms", default=4, min=1, soft_max=10, description="How long it takes until the plain rooms stand, piece by piece, as the film camera sees them. Quick to render")
+    long: FloatProperty(name="Seconds for the flight", default=12, min=4, soft_max=30, description="Longer is calmer, and more pictures to render")
     turn: FloatProperty(name="Turn", default=60, min=-180, max=180, description="How far the view turns over the rooms, in degrees. Below 0: the other way round")
     footage: BoolProperty(name="Footage", default=True, description=STAGES[0][2])
     track: BoolProperty(name="Camera track", default=True, description=STAGES[1][2])
     cutout: BoolProperty(name="Cutout", default=True, description=STAGES[2][2])
-    gray: BoolProperty(name="Plain gray rooms", default=True, description=STAGES[3][2])
-    lit: BoolProperty(name="Lit rooms", default=True, description=STAGES[4][2])
-    mask: EnumProperty(name="Mask moves", default="THROUGH", items=[
+    gray: BoolProperty(name="Plain rooms", default=True, description=STAGES[3][2])
+    wire: BoolProperty(name="Wireframe", default=True, description=STAGES[4][2])
+    color: BoolProperty(name="Materials", default=True, description=STAGES[5][2])
+    light: BoolProperty(name="Light and shadows", default=True, description=STAGES[6][2])
+    shine: BoolProperty(name="Reflections", default=True, description=STAGES[7][2])
+    lit: BoolProperty(name="Lit rooms", default=True, description=STAGES[8][2])
+    shape: BoolProperty(name="Measured shape", default=True, description=STAGES[9][2])
+    raw: BoolProperty(name="People and shadows", default=True, description=STAGES[10][2])
+    mask: EnumProperty(name="Mask moves", default="ACROSS", items=[
+        ("ACROSS", "Across the picture", "A clean line of light that crosses the picture and bends a little over what is in the rooms. Once from the left, once from the right"),
         ("THROUGH", "Through the rooms", "From the camera deeper and deeper into the rooms"), ("SIDE", "From side to side", "Across the rooms, from the left to the right"),
         ("RISE", "From floor to ceiling", "Rises like water"), ("AROUND", "Out from the middle", "A ball that grows in the middle of the scene"), ("MIX", "Each time another way", "")])
     pace: FloatProperty(name="Seconds for each stage", default=3, min=.5, soft_max=10, description="How long one stage lasts, with the mask that uncovers the next one. In a short clip it gets less, so that the final picture has time")
     each: BoolProperty(name="Every clip goes through the stages", default=True, description="With several clips in the film each of them starts with its footage and becomes the final picture. Off: once, over the whole film")
-    slow: FloatProperty(name="Of that the mask moves", default=75, min=10, max=100, subtype="PERCENTAGE", description="More: the mask moves slower and the stages stand still for less long")
-    glow: FloatProperty(name="Bright edge", default=.7, min=0, max=2, description="How bright the edge of the mask is. 0: none")
+    slow: FloatProperty(name="Of that the mask moves", default=45, min=10, max=100, subtype="PERCENTAGE", description="More: the mask moves slower and the stages stand still for less long")
+    glow: FloatProperty(name="Bright edge", default=.5, min=0, max=2, description="How bright the edge of the mask is. 0: none")
     both: BoolProperty(name="Film and breakdown in one video", default=False, description="Also makes one video that shows the whole finished film first and the breakdown right after it. Pictures of the film that are missing are rendered. The two videos by themselves are made too")
     labels: BoolProperty(name="Names of the stages", default=True, description="Writes at the bottom which stage is shown")
 
@@ -49,8 +64,10 @@ def chosen(scene):
     f, p = scene.liminal_film, scene.liminal_vfx
     out = [k for k, _, _ in STAGES[:-1] if getattr(p, k)]
     someone = not f.only and any(film.cast(q) for q in film.reel(f))
-    if not someone:  # nobody to cut out, and the lit rooms are the final picture already
-        out = [k for k in out if k not in ("cutout", "lit")]
+    if p.way != "STOPS":
+        out = [k for k in out if k not in STOPPED and (someone or k != "lit")]  # without people the lit rooms are the final picture already
+    if not someone:
+        out = [k for k in out if k not in ALONE]
     return out + ["final"]
 
 
@@ -155,16 +172,17 @@ def place(scene, ks):
 
 
 def at_stop(scene, k, stages):
-    """The stages of one point: nobody in the picture means nothing to cut out, and the lit rooms are the final picture already."""
+    """The stages of one point: nobody in the picture means nothing to cut out."""
     q = next((q for q in reversed(film.reel(scene.liminal_film)) if q.camera and q.start <= k), None)
     if q is None or scene.liminal_film.only or not shown(q, k):
-        return [s for s in stages if s not in ("cutout", "lit")]
+        return [s for s in stages if s not in ALONE]
     return list(stages)
 
 
-def rows(first, last, stops, fps, hold, slow, fly):
+def rows(first, last, stops, fps, hold, slow, fly, build=0):
     """Every picture of the breakdown, and which stretches of the film are heard in it.
-    stops: (picture of the film, its stages, the last one being the final picture). fly: how many pictures the flight has, or 0"""
+    stops: (picture of the film, its stages, the last one being the final picture). fly: how many pictures the flight has, or 0. build: the same for the plain rooms being built up.
+    A row is (picture, stage), (picture, from, to, how far, which change) or (picture, from, "fly" or "build", which one, how much of it over what was there)"""
     out, heard, at = [], [], first
     still = max(1, round(.35 * fps))
     for n, (k, stages) in enumerate(stops):
@@ -173,17 +191,22 @@ def rows(first, last, stops, fps, hold, slow, fly):
         at = k + 1
         now = "final"
         out += [[k, "final"]] * still
-        for i, s in enumerate(stages if len(stages) > 1 else ()):
-            N = max(4, round(hold * fps))
-            move = max(2, round(N * slow))
-            out += [[k, now, s, round((j + 1) / (move + 1), 4), "%d %d" % (n, i)] for j in range(move)]
-            out += [[k, s]] * (N - move if s != "final" else still)
-            now = s
+        fade = max(2, round(.2 * fps))
         if fly:
-            fade = max(2, round(.2 * fps))
             for j in range(fly):
                 out.append([k, "final", "fly", j, round(min(1, (j + 1) / fade, (fly - j) / fade), 3)])
             out += [[k, "final"]] * still
+        for i, s in enumerate(stages if len(stages) > 1 else ()):
+            N = max(4, round(hold * fps))
+            move = max(2, round(N * slow))
+            if s == "gray" and build:
+                out += [[k, now, "build", j, round(min(1, (j + 1) / (2 * fade)), 3)] for j in range(build)]
+                out += [[k, s]] * (N - move)
+                now = s
+                continue
+            out += [[k, now, s, round((j + 1) / (move + 1), 4), "%d %d" % (n, i)] for j in range(move)]
+            out += [[k, s]] * (N - move if s != "final" else still)
+            now = s
     if at <= last:
         heard.append([len(out), at, last - at + 1])
         out += [[j, "final"] for j in range(at, last + 1)]
@@ -193,10 +216,10 @@ def rows(first, last, stops, fps, hold, slow, fly):
 def named(row, stops):
     """What is written at the bottom, and from which picture to which. Nothing while the film plays."""
     nice, out, there = {k: n for k, n, _ in STAGES}, [], {k: len(s) > 1 for k, s in stops}
-    nice["fly"] = "The rooms from above"
+    nice["fly"], nice["build"] = "The rooms of this shot, taken apart", nice["gray"]
     was = None
     for i, q in enumerate(row):
-        s = q[1] if len(q) == 2 or q[2] != "fly" and q[3] < .5 else q[2]
+        s = q[1] if len(q) == 2 or q[2] not in ("fly", "build") and q[3] < .5 else q[2]
         t = nice[s] if len(q) > 2 or s != "final" else None
         if t is None and i and was == nice["final"] and row[i - 1][0] == q[0]:
             t = was
@@ -226,7 +249,8 @@ def plan(scene):
     fps = r.fps / r.fps_base
     marks = [(k, at_stop(scene, k, stages)) for k in points(scene)] if stops else []
     N = flight.length(p.long, fps) if p.fly else 0
-    line, heard = rows(a, b, marks, fps, p.hold, p.slow / 100, N) if stops else ([], [])
+    B = max(2, round(p.build * fps))
+    line, heard = rows(a, b, marks, fps, p.hold, p.slow / 100, N, B) if stops else ([], [])
     when = {} if stops else over(row if p.each and len(row) > 1 else [(a, b - a + 1)], a, b, stages, fps, p.pace, p.slow / 100)
     shots, cam = [], {}
     from .camtrack import pose
@@ -252,8 +276,8 @@ def plan(scene):
             if stops or stages[when[k][0]] != "final":
                 at, turn = pose(q.camera, k)
                 cam[str(k)] = [*at, *turn, lens.evaluate(k) / 36]
-    return {"folder": folder(scene), "final": os.path.join(film.out_folder(scene), "pictures"), "size": size, "stages": stages, "shots": shots, "cam": cam, "when": when, "mask": p.mask, "glow": p.glow,
-            "row": line, "heard": heard, "stops": marks, "fly": N}
+    return {"folder": folder(scene), "final": film.pictures(scene), "size": size, "stages": stages, "shots": shots, "cam": cam, "when": when, "mask": p.mask, "glow": p.glow,
+            "row": line, "heard": heard, "stops": marks, "fly": N, "build": B}
 
 
 def stamp(scene, info):
@@ -263,7 +287,7 @@ def stamp(scene, info):
     for q in (*v.liminal.floors, *v.liminal.rooms) if v else ():
         said.append([str(getattr(q, k)) for k in volume.FLOOR_KEEP if hasattr(q, k)])
     look = [round(scene.view_settings.exposure, 3), scene.liminal_film.samples, scene.liminal_film.only, [[o.name, o.hide_render] for q in film.reel(scene.liminal_film) for o in film.cast(q)], post.sign(scene)]
-    return json.loads(json.dumps([said, look, info["size"], [[q["start"], q["place"], q["cutout"]] for q in info["shots"]]]))
+    return json.loads(json.dumps([3, scene.liminal_vfx.way, said, look, info["size"], [[q["start"], q["place"], q["cutout"]] for q in info["shots"]]]))
 
 
 def spans(ks):
@@ -304,15 +328,56 @@ def png(kept, r):
     kept.set(r.image_settings, color_mode="RGB", color_depth="8")
 
 
+def clay(kept, scene, soft=1.):
+    """Everything in plain gray, on black."""
+    r, d = scene.render, scene.display
+    kept.set(r, engine="BLENDER_WORKBENCH", use_motion_blur=False)
+    kept.set(d, render_aa="16", shadow_shift=.1, light_direction=(.35, .5, .8))
+    s = d.shading
+    kept.set(s, light="STUDIO")
+    kept.set(s, color_type="SINGLE", single_color=(.62, .62, .62), show_cavity=True, show_shadows=False, show_xray=False, show_backface_culling=False, show_object_outline=False, show_specular_highlight=False)
+    kept.set(s, cavity_type="BOTH")
+    kept.set(s, cavity_ridge_factor=.6 * soft, cavity_valley_factor=1.4 * soft, curvature_ridge_factor=.6 * soft, curvature_valley_factor=.8 * soft)
+    kept.set(d, matcap_ssao_distance=.6, matcap_ssao_attenuation=1.)
+    kept.set(scene.view_settings, view_transform="Standard", exposure=0., gamma=1.)
+    if scene.world:
+        kept.set(scene.world, color=(0, 0, 0))
+
+
+def edges():
+    """A dark surface with a bright line along every edge."""
+    m = bpy.data.materials.get("Breakdown wire")
+    if m:
+        return m
+    m = bpy.data.materials.new("Breakdown wire")
+    if not m.node_tree:
+        m.use_nodes = True
+    N, L = m.node_tree.nodes, m.node_tree.links
+    N.clear()
+    w, f, e, o = N.new("ShaderNodeWireframe"), N.new("ShaderNodeLayerWeight"), N.new("ShaderNodeEmission"), N.new("ShaderNodeOutputMaterial")
+    w.use_pixel_size = True
+    w.inputs[0].default_value = 1.1
+    dark, mix = N.new("ShaderNodeMix"), N.new("ShaderNodeMix")
+    dark.data_type = mix.data_type = "RGBA"
+    dark.inputs[6].default_value, dark.inputs[7].default_value = (.05, .062, .075, 1), (.008, .01, .013, 1)
+    mix.inputs[7].default_value = (.3, .72, .85, 1)
+    L.new(f.outputs["Facing"], dark.inputs[0])
+    L.new(dark.outputs[2], mix.inputs[6])
+    L.new(w.outputs[0], mix.inputs[0])
+    L.new(mix.outputs[2], e.inputs[0])
+    L.new(e.outputs[0], o.inputs[0])
+    return m
+
+
 def prepare(kept, scene, kind, a, b):
     """Sets the scene up for one of the passes."""
     r, f, c = scene.render, scene.liminal_film, scene.cycles
-    out = os.path.join(film.out_folder(scene), "pictures") if kind == "final" else os.path.join(folder(scene), kind)
+    out = film.pictures(scene) if kind == "final" else os.path.join(folder(scene), kind)
     os.makedirs(out, exist_ok=True)
     kept.set(scene, frame_start=a, frame_end=b)
-    kept.set(r, filepath=os.path.join(out, ""), use_overwrite=False, use_placeholder=False, use_sequencer=False, use_compositing=kind in ("final", "lit") and scene.liminal_post.on, use_file_extension=True)
+    kept.set(r, filepath=os.path.join(out, ""), use_overwrite=False, use_placeholder=False, use_sequencer=False, use_compositing=kind in ("final", "lit") and post.on(scene), use_file_extension=True)
     who = [o for q in film.reel(f) for o in film.cast(q)]
-    if kind in ("final", "lit"):
+    if kind in ("final", "lit", "raw"):
         kept.set(r, use_persistent_data=True)
         kept.set(c, samples=f.samples)
         png(kept, r)
@@ -321,20 +386,29 @@ def prepare(kept, scene, kind, a, b):
                 kept.set(o, hide_render=True)
     elif kind in ("gray", "body"):
         png(kept, r)
-        kept.set(r, engine="BLENDER_WORKBENCH", use_motion_blur=False)
-        d = scene.display
-        kept.set(d, render_aa="16", shadow_shift=.1, light_direction=(.35, .5, .8))
-        s = d.shading
-        kept.set(s, light="STUDIO")
-        kept.set(s, color_type="SINGLE", single_color=(.62, .62, .62), show_cavity=True, show_shadows=False, show_xray=False, show_backface_culling=False, show_object_outline=False, show_specular_highlight=False)
-        kept.set(s, cavity_type="BOTH")
-        soft = .35 if kind == "body" else 1.  # the measured shape of a person has more small bumps than a wall
-        kept.set(s, cavity_ridge_factor=.6 * soft, cavity_valley_factor=1.4 * soft, curvature_ridge_factor=.6 * soft, curvature_valley_factor=.8 * soft)
-        kept.set(d, matcap_ssao_distance=.6, matcap_ssao_attenuation=1.)
-        kept.set(scene.view_settings, view_transform="Standard", exposure=0., gamma=1.)
+        clay(kept, scene, .35 if kind == "body" else 1.)  # the measured shape of a person has more small bumps than a wall
         for o in who:
             if o.get("liminal_body") or kind == "gray":  # bodies are only there to throw shadows, and the people are laid over the rooms with their own clean outline
                 kept.set(o, hide_render=True)
+    elif kind == "wire":
+        png(kept, r)
+        kept.set(r, use_motion_blur=False, use_persistent_data=False)
+        kept.set(c, samples=32, use_adaptive_sampling=False, use_denoising=False, max_bounces=0)
+        kept.set(scene.view_settings, view_transform="Standard", exposure=0., gamma=1.)
+        for l in scene.view_layers:
+            kept.set(l, material_override=edges())
+        for o in who:
+            kept.set(o, hide_render=True)
+    elif kind == "pass":  # one picture with everything the renderer knows about it. It is looked at in parts, so it gets more rays
+        kept.set(r.image_settings, media_type="MULTI_LAYER_IMAGE")
+        kept.set(r.image_settings, file_format="OPEN_EXR_MULTILAYER")
+        kept.set(r.image_settings, color_depth="16", exr_codec="ZIP")
+        kept.set(c, samples=max(f.samples, min(256, 4 * f.samples)))
+        for l in scene.view_layers:
+            kept.set(l, use_pass_combined=True, use_pass_emit=True, **{"use_pass_%s_%s" % (x, y): True for x in ("diffuse", "glossy", "transmission") for y in ("direct", "indirect", "color")})
+            kept.set(l.cycles, denoising_store_passes=True)
+        for o in who:
+            kept.set(o, hide_render=True)
     elif kind == "where":
         kept.set(r.image_settings, media_type="MULTI_LAYER_IMAGE")
         kept.set(r.image_settings, file_format="OPEN_EXR_MULTILAYER")
@@ -346,8 +420,8 @@ def prepare(kept, scene, kind, a, b):
 
 
 def missing(scene, kind, ks):
-    out = os.path.join(film.out_folder(scene), "pictures") if kind == "final" else os.path.join(folder(scene), kind)
-    ext = ".exr" if kind == "where" else ".png"
+    out = film.pictures(scene) if kind == "final" else os.path.join(folder(scene), kind)
+    ext = ".exr" if kind in ("where", "pass") else ".png"
     return [k for k in ks if not (os.path.exists(os.path.join(out, "%04d%s" % (k, ext))) and os.path.getsize(os.path.join(out, "%04d%s" % (k, ext))))]
 
 
@@ -388,17 +462,90 @@ def footage(scene, ks):
             bpy.data.scenes.remove(s)
 
 
+def develop(scene, k):
+    """The parts of a picture: what the materials are, what the light does, what shines, and all of it together. Blender's own compositor takes the render apart and cleans every part."""
+    D, r, v = folder(scene), scene.render, scene.view_settings
+    im = bpy.data.images.load(os.path.join(D, "pass", "%04d.exr" % k), check_existing=False)
+    s, t = bpy.data.scenes.new("Liminal passes"), bpy.data.node_groups.new("Liminal passes", "CompositorNodeTree")
+    try:
+        s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = r.resolution_x, r.resolution_y, r.resolution_percentage
+        s.render.use_compositing, s.render.use_sequencer = True, False
+        if hasattr(s.render.image_settings, "media_type"):
+            s.render.image_settings.media_type = "IMAGE"
+        s.render.image_settings.file_format, s.render.image_settings.color_mode = "PNG", "RGB"
+        s.display_settings.display_device = scene.display_settings.display_device
+        t.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        s.compositing_node_group = t
+        N, L = t.nodes, t.links
+        a, end = N.new("CompositorNodeImage"), N.new("NodeGroupOutput")
+        a.image = im
+
+        def sock(*names):
+            return next((o for n in names for o in a.outputs if o.name == n and o.enabled), None)
+
+        def both(x, y, how="ADD"):
+            if x is None or y is None:
+                return x or y if how == "ADD" else None
+            m = N.new("ShaderNodeMix")
+            m.data_type, m.blend_type = "RGBA", how
+            m.inputs[0].default_value = 1
+            L.new(x, m.inputs[6])
+            L.new(y, m.inputs[7])
+            return m.outputs[2]
+
+        def clean(x):
+            if x is None:
+                return None
+            d = N.new("CompositorNodeDenoise")
+            L.new(x, d.inputs["Image"])
+            for n, q in (("Albedo", sock("Denoising Albedo")), ("Normal", sock("Denoising Normal"))):
+                if q is not None:
+                    L.new(q, d.inputs[n])
+            return d.outputs[0]
+
+        def sum_(x):
+            return both(sock(x + " Direct", x[:4] + "Dir"), sock(x + " Indirect", x[:4] + "Ind"))
+        half = N.new("ShaderNodeMix")  # white walls take about half of the light: the same brightness as in the picture
+        half.data_type, half.blend_type = "RGBA", "MULTIPLY"
+        half.inputs[0].default_value, half.inputs[7].default_value = 1, (.55, .55, .55, 1)
+        l = clean(sum_("Diffuse"))
+        if l is not None:
+            L.new(l, half.inputs[6])
+            l = half.outputs[2]
+        parts = {"lit": sock("Combined", "Image"), "color": both(sock("Diffuse Color", "DiffCol"), sock("Transmission Color", "TransCol")), "light": both(l, sock("Emission", "Emit")),
+                 "shine": both(clean(sum_("Glossy")), sock("Glossy Color", "GlossCol"), "MULTIPLY")}
+        for kind, x in parts.items():
+            if x is None:
+                raise RuntimeError("The render has no pass for " + kind)
+            for q in list(end.inputs[0].links):
+                L.remove(q)
+            L.new(x, end.inputs[0])
+            q = s.view_settings
+            q.view_transform = "Standard" if kind == "color" else v.view_transform
+            q.look = "None" if kind == "color" else v.look
+            q.exposure, q.gamma = (-.35, 1) if kind == "color" else (v.exposure + (1 if kind == "shine" else 0), v.gamma)
+            os.makedirs(os.path.join(D, kind), exist_ok=True)
+            s.render.filepath = os.path.join(D, kind, "part.png")
+            bpy.ops.render.render(write_still=True, scene=s.name)
+            os.replace(s.render.filepath, os.path.join(D, kind, "%04d.png" % k))
+    finally:
+        bpy.data.scenes.remove(s)
+        bpy.data.node_groups.remove(t)
+        bpy.data.images.remove(im)
+
+
 def work(name):
     """Everything in its order. Gives a text while something short runs, and a dictionary when it waits for the render window or the helper."""
     scene = bpy.data.scenes[name]
     film.through(scene, True)
     volume.use_card(scene)
     post.fit(scene)
+    yield from exr.steps(name)  # finished pictures of the film that lie there as OpenEXR files
     info = plan(scene)
     D, st = folder(scene), stamp(scene, info)
     os.makedirs(D, exist_ok=True)
     if film.note(os.path.join(D, "made.json")) != {"of": st}:
-        for k in ("lit", "gray", "body", "where", "footage", "out"):
+        for k in ("lit", "gray", "body", "where", "footage", "out", "build", "wire", "pass", "raw", "color", "light", "shine"):
             shutil.rmtree(os.path.join(D, k), ignore_errors=True)
         with open(os.path.join(D, "made.json"), "w", encoding="utf8") as t:
             json.dump({"of": st}, t)
@@ -416,11 +563,22 @@ def work(name):
         around, where, whole = seen.get("track", ()), [k for k, q in when.items() if q[1] is not None], range(scene.frame_start, scene.frame_end + 1) if p.both else seen["final"]
     yield from footage(scene, missing(scene, "footage", sorted({*seen.get("footage", ()), *around})))
     someone = {q["start"] + int(k) - 1 for q in info["shots"] for _, rows_ in q["people"] for k in rows_}
-    todo = [("gray", seen.get("gray", ())), ("body", [k for k in seen.get("gray", ()) if k in someone]), ("where", where), ("lit", seen.get("lit", ())), ("final", whole)]
+    stops_ = p.way == "STOPS"
+    if stops_ and seen.get("shape"):
+        seen["lit"] = sorted({*seen.get("lit", ()), *seen["shape"]})  # the shape is shown in the lit rooms
+    todo = [("gray", seen.get("gray", ())), ("body", [k for k in seen.get("shape" if stops_ else "gray", ()) if k in someone]), ("where", where), ("wire", seen.get("wire", ())), ("raw", seen.get("raw", ())),
+            ("pass", [k for k in where if any(k in seen.get(d, ()) for d in DEVELOPED) and any(missing(scene, d, [k]) for d in DEVELOPED)]) if stops_ else ("lit", seen.get("lit", ())), ("final", whole)]
     for kind, ks in todo:
         for a, b in spans(missing(scene, kind, ks)):
-            yield {"render": kind, "from": a, "to": b, "text": {"gray": "Rendering the plain gray rooms", "body": "Rendering the people in gray", "where": "Measuring where everything is, for the mask", "lit": "Rendering the lit rooms", "final": "Rendering final pictures that are missing"}[kind]}
+            yield {"render": kind, "from": a, "to": b, "text": {"gray": "Rendering the plain gray rooms", "body": "Rendering the people in gray", "where": "Measuring where everything is, for the mask", "lit": "Rendering the lit rooms", "wire": "Rendering the wireframe", "raw": "Rendering the people in the rooms", "pass": "Rendering the light, materials and reflections", "final": "Rendering final pictures that are missing"}[kind]}
             scene = bpy.data.scenes[name]
+    for k in (k for k in seen.get("gray", ()) if stops_):
+        yield from built(name, k, "Building the rooms at picture %d" % k)
+        scene = bpy.data.scenes[name]
+    for k in seen_pass(scene, stops):
+        yield "Taking picture %d apart" % k
+        develop(scene, k)
+        scene = bpy.data.scenes[name]
     if info["fly"]:
         for i, (k, _) in enumerate(stops):
             yield from flown(name, k, "Flight %d of %d" % (i + 1, len(stops)))
@@ -436,8 +594,8 @@ def work(name):
     if p.labels:
         nice = {k: n for k, n, _ in STAGES}
         texts = named(info["row"], stops) if info["row"] else [(nice[s], a, b) for s, a, b in words(when, stages, scene.frame_start)]
-    if scene.liminal_vhs.on and post.works():  # the tape look goes over everything but the names of the stages
-        F = os.path.join(film.out_folder(scene), "pictures")
+    if post.tape_on(scene):  # the tape look goes over everything but the names of the stages
+        F = film.pictures(scene)
         for d, ns in ((O, names), *([(F, film.numbered(scene, F))] if p.both else [])):
             out, job = post.tape(scene, d, ns)
             if job:
@@ -451,7 +609,46 @@ def work(name):
         yield "Putting the film and the breakdown together"
         out = film.join(scene, None, "backrooms with vfx breakdown", (), [(O, texts, names, heard)])
     film.JOB_LAST["text"] = "VFX breakdown ready: " + out
-    shutil.rmtree(os.path.join(D, "where"), ignore_errors=True)  # large, and only needed for the masks
+    for d in ("where", "pass"):  # large, and only needed for the masks and to make the layers from
+        shutil.rmtree(os.path.join(D, d), ignore_errors=True)
+
+
+def seen_pass(scene, stops):
+    return [k for k, _ in stops if os.path.exists(os.path.join(folder(scene), "pass", "%04d.exr" % k)) and any(missing(scene, d, [k]) for d in DEVELOPED)]
+
+
+def built(name, k, text):
+    """The plain rooms going together piece by piece, as the film camera sees them. Blender's fastest renderer does it."""
+    scene = bpy.data.scenes[name]
+    p, fps = scene.liminal_vfx, scene.render.fps / scene.render.fps_base
+    N, d = max(2, round(p.build * fps)), os.path.join(folder(scene), "build", "%04d" % k)
+    how = {"of": [N, flight.VERSION]}
+    if film.note(os.path.join(d, "made.json")) != how:
+        shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "made.json"), "w", encoding="utf8") as t:
+        json.dump(how, t)
+    need = [i for i in range(N) if not os.path.exists(os.path.join(d, "%04d.png" % i))]
+    if not need:
+        return
+    yield text
+    scene = bpy.data.scenes[name]
+    kept, fly, was, part = Kept(), None, scene.frame_current, os.path.join(d, "part.png")
+    try:
+        kept.set(scene.render, use_sequencer=False, use_compositing=False, use_overwrite=True, use_placeholder=False, use_file_extension=True, filepath=part)
+        png(kept, scene.render)
+        clay(kept, scene)
+        fly = flight.Flight(scene, active_volume(bpy.context), k, p.long, p.turn, kept)
+        fly.stack(N)
+        for i in need:
+            fly.put(i)
+            yield {"one": part, "text": "%s: %d of %d" % (text, i + 1, N)}
+            os.replace(part, os.path.join(d, "%04d.png" % i))
+    finally:
+        if fly:
+            fly.close()
+        kept.back()
+        scene.frame_set(was)
 
 
 def flown(name, k, text):
@@ -474,7 +671,7 @@ def flown(name, k, text):
     part = os.path.join(d, "part.png")
     try:
         r = scene.render
-        kept.set(r, use_sequencer=False, use_compositing=scene.liminal_post.on, use_persistent_data=True, use_motion_blur=False, use_overwrite=True, use_placeholder=False, use_file_extension=True, filepath=part)
+        kept.set(r, use_sequencer=False, use_compositing=post.on(scene), use_persistent_data=True, use_motion_blur=False, use_overwrite=True, use_placeholder=False, use_file_extension=True, filepath=part)
         kept.set(scene.cycles, samples=scene.liminal_film.samples)
         png(kept, r)
         fly = flight.Flight(scene, active_volume(bpy.context), k, p.long, p.turn, kept)
@@ -710,6 +907,8 @@ class LIMINAL_PT_vfx(Side, Panel):
         k = c.column(heading="Stages")
         own = chosen(context.scene)
         for n, (q, name, _) in enumerate(STAGES[:-1]):
+            if q in STOPPED and p.way != "STOPS":
+                continue
             r = k.row()
             r.active = q in own or not getattr(p, q)
             r.prop(p, q)
@@ -718,6 +917,9 @@ class LIMINAL_PT_vfx(Side, Panel):
         for q in ("mask", "hold" if stops else "pace", "slow", "glow", "labels", "both"):
             c.prop(p, q)
         if stops:
+            r = c.row()
+            r.active = p.gray
+            r.prop(p, "build")
             c.prop(p, "fly")
             k = c.column()
             k.active = p.fly
@@ -726,7 +928,7 @@ class LIMINAL_PT_vfx(Side, Panel):
             s = context.scene
             n, fps = len(points(s)), s.render.fps / s.render.fps_base
             if n:
-                own = (len(own) * p.hold + .7 if len(own) > 1 else .35) + (p.long + .35 if p.fly else 0)
+                own = (len(own) * p.hold + .7 + (p.build - p.hold * p.slow / 100 if "gray" in own else 0) if len(own) > 1 else .35) + (p.long + .35 if p.fly else 0)
                 c.label(text="%d s longer than the film%s" % (n * own, ", %d pictures to render" % (n * flight.length(p.long, fps)) if p.fly else ""), icon="TIME")
         elif len(context.scene.liminal_film.shots) > 1:
             c.prop(p, "each")

@@ -4,9 +4,9 @@ import os
 import bpy
 from bpy.app.handlers import persistent
 
-from . import breaks, film, flashlight, post, tools, ui, vfx, volume, world
+from . import breaks, exr, film, flashlight, post, tools, ui, vfx, volume, world
 
-PARTS = (ui, tools, film, flashlight, vfx, post)
+PARTS = (ui, tools, film, exr, flashlight, vfx, post)
 
 
 @persistent

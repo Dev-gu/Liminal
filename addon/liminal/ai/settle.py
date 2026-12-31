@@ -5,6 +5,9 @@ job: {"into": folder, "threads": 2, "from": 1, "to": 900}, all of it optional. W
 
 1. At the edge, a spot that looks just like what is outside right there and not at all like what is inside goes, and the other way round.
 2. Every outline is laid over the ones just before and after, moved to where things are now, and what most of them say counts. Where the film cannot be followed for sure nothing changes.
+3. What only a single picture has at the edge goes, and what only a single one lacks comes back.
+4. A piece of the place shut in between fingers, or between a hand and a face, is opened.
+5. Loose bits far too small to be somebody go, and so does anybody who is only there for a blink.
 What is changed lies in <cutout folder>/before settling, so that it can come back."""
 import json
 import os
@@ -177,6 +180,115 @@ def together(k, seen, n, reach):
     return np.clip(mid, cv2.erode(a, ker, borderValue=255), cv2.dilate(a, ker)).round().astype(np.uint8)  # an edge may move a little, nobody appears or goes
 
 
+def laid(a, b):
+    """Outline b, moved, turned and scaled as a whole so that it lies over a. None if the two do not fit."""
+    W, H = a.shape[1::-1]
+    w = 320
+    x, y = (cv2.GaussianBlur(cv2.resize(q, (w, round(w * H / W)), interpolation=cv2.INTER_AREA).astype(np.float32) / 255, (0, 0), 3) for q in (a, b))
+    M, stop = np.eye(2, 3, dtype=np.float32), (3, 60, 1e-4)
+    try:
+        fits, M = cv2.findTransformECC(x, y, M, cv2.MOTION_EUCLIDEAN, stop, None, 5)
+        for _ in range(3):  # once more without the spots that differ: a piece that is wrong must not pull the rest along
+            z = cv2.warpAffine(y, M, x.shape[1::-1], flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+            same = cv2.erode((np.abs(x - z) < .3).astype(np.uint8), np.ones((9, 9), np.uint8), borderValue=1)
+            fits, M = cv2.findTransformECC(x, y, M, cv2.MOTION_AFFINE, stop, same, 5)
+    except cv2.error:
+        return None
+    if fits < .93 or abs(np.linalg.det(M[:, :2]) - 1) > .35:
+        return None
+    M[:, 2] *= W / w
+    return cv2.warpAffine(b, M, (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+
+
+def alone(k, seen, n, now):
+    """Sixty pictures a second: no limb and no lamp is there for a single one of them. What only this picture has goes, what only this one lacks comes back.
+    The outlines are laid over each other as a whole, so this also holds where everything is a blur and no spot can be followed."""
+    a, w, every = seen[k]["a"][n], [], []
+    for side in ((k - 1, k - 2), (k + 1, k + 2)):
+        q = [z for z in (laid(a, seen[j]["a"][n]) for j in side if j in seen and seen[j]["a"][n].shape == a.shape and seen[j]["a"][n].max() > 128) if z is not None]
+        if not q:
+            return now
+        w.append(q[0])
+        every += q
+    low = np.min(every, 0)  # to come back, a piece has to be there in all of them: two pictures with the same lamp must not bring it into the one between
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
+    more = (a > 100) & (cv2.dilate(w[0], ker) < 60) & (cv2.dilate(w[1], ker) < 60)
+    less = (a < 100) & (cv2.erode(low, ker) > 200) & (len(every) > 3)
+    for m, as_ in ((more, np.maximum(*w)), (less, low)):
+        num, l, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
+        go = [i for i in range(1, num) if st[i, 4] > 40]
+        if go:
+            t = cv2.dilate(np.isin(l, go).astype(np.float32), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (29, 29)))  # as far as it was near the edge of the others
+            t = cv2.GaussianBlur(t, (0, 0), 2)
+            now = (now * (1 - t) + (np.minimum if m is more else np.maximum)(now, as_) * t).round().astype(np.uint8)
+    return now
+
+
+def crumbs(a):
+    """Without what is loose and far too small to be a part of somebody. Hair and hands near the edge of the picture stay: they are large, or they hang on."""
+    n, l, st, _ = cv2.connectedComponentsWithStats((a > 24).astype(np.uint8), connectivity=8)
+    if n < 3:
+        return a
+    big = st[1:, 4].max()
+    if big < .004 * a.size:
+        return a
+    go = [j for j in range(1, n) if st[j, 4] < min(.0009 * a.size, .02 * big)]
+    if not go:
+        return a
+    z = cv2.dilate(np.isin(l, go).astype(np.uint8), np.ones((5, 5), np.uint8)) * (~np.isin(l, [j for j in range(1, n) if j not in go])).astype(np.uint8)
+    b = a.copy()
+    b[z > 0] = 0
+    return b
+
+
+def gaps(film, a, again=2):
+    """Opens what is shut between fingers, or between a hand and a face: a piece that looks like the place outside, with skin around it. Only beside skin: between dark hairs this proves nothing."""
+    el = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    out = cv2.erode((a < 10).astype(np.uint8), el(2), borderValue=0) > 0
+    if not out.any() or a.max() < 236:
+        return a
+    p = cv2.GaussianBlur(cv2.cvtColor(film, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), .8)
+    p[..., 0] *= .7  # shade says less than colour
+    solid = cv2.erode((a > 235).astype(np.uint8), el(3), borderValue=1).astype(np.float32)
+    i, _ = spread(p, solid, 16)
+    for _ in range(2):  # what most of somebody looks like around here, without the odd dark bits
+        i, much = spread(p, solid * (np.linalg.norm(p - i, axis=-1) < 22), 16)
+    g, some = spread(p, out.astype(np.float32), 16)
+    mixed = np.sqrt(np.maximum(spread(((p - g) ** 2).sum(-1), out.astype(np.float32), 16)[0], 0))
+    to_in, to_out, d = np.linalg.norm(p - i, axis=-1), np.linalg.norm(p - g, axis=-1), np.linalg.norm(i - g, axis=-1)
+    skin = (i[..., 0] > 50) & (i[..., 1] > 133) & (i[..., 2] > 135) & (a > 25) & (d > 42)
+    sure = skin & (to_out < np.maximum(14, 1.2 * mixed)) & (to_out < .4 * to_in) & (much > .05) & (some > .004) & (cv2.dilate(out.astype(np.uint8), el(30)) > 0)
+    n, l, st, _ = cv2.connectedComponentsWithStats(sure.astype(np.uint8), connectivity=8)
+    go = np.zeros(a.shape, np.uint8)
+    for j in range(1, n):
+        if not 12 <= st[j, 4] <= 2500:
+            continue
+        x, y, w, h = st[j, :4]
+        cut = np.s_[max(0, y - 9):y + h + 9, max(0, x - 9):x + w + 9]
+        one = (l[cut] == j).astype(np.uint8)
+        ring = (cv2.dilate(one, el(7)) > 0) & (cv2.dilate(one, el(3)) == 0) & (a[cut] > 200)
+        if ring.sum() >= 15 and (to_in[cut][ring] < 20).mean() > .7:
+            go[cut] |= one
+    if not go.any():
+        return a
+    go |= (skin & (to_in > .6 * d) & (to_out < .75 * to_in) & (cv2.morphologyEx(go, cv2.MORPH_CLOSE, el(5)) > 0)).astype(np.uint8)
+    t = cv2.GaussianBlur(cv2.dilate(go, np.ones((3, 3), np.uint8)).astype(np.float32), (0, 0), .9)
+    a = (a * (1 - t)).round().astype(np.uint8)
+    return gaps(film, a, again - 1) if again else a  # the end of a deep gap is only near the open now
+
+
+def blinks(rows, fps):
+    """Pictures in which somebody is there for about a twentieth of a second at most: a photo or a guitar on the wall, taken for a person once."""
+    out, run = set(), []
+    for k in [*sorted(rows), None]:
+        if run and (k is None or k > run[-1] + 2):
+            if run[-1] - run[0] + 1 <= max(1, round(fps / 20)) and run[0] > 3:
+                out |= set(run)
+            run = []
+        run.append(k)
+    return out
+
+
 def spread(v, w, r):
     """Carries v from where w is to its surroundings."""
     b = lambda x: cv2.GaussianBlur(x.astype(np.float32), (0, 0), r)
@@ -238,6 +350,8 @@ def settle(out, clip=None, tell=lambda share: None, into=None, threads=None, fir
     if not into:
         shutil.rmtree(stage, ignore_errors=True)
 
+    blink = [blinks(h_, info["fps"]) for h_ in here]
+
     def load(k, f):
         W, H = EDGE, round(EDGE * f.shape[0] / f.shape[1])
         a = {}
@@ -250,11 +364,16 @@ def settle(out, clip=None, tell=lambda share: None, into=None, threads=None, fir
         for n, v in a.items():
             others = [q for m, q in low.items() if m != n and q.any()]
             t = alike(small, low[n], np.max(others, 0) if others else None) if v.any() else low[n]
+            if k in blink[n]:
+                new[n] = np.zeros((H, W), np.uint8)
+                continue
             new[n] = np.clip(v + cv2.resize(t.astype(np.float32) - low[n], (W, H)), 0, 255).round().astype(np.uint8)
+            if v.any():
+                new[n] = crumbs(gaps(cv2.resize(f, (W, H), interpolation=cv2.INTER_AREA), new[n]))
         return {"film": f, "was": a, "a": new, "grey": cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), "soft": cv2.GaussianBlur(small, (0, 0), 1.2).astype(np.float32)}
 
     def one(k, seen):
-        return [n for n in range(len(layers)) if k in here[n] and draw(out, stage, n, k, seen[k]["film"], seen[k]["was"][n], together(k, seen, n, reach), stops[n].get(k, (0, 0, 0)))]
+        return [n for n in range(len(layers)) if k in here[n] and draw(out, stage, n, k, seen[k]["film"], seen[k]["was"][n], alone(k, seen, n, together(k, seen, n, reach)), stops[n].get(k, (0, 0, 0)))]
     changed, seen, jobs, ahead = {}, {}, [], iter(need)
     with ThreadPoolExecutor(threads) as pool:
         upto = 0
