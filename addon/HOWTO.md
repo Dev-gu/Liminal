@@ -42,6 +42,7 @@ All buttons are in the panel **Clip and video**.
 | Another spot | Looks for another place in the rooms where the walk fits |
 | Cut me out | Cuts out everybody in the clip, also when only a hand is in the picture |
 | Click a wrong piece away | Takes out a thing that was taken for a person. See below |
+| Fix the cutout by hand | Opens a window in which you paint over holes and missed parts, see below |
 | Calm the edges | For cutouts made with an older version: takes flicker off the edges and closes small holes. Nothing is cut out again, and *Go on* renders only the pictures that changed. New cutouts have it already |
 | Make the sound | Hum of the lamps, air, echo and the sound of your clip |
 | Set brightness | Sets the exposure to the rooms you are in |
@@ -74,6 +75,23 @@ It goes away in the whole clip, with its shadow. You stay as you are, also where
 - Do not use Blender's own Delete key for this: the thing is often in the same object as you, and you would go with it.
 - If part of the video is rendered already, **Go on** renders only the pictures that changed.
 - Pressing *Cut me out* again with other settings makes a new cutout, and wrong pieces have to be clicked away again.
+
+### Fix holes and missed parts by hand
+
+For what the cutout still gets wrong: a hole, an arm that was missed, a picture in which you were not found at all, or a bit of wall that came along.
+
+![The menu of the window for fixing by hand](guide/fix-by-hand.jpg)
+
+1. Press **Fix the cutout by hand**. A window of its own opens with your clip. Everything that is not cut out is tinted pink, so holes are easy to see.
+2. **Next doubt** jumps to places worth a look: where somebody appears or is suddenly gone, and where the cutout jumps in size. The arrow keys go picture by picture.
+3. Paint over what is missing with the left mouse button. The right mouse button takes something out. Paint loosely: the real edge is found inside of your stroke.
+4. Press **Put it into the cutout**, or Enter. What you painted in one picture is followed through the pictures before and after it, and stops where the cutout is right again.
+
+- **Follow it for** says how many pictures it goes at most. 0 changes only the picture you see.
+- Between fine hairs the brush takes out exactly what you paint, so make it small there.
+- **Take the last one back** undoes it in all its pictures.
+- If you press *Cut me out* again later, **Do my old fixes again** paints the same into the new cutout.
+- *Go on* renders only the pictures that changed.
 
 ## Rooms from your walk
 
@@ -127,6 +145,12 @@ Behind every surface is what a real building has there: studs, insulation, pipes
 ## Moving the shot
 
 The camera, the people and their shadows move as one. *Move* and *Turn* work with the mouse, *Start at 3D cursor* puts the start where you clicked. **Add selected** puts your own character, light or shadow catcher into the same group.
+
+### Seeing your clip while you line things up
+
+**Show your clip**, under *Clip and video* and *Move the shot*, puts what you filmed in front of the rooms while you look through the camera, always at the same picture. **Rooms to clip** blends between the two. It is live in the 3D view, also in solid view, and you can move everything meanwhile. A render never shows it.
+
+A hand is as far away as it really was. If it should go through a wall, move the shot close enough that the hand reaches the wall.
 
 ### Lining the shot up over time
 

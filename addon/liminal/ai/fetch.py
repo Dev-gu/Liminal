@@ -15,6 +15,7 @@ MODELS = {  # name: (repository, version, {file: sha256 of the large ones or Non
     "outline": ("facebook/sam2.1-hiera-base-plus", "b7320756a13354e7530a63935656d35b2f91a290", ["config.json", "model.safetensors", "preprocessor_config.json", "processor_config.json", "video_preprocessor_config.json"], "Apache 2.0"),
     "people": ("tue-mps/eomt-dinov3-coco-panoptic-large-640", "e8c0564219d89c9000add20d89d052d9f7464236", ["config.json", "model.safetensors", "preprocessor_config.json"], "MIT"),
     "depth": ("depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf", "d2fc6a93601aabb1139a3bf0ebfcb4e89c67817f", ["config.json", "model.safetensors", "preprocessor_config.json"], "see its page"),
+    "hand": ("opencv/handpose_estimation_mediapipe", "4b2a0b446e5cf2f11fb6b2c7251091c035d2c1f7", ["handpose_estimation_mediapipe_2023feb.onnx"], "Apache 2.0"),
     "body": ("gok11/sam-3d-body-onnx", "d7a99c031fb335b86c0b29e1a44906ccc233c225", ["sam-3d-body-vith-body.onnx", "LICENSE"], "SAM License (Meta), a copy lies beside it"),
 }
 NAMES = {"checkpoints/SAM2Matting-SAM2.1Base+.pt": "base_plus.pt"}  # kept under a shorter name

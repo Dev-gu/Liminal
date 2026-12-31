@@ -135,7 +135,7 @@ def lay(root, head, amount, edits, seed=0):
         ok = np.array([tiled(n) for n in names] or [False])[mat] & (A[..., 5] < -.999).all(1) & (np.ptp(A[..., 2], axis=1) < 1e-4) & (np.abs(A[..., T] - A[..., :2]).max((1, 2)) < 1e-3)
         if not ok.any():
             continue
-        z = float(np.median(A[ok][..., 2]))
+        z = float(np.sort(A[ok][:, 0, 2])[ok.sum() // 2])  # a height that is there: with two heights the middle between them is none
         ok &= np.abs(A[..., 2].mean(1) - z) < 1e-3
         flat = A[ok][..., :2]
         size = np.abs((flat[:, 1, 0] - flat[:, 0, 0]) * (flat[:, 2, 1] - flat[:, 0, 1]) - (flat[:, 1, 1] - flat[:, 0, 1]) * (flat[:, 2, 0] - flat[:, 0, 0])).sum() / 2

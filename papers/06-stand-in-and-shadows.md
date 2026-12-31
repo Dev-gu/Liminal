@@ -6,7 +6,7 @@
 
 A cutout is a picture. Placed in a 3D room as a flat card it takes light like a card and throws the shadow of a card. The add-on builds two things in its place: a relief made from measured distances, which the camera sees and the lamps light, and a body in the same pose, which nobody sees and which only throws a shadow. Both need the right distance from the camera, and most of this paper is about how that is found from several weak measurements: the floor, the feet, the size of heads and the length of limbs.
 
-**Code:** `addon/liminal/person.py`, `addon/liminal/ai/pose.py`.
+**Code:** `addon/liminal/person.py`, and `pose.py` and `hands.py` in `addon/liminal/ai/`.
 
 ## 1. The relief
 
@@ -60,7 +60,26 @@ Whoever is seen down to the feet stands on the floor. Their feet are at distance
 
 ### 3.3 Whoever films
 
-An arm or leg that reaches into the picture from below belongs to the person holding the phone. A foot has a floor under it. An arm is never farther away than it is long, so it is limited to 0.8 m.
+An arm or leg that reaches into the picture from below belongs to the person holding the phone. No depth network was made for something so near and so large: its answer for a hand is off by many centimetres and different in every picture, so the shadow stands beside the hand and shakes. A hand can be measured in another way, for it keeps its size.
+
+**The hand.** The hand model of MediaPipe [Zhang and others 2020](#ref-hands) finds 21 points in the picture, the joints and the tips. Let $`r_{kj}`$ be the line of sight through point $`j`$ in picture $`k`$, scaled so that its part along the view is 1. Then the point is at $`X_{kj}=e^{y_{kj}}\,r_{kj}`$, and only the logarithms of the distances $`y_{kj}`$ are unknown. For all pictures of a stretch at once they are chosen so that the sum of these squared errors is smallest, each divided by how much it may be off:
+
+| Wish | Error | May be off by |
+|---|---|---|
+| Bones keep their length $`\ell_{ab}`$ | $`\lvert X_{ka}-X_{kb}\rvert - s\,\ell_{ab}`$ | 3 mm in the palm, 4 mm in the fingers |
+| The hand is bent the way the model sees it | difference of depth to the palm | 30 mm |
+| Nothing jumps along time | second difference of $`y`$ | 1 % at 60 pictures a second |
+| Nothing is under the floor, and what lies on it touches it | $`e^{y}-e^{y_{\text{floor}}}`$ | 4 mm |
+
+The errors of the first two rows count less when they are large, so one wrong point does no harm. It is solved by Gauss-Newton steps on a sparse system. The size $`s`$ of the hand is 1 for an average adult. If the hand is seen lying on the floor the clip itself says how big it is. A fingertip lies on the floor if the spot below it stays within 12 mm while the phone moves.
+
+A flat hand that is tipped towards the camera looks almost like one that is tipped away. So the search starts twice, flat and tipped as the model says, and every stretch in which the tilt keeps its sign is also tried mirrored. What fits the whole stretch best stays. On made-up hands whose place is known the tips came out within 2 % of their distance. With one start only it was up to 13 %.
+
+The arm goes on from the wrist with the slope the depth network saw, since slopes are what it is good at.
+
+**The foot.** A foot has a floor under it, and its leg goes up to the hip, which is below the phone. Toe and hip give a line in space, and every pixel of the leg lies on it.
+
+A hand in front of a wall really is in front of it. If it is meant to go through the wall, the shot has to be moved close enough that it reaches.
 
 ### 3.4 Leaning
 
@@ -119,6 +138,7 @@ All clips of a film can be in one scene. People of other clips are not switched 
 - <a id="ref-irls"></a>P. Holland, R. Welsch. *Robust regression using iteratively reweighted least-squares.* 1977. <https://doi.org/10.1080/03610927708827533>
 - <a id="ref-sen"></a>P. K. Sen. *Estimates of the regression coefficient based on Kendall's tau.* JASA, 1968. <https://doi.org/10.1080/01621459.1968.10480934>
 - <a id="ref-sam3dbody"></a>X. Yang and others. *SAM 3D Body.* 2026. <https://arxiv.org/abs/2602.15989>
+- <a id="ref-hands"></a>F. Zhang and others. *MediaPipe Hands: on-device real-time hand tracking.* 2020. <https://arxiv.org/abs/2006.10214>
 
 ---
 [All papers](README.md) · [Before: 05](05-cutout.md) · [Next: 07](07-sound.md)

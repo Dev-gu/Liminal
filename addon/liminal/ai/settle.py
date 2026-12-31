@@ -335,10 +335,22 @@ def strands(film, a, calm=None, ask=False):
     out = cv2.dilate(m, el(3)) == 0
     soft = lambda x, r: cv2.GaussianBlur(x.astype(np.float32), (0, 0), r)
     even = (np.abs(soft(light, 1.5) - soft(cv2.morphologyEx(light, cv2.MORPH_CLOSE, el(9)), 1.5)) < 6) & out  # the wall without the hairs in front of it, which are thin and darker
+    away = cv2.distanceTransform(1 - m, cv2.DIST_L2, 5)
+    clear = even & (away > 12)
+    first, some = spread(f, clear.astype(np.float32), 40)
+    clear &= np.abs(f - first).max(-1) < 22  # a second look without what is no wall: single hairs, a hook, a lamp
+    first, some = spread(f, clear.astype(np.float32), 40)
+    even = out & (some > 1e-3) & (np.abs(f - first).max(-1) < 14)  # right up to the hairs, and between them
     wall, much = spread(f, even.astype(np.float32), 18)
+    t_ = np.clip(much / .05, 0, 1)[..., None]
+    wall, much = wall * t_ + first * (1 - t_), np.maximum(much, np.minimum(some, .05))
     odd = np.sqrt(np.maximum(spread(((f - wall) ** 2).mean(-1), even.astype(np.float32), 18)[0], 0))
     lab = cv2.cvtColor(film, cv2.COLOR_BGR2LAB)
-    other = (np.linalg.norm(f - wall, axis=-1) > 35) | ((lab[..., 1] > 133) & (lab[..., 2] > 135))  # than the wall: a face
+    black = np.median(f[dark > 0], 0)
+    way = wall - black
+    part = ((f - black) * way).sum(-1) / np.maximum((way ** 2).sum(-1), 1)
+    beside = np.linalg.norm(f - black - part[..., None] * way, axis=-1)  # hair with wall between it is somewhere between both colours, a face is not
+    other = (beside > 16) | (beside > 9) & (lab[..., 1] > 133) & (lab[..., 2] > 135)
     skin = spread(((light > 80) & other & (a > 200)).astype(np.float32), (a > 200) + 1e-6, 6)[0] > .3
     n, l, _, mid = cv2.connectedComponentsWithStats(dark, connectivity=8)
     for j in range(1, n):  # hair is above the skin it touches, a dark shirt below it
@@ -348,15 +360,22 @@ def strands(film, a, calm=None, ask=False):
     if dark.sum() < 400:
         return None if ask else (a, None, None)
     hair = np.median(light[dark > 0])
-    share, wall = spread(even.astype(np.float32), out + 1e-6, 18)[0], wall.mean(-1)
-    sure = np.clip((9 - odd) / 3, 0, 1) * np.clip((share - .55) / .15, 0, 1) * np.clip((much - .02) / .03, 0, 1) * np.clip((wall - hair - 45) / 15, 0, 1)
+    open_ = (away > 14) & (away < 90)  # beyond the hairs: is there nothing but wall?
+    share, wall = spread(even.astype(np.float32), open_ + 1e-6, 30)[0], wall.mean(-1)
+    sure = np.clip((9 - odd) / 3, 0, 1) * np.clip((share - .7) / .15, 0, 1) * np.clip((much - .02) / .03, 0, 1) * np.clip((wall - hair - 45) / 15, 0, 1)
+    rim, near_ = spread(sure, ((away > 0) & (away < 40)).astype(np.float32), 25)  # between the hairs further in it is the same wall as right outside
+    sure = np.where(m > 0, np.maximum(sure, np.clip((rim - .3) / .2, 0, 1) * np.clip(near_ / .02, 0, 1)), sure).astype(np.float32)
     if ask:
         return (sure * 255).round().astype(np.uint8)
     sure = sure if calm is None else calm
     t = np.clip(((wall - light) / np.maximum(wall - hair, 1) - .1) / .72, 0, 1)
-    away = cv2.distanceTransform(1 - m, cv2.DIST_L2, 5)
     w = sure * np.clip(1.6 - cv2.distanceTransform(1 - dark, cv2.DIST_L2, 5) / 90, 0, 1) * np.clip(1.5 - away / 40, 0, 1) * (1 - np.clip(soft(cv2.dilate(skin.astype(np.uint8), el(6)), 2), 0, 1))
-    core = cv2.erode(cv2.morphologyEx(cv2.copyMakeBorder(m, 40, 40, 40, 40, cv2.BORDER_REPLICATE), cv2.MORPH_OPEN, el(18)), el(5))[40:-40, 40:-40]
+    # wall seen between hairs, also where it was taken for somebody: no hair has the very colour of the wall
+    deep = cv2.distanceTransform(cv2.copyMakeBorder(m, 1, 1, 1, 1, cv2.BORDER_REPLICATE), cv2.DIST_L2, 5)[1:-1, 1:-1]
+    seen = cv2.morphologyEx(((t < .5) & (beside < 14) & (m > 0) & (deep < 120) & (cv2.dilate(skin.astype(np.uint8), el(14)) == 0)).astype(np.uint8), cv2.MORPH_OPEN, el(1))
+    through = ((t < .8) & (beside < 14) & (cv2.dilate(seen, el(7)) > 0)).astype(np.uint8) | seen  # and the finer hairs around that spot. A mere gleam on the hair has no wall in it
+    core = cv2.erode(cv2.morphologyEx(cv2.copyMakeBorder(m & (1 - through), 40, 40, 40, 40, cv2.BORDER_REPLICATE), cv2.MORPH_OPEN, el(12)), el(5))[40:-40, 40:-40]
+    core &= 1 - cv2.dilate(seen, el(8))
     w *= 1 - soft(core, 1.5)  # the head itself: a lighter hair in it is no wall
     n, l = cv2.connectedComponents(((t > .12) & (m == 0)).astype(np.uint8), connectivity=8)
     far = [j for j, much_ in enumerate(np.bincount(l[away > 60], minlength=n)) if j and much_ > 150]  # what goes on and on away from somebody is no hair: a rail, the edge of a poster

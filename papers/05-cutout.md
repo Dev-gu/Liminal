@@ -19,7 +19,7 @@ A phone clip from somebody's home has no green screen, changing light, motion bl
 | EoMT on DINOv3 [Kerssies and others 2025](#ref-eomt) [Siméoni and others 2025](#ref-dinov3) | which pixels are person, couch, curtain, floor? | fine edges |
 | Depth Anything V2, metric indoor [Yang and others 2024](#ref-depth) | how far away is every pixel? | absolute scale |
 
-A seventh, SAM 3D Body, finds the limbs and is the subject of paper [6](06-stand-in-and-shadows.md). None of these networks was trained or changed for this add-on. What is new is only how they are combined and corrected.
+Two more, SAM 3D Body for the limbs and the hand model of MediaPipe, are the subject of paper [6](06-stand-in-and-shadows.md). None of these networks was trained or changed for this add-on. What is new is only how they are combined and corrected.
 
 ```mermaid
 flowchart LR
@@ -75,6 +75,20 @@ $`W`$ near 1 closes holes in the matte, $`W`$ near 0 removes what does not belon
 ## 5. Joining the two followers
 
 SAM2Matting is the base, because it keeps hold of the right person. Fingers come from MatAnyone 2, which draws them better, where the witness agrees. Thin rods that stick to somebody (a cable, a chair leg) are found as what a morphological opening with a radius of 6 pixels at 480 lines takes away, and dropped only if four conditions agree, for fingers are thin rods too.
+
+### 5.1 The first and the last scrap
+
+When somebody comes into the picture, the first thing to be seen is a dark corner. No model can know what it is. One picture later it is a shoulder, and that knowledge is carried back: with the colour $`c_s`$ of the piece that is known and the colour $`c_p`$ of the place around it, a pixel of colour $`c`$ in the picture before belongs to the piece by the share
+
+```math
+t=\frac{(c-c_p)\cdot(c_s-c_p)}{\lvert c_s-c_p\rvert^2}.
+```
+
+This is trusted only if the two colours are at least 45 of 255 apart, the place is even there, the scrap touches the edge of the picture, and it gets smaller from picture to picture and is gone within six. A door frame of the same colour fails the last test, for it is still there afterwards.
+
+### 5.2 Wall between strands of hair
+
+Followers draw the outside of hair and fill the inside. In front of an even wall the same formula tells hair from wall in the gaps. It is applied only where the colour of the wall is known from right outside of the outline, never on skin, and never where what lies behind has no even colour.
 
 ## 6. Steady over time
 
@@ -192,7 +206,7 @@ and compared by normalised correlation, once inside the outline and once in the 
 
 Depth Anything V2 gives distances whose shape is good and whose scale is not. Heads help: a head is about 25 cm high. If one is $`h`$ pixels high in a picture $`W`$ wide, it is $`0.25\,Z\,W/h`$ metres away, with the zoom $`Z`$ of paper 4, and the ratio to the model's answer is the correction. Before that every "head" is checked: it must look like a face, and more so than like a foot.
 
-Distances at the outline mix person and background, so the outer 4 pixels are thrown away and filled from inside. Nobody is deeper than ±0.75 m from their middle. A lone hand belongs to whoever films and is set at 0.6 m. The result is stored as 16-bit pictures where 65535 means 16 m, a step of a quarter of a millimetre.
+Distances at the outline mix person and background, so the outer 4 pixels are thrown away and filled from inside. Nobody is deeper than ±0.75 m from their middle. Hands, arms and legs of whoever films get their distance in another way, see [paper 6](06-stand-in-and-shadows.md). The result is stored as 16-bit pictures where 65535 means 16 m, a step of a quarter of a millimetre.
 
 ## 11. Results, honestly
 
@@ -208,6 +222,7 @@ The first set was used while improving the method, so 97 % is flattering. The se
 What still goes wrong:
 
 - specks between the fingers of an open hand;
+- a little wall in the gaps deep inside of hair when the head turns fast;
 - hair before a wall with a dark poster on it;
 - pale haze along blurred limbs in very fast turns;
 - jumps in the colour of a face when the phone changes its exposure at once;
@@ -216,6 +231,8 @@ What still goes wrong:
 ## 12. Taking something out by hand
 
 What remains can be clicked away (`remove.py`). The clicked piece is what hangs together with that spot, split where distance jumps by more than 1.2 times. It is followed through the clip in both directions by its predicted place, its size, its distance and its colours, compared as Lab histograms (their likeness, one minus the Bhattacharyya distance, must be above 0.5). What touches a body that is being followed is protected. Every removal is kept separately and can be undone.
+
+What is missing can be painted in (`fixer.py`, `ai/patch.py`). A rough stroke is enough. GrabCut [Rother and others 2004](#ref-grabcut) finds the edge inside of it, from the colours of what is already cut out and of what is not. What looks like the place right beside the stroke stays out. The corrected piece is then carried to the pictures before and after it by optical flow, its edge is found again in each, and it stops where the cutout is right without it.
 
 ## 13. Licences
 
@@ -237,6 +254,7 @@ The add-on contains none of these models. MatAnyone 2 and SAM2Matting may only b
 - <a id="ref-gdino"></a>S. Liu and others. *Grounding DINO: marrying DINO with grounded pre-training for open-set object detection.* 2023. <https://arxiv.org/abs/2303.05499>
 - <a id="ref-porterduff"></a>T. Porter, T. Duff. *Compositing digital images.* SIGGRAPH 1984. <https://doi.org/10.1145/800031.808606>
 - <a id="ref-sam2"></a>N. Ravi and others. *SAM 2: segment anything in images and videos.* 2024. <https://arxiv.org/abs/2408.00714>
+- <a id="ref-grabcut"></a>C. Rother, V. Kolmogorov, A. Blake. *GrabCut: interactive foreground extraction using iterated graph cuts.* SIGGRAPH 2004. <https://doi.org/10.1145/1015706.1015720>
 - <a id="ref-sam2matting"></a>Shen, Jie, Liu, Ding. *SAM2Matting.* ECCV 2026. <https://arxiv.org/abs/2606.27339>
 - <a id="ref-dinov3"></a>O. Siméoni and others. *DINOv3.* 2025. <https://arxiv.org/abs/2508.10104>
 - <a id="ref-depth"></a>L. Yang and others. *Depth Anything V2.* 2024. <https://arxiv.org/abs/2406.09414>

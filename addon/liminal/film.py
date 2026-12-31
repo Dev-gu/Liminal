@@ -40,7 +40,7 @@ def ai_ready():
     """Everything is there, also what newer versions of the add-on need."""
     try:
         with open(os.path.join(ai_folder(), "ready.json"), encoding="utf8") as f:
-            return {"sam2matting", "body", "people"} <= set(json.load(f))
+            return {"sam2matting", "body", "people", "hand"} <= set(json.load(f))
     except (OSError, ValueError):
         return False
 
@@ -92,6 +92,8 @@ class Film(PropertyGroup):
     person: PointerProperty(type=bpy.types.Object)
     spot: IntProperty()
     steady: BoolProperty(name="Take out tracking jumps", default=True, description="For clips you import from now on: where the phone lost its place for a moment and its track leaps from one picture to the next, the leap is taken out. Fast movement of your own stays as it is")
+    show_clip: BoolProperty(name="Show your clip", default=False, update=lambda s, c: clipview.flip(s.id_data, c), description="Looking through the camera of the clip, switches between the rooms and what you filmed, at the same picture. Only here in the editor: a render never shows it. Everything can still be moved")
+    clip_mix: FloatProperty(name="Rooms to clip", default=1, min=0, max=1, subtype="FACTOR", update=lambda s, c: clipview.mix(s.id_data), description="0 shows only the rooms, 1 only your clip, in between both on top of each other")
     kind: EnumProperty(name="Rooms", items=lambda s, c: kinds(), default=1, description="What the one button builds. Rooms that are already there stay as they are")
     rate: EnumProperty(name="Pictures a second", items=[("CLIP", "Like the clip", "Every picture of the recording"), ("30", "30", "Half as many to render if the phone recorded 60"), ("24", "24", "Like cinema")], default="CLIP", description="Used when a clip is imported")
     along: BoolProperty(name="Rooms from your walk", default=False, update=lambda s, c: walked(s), description="Builds the rooms round the way you walked with the phone: halls where you went straight on, rooms where you turned or stood, and a wall where you put the phone down at one. The walk never goes through a wall. Everything about the rooms can still be changed")
@@ -401,6 +403,8 @@ def stage(scene):
         scene.render.motion_blur_shutter = blur[0]
     through(scene, True)
     stow(f)
+    if f.show_clip:
+        clipview.lay(scene)
 
 
 def keys(idb, path, index, points):
@@ -1943,6 +1947,7 @@ class LIMINAL_PT_film(Side, Panel):
             c.label(text=JOB_LAST["text"], icon="INFO")
         if f.camera:
             c.operator("liminal.look", icon="VIEW_CAMERA")
+            clipview.draw(c, f)
         r = c.row()
         r.scale_y = 1.3
         r.use_property_split = False
@@ -1979,6 +1984,10 @@ class LIMINAL_PT_film(Side, Panel):
             r = c.row()
             r.scale_y = 1.4
             r.operator("liminal.take", icon="EYEDROPPER")
+            r = c.row()
+            r.scale_y = 1.4
+            r.operator("liminal.fix", icon="BRUSH_DATA")
+            fixer.menu(c, f)
             if not settled(f):
                 c.operator("liminal.calm", icon="MOD_SMOOTH")
             for w in taken(f):
@@ -2045,6 +2054,8 @@ class LIMINAL_PT_place(Side, Panel):
             r.operator("liminal.move", text="Move", icon="ORIENTATION_GLOBAL").how = "MOVE"
             r.operator("liminal.move", text="Turn", icon="FILE_REFRESH").how = "TURN"
             c.operator("liminal.move", text="Start at 3D cursor", icon="PIVOT_CURSOR").how = "CURSOR"
+            if f.camera:
+                clipview.draw(c, f)
             c.prop(b, "location", text="Start")
             c.prop(b, "rotation_euler", index=2, text="Direction")
             k = c.box().column(align=True)
@@ -2117,4 +2128,4 @@ def unregister():
         bpy.utils.unregister_class(c)
 
 
-from . import exr, post, vfx  # noqa: E402 - they need this module itself
+from . import clipview, exr, fixer, post, vfx  # noqa: E402 - they need this module itself

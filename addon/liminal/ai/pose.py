@@ -748,12 +748,51 @@ def fits(p, m, zoom):
     return len(big) >= 3 and np.mean([m[int(y[i]), int(x[i])] > 0 for i in big]) > .7
 
 
+def longer(X, inn, all_, ks, shot, most=70):
+    """In the first and the last pictures of somebody too little is seen to follow them. They are there all the same, and move with the phone they hold."""
+    ks = np.asarray(sorted(ks))
+    a, b = ks[(ks < all_[0]) & (ks >= all_[0] - most)], ks[(ks > all_[-1]) & (ks <= all_[-1] + most)]
+    a, b = np.arange(a[0], all_[0]) if len(a) else a, np.arange(all_[-1] + 1, b[-1] + 1) if len(b) else b
+    move = lambda k, j: np.r_[shot.at[k - 1, :2] - shot.at[all_[j] - 1, :2], 0]
+    ends = [[X[j] + move(k, j) for k in q] for q, j in ((a, 0), (b, -1))]
+    see = lambda q, P: [inside(*shot.into(k, x)[:2]) & (shot.into(k, x)[2] > .05) for k, x in zip(q, P)]
+    return (np.array([*ends[0], *X, *ends[1]]), np.array([*see(a, ends[0]), *inn, *see(b, ends[1])], bool), np.r_[a, all_, b].astype(int))
+
+
+def nearest(ks, far, clear):
+    """How far away somebody is, smooth along the time. Where too little of them is seen it comes from the pictures ahead or before in which more is seen: whoever comes into the picture is as far away as a moment later."""
+    ks, far, clear = np.asarray(ks, float), np.asarray(far, float), np.asarray(clear, bool)
+    out = even(ks, ks, far, 2.5)
+    if not clear.any():
+        return out
+    a = ks[clear]
+    known = even(ks, a, far[clear], 2.5)
+    away = np.abs(ks[:, None] - a).min(1)
+    first = np.clip(np.searchsorted(a, ks), 0, len(a) - 1)
+    for i in np.nonzero(away > 5)[0]:  # what the nearest clear pictures say together, not only the very first of them
+        j = first[i] if first[i] == 0 or a[first[i]] - ks[i] < ks[i] - a[first[i] - 1] else first[i] - 1
+        known[i] = np.median(far[clear][np.abs(a - a[j]) < 12])
+    k = np.clip((70 - away) / 30, 0, 1)
+    return known * k + out * (1 - k)
+
+
+def clearly(p, m, zoom):
+    """Is enough of somebody seen to tell how far away they are? Then the face is in the picture, or most of the big joints. A shoulder alone could be anywhere. p: as the camera sees it, m: outline"""
+    h, w = m.shape
+    z = np.maximum(p[:, 2], .05)
+    x, y = .5 + p[:, 0] / z * zoom, .5 + p[:, 1] / z * zoom * w / h
+    seen = (x > .02) & (x < .98) & (y > .02) & (y < .98) & (p[:, 2] > .1)
+    seen &= m[np.clip(y * h, 0, h - 1).astype(int), np.clip(x * w, 0, w - 1).astype(int)] > 0
+    face, big = seen[:3].all(), seen[[5, 6, 9, 10, 11, 12, 13, 14]].sum()
+    return bool(face or big >= 4 or big == 3 and not (face or z[0] < .8))  # up close three joints are a guess
+
+
 def follow(who, shot, ai, say=lambda share: None, every=2):
     """who: for everybody a dict with ks (their pictures), picture(k) -> (BGR, outline 0..255), paths(k) and rows {k: row}.
     Returns for everybody (pictures, points in the room) or None, and by how much the floor of the track lies too high."""
     model, raw, real, edge, done, much = Body(ai), [], [], [], 0, sum((len(q["ks"]) + 1) // every + 1 for q in who)
     for q in who:
-        S, good, there, foot, todo = {}, {}, {}, {}, sorted({*q["ks"][::every], q["ks"][-1]})
+        S, good, there, foot, clear, todo = {}, {}, {}, {}, {}, sorted({*q["ks"][::every], q["ks"][-1]})
         if not q.get("sure", True):  # a look here and there first: most of what has no head is only an arm
             todo = todo[len(todo) // 24::max(1, len(todo) // 12)] + todo
         for n, k in enumerate(todo):
@@ -774,6 +813,7 @@ def follow(who, shot, ai, say=lambda share: None, every=2):
             box = np.percentile(xs, .3), np.percentile(ys, .3), np.percentile(xs, 99.7) + 1, np.percentile(ys, 99.7) + 1
             S[k] = model(f, box, shot.zoom)
             there[k] = treads(S[k], cv2.dilate(m, np.ones((15, 15), np.uint8)), shot.zoom)
+            clear[k] = clearly(S[k], cv2.dilate(m, np.ones((9, 9), np.uint8)), shot.zoom)
             foot[k] = soles(S[k], m, shot.zoom, there[k])
             good[k] = q.get("sure", True) or fits(S[k], cv2.dilate(m, np.ones((9, 9), np.uint8)), shot.zoom)
         if not q.get("sure", True) and S:
@@ -788,8 +828,9 @@ def follow(who, shot, ai, say=lambda share: None, every=2):
         ks = sorted(S)
         P = np.array([S[k] for k in ks])
         P[:] *= (np.median(long(P)) / long(P))[:, None, None]  # nobody grows or shrinks; seen from the camera it still covers the same spot
-        far = np.log(np.maximum(np.median(P[:, [5, 6, 9, 10], 2], 1), .1))  # and nobody jumps to and fro
-        P *= np.exp(even(ks, ks, far, 2.5) - far)[:, None, None]
+        near_ = np.median([np.median(p[[0, 5, 6], 2]) for k, p in zip(ks, P) if clear[k]] or [9]) < .9
+        far = np.log(np.maximum(np.median(P[:, [0, 5, 6] if near_ else [5, 6, 9, 10], 2], 1), .1))  # and nobody jumps to and fro. In a selfie the hips are only a guess
+        P *= np.exp(nearest(ks, far, [clear[k] for k in ks]) - far)[:, None, None]
         raw.append({k: shot.out(k, p) for k, p in zip(ks, P)})
     size, low = settle(raw, shot, real)
     shot.at[:, 2] += low
@@ -822,6 +863,7 @@ def follow(who, shot, ai, say=lambda share: None, every=2):
         for i in range(13, 21):
             inn[:, i] &= [i in v for v in near]
         X = tread(ground(land(smooth, inn), inn), all_, foot, shot, lambda X: ground(X, inn))
+        X, inn, all_ = longer(X, inn, all_, q["ks"], shot)
         have = [k for k in q["ks"] if all_[0] <= k <= all_[-1]]
         i = np.array(have) - all_[0]
         right = fit(q["paths"], q["rows"], shot, have, X[i], inn[i])

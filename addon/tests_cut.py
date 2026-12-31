@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "liminal", "ai", "cutout.py"), encoding="utf8").read()
-want = ("between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
+want = ("enter", "see_through", "between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
 from concurrent.futures import ThreadPoolExecutor
 SEEN = {}
 say = lambda *a: None
@@ -346,9 +346,9 @@ free = (piece > 0) & (cv2.dilate(outline[1][0], np.ones((9, 9), np.uint8)) == 0)
 check("a piece of the wall that is there for a moment goes away", sorted(gone) == [19, 20, 21] and gone[20][0][free].mean() > .95, (sorted(gone), round(float(gone[20][0][free].mean()), 3) if 20 in gone else ""))
 check("a hand that is there for a moment stays", all(g[0][(hand > 0) | (outline[1][0] > 0)].mean() < .02 for g in gone.values()), [round(float(g[0][(hand > 0) | (outline[1][0] > 0)].mean()), 3) for g in gone.values()])
 # after a new cutout only the pictures that look different are rendered again
-marks_ = {"floor": 0., "count": 9, "seen": {(k, 0): (np.full((120, 160, 4), 90, np.uint8), np.full((30, 40), 2., np.float32)) for k in range(1, 9)}, "limbs": {(k, 0): np.ones((70, 3)) for k in range(1, 9)}}
+marks_ = {"floor": 0., "count": 9, "true": {(4, 0)}, "seen": {(k, 0): (np.full((120, 160, 4), 90, np.uint8), np.full((30, 40), 2., np.float32)) for k in range(1, 9)}, "limbs": {(k, 0): np.ones((70, 3)) for k in range(1, 9)}}
 exec("\n".join(ast.get_source_segment(src, n) for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "news"))
-other = {**marks_, "seen": dict(marks_["seen"]), "limbs": dict(marks_["limbs"])}
+other = {**marks_, "true": {(4, 0), (7, 0)}, "seen": dict(marks_["seen"]), "limbs": dict(marks_["limbs"])}
 a, d = (q.copy() for q in marks_["seen"][3, 0])
 a[60:63, 80:83] = 120
 other["seen"][3, 0] = a, d
@@ -356,7 +356,23 @@ other["seen"][5, 0] = marks_["seen"][5, 0][0], d + .1
 other["limbs"][6, 0] = np.ones((70, 3)) * 1.03
 other["seen"][9, 0] = marks_["seen"][1, 0]
 other["seen"][2, 0] = marks_["seen"][2, 0][0] + 2, d + .01
-check("only the pictures that changed are rendered again", news(marks_, other) == [3, 5, 6, 9], news(marks_, other))
+check("only the pictures that changed are rendered again", news(marks_, other) == [3, 5, 6, 7, 9], news(marks_, other))
 check("nothing changed, nothing to render", news(marks_, marks_) == [] and news(None, marks_) is None)
+# somebody comes in at the corner: the first scrap is found from the picture after it, a door frame of the same colour is not
+def corner(k, frame=False):
+    f = np.full((960, 1280, 3), (150, 170, 185), np.uint8)
+    y, x = np.mgrid[:960, :1280]
+    if frame:
+        f[:, 1270:] = (25, 22, 20)
+    m = cv2.GaussianBlur(((1279 - x) + (959 - y) < 40 * (k - 4)).astype(np.float32), (0, 0), 3) if k > 4 else np.zeros((960, 1280), np.float32)
+    return (f * (1 - m[..., None]) + np.array([25, 22, 20.]) * m[..., None]).astype(np.uint8), (m * 255).astype(np.uint8)
+seq = [corner(k) for k in range(12)]
+have = {k: seq[k][1] for k in range(7, 12)}
+got = enter([q[0] for q in seq], have)
+check("the first scrap in the corner is found", got == [5, 6] and all(abs(have[k].astype(int) - seq[k][1]).max() < 70 for k in got), got)
+seq = [corner(k, True) for k in range(12)]
+have = {k: seq[k][1] for k in range(7, 12)}
+got = enter([q[0] for q in seq], have)
+check("a door frame of the same colour is not", not any(have[k][:600].max() > 60 for k in got), got)
 print("done,", bad, "bad")
 raise SystemExit(bad > 0)

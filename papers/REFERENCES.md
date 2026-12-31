@@ -14,6 +14,7 @@ These are other people's work. The add-on downloads them from their own sources 
 | MatAnyone 2 | a second opinion on outlines | NTU S-Lab 1.0, **not for commercial use** | [code](https://github.com/pq-yang/MatAnyone2), [paper](https://arxiv.org/abs/2512.11782) |
 | EoMT with DINOv3, COCO panoptic | the witness that says what is a person | MIT; see its page for DINOv3 | [model](https://huggingface.co/tue-mps/eomt-dinov3-coco-panoptic-large-640), [paper](https://arxiv.org/abs/2503.19108) |
 | Depth Anything V2, metric, indoor, large | distances | see its page | [model](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf), [paper](https://arxiv.org/abs/2406.09414) |
+| MediaPipe hand landmarks (2023) | points of a hand | Apache 2.0 | [version used](https://huggingface.co/opencv/handpose_estimation_mediapipe), [paper](https://arxiv.org/abs/2006.10214) |
 | SAM 3D Body | limbs | SAM License | [code](https://github.com/facebookresearch/sam-3d-body), [ONNX version used](https://huggingface.co/gok11/sam-3d-body-onnx), [paper](https://arxiv.org/abs/2602.15989) |
 
 ## Papers, programs and standards
@@ -55,6 +56,7 @@ These are other people's work. The add-on downloads them from their own sources 
 - T. Porter, T. Duff. *Compositing digital images.* SIGGRAPH 1984. <https://doi.org/10.1145/800031.808606> (paper [5](05-cutout.md))
 - N. Ravi and others. *SAM 2: segment anything in images and videos.* 2024. <https://arxiv.org/abs/2408.00714> (paper [5](05-cutout.md))
 - E. Reinhard, M. Stark, P. Shirley, J. Ferwerda. *Photographic tone reproduction for digital images.* SIGGRAPH 2002. <https://doi.org/10.1145/566654.566575> (paper [3](03-light-and-materials.md))
+- C. Rother, V. Kolmogorov, A. Blake. *GrabCut: interactive foreground extraction using iterated graph cuts.* SIGGRAPH 2004. <https://doi.org/10.1145/1015706.1015720> (paper [5](05-cutout.md))
 - M. Schroeder. *New method of measuring reverberation time.* JASA, 1965. <https://doi.org/10.1121/1.1909343> (paper [7](07-sound.md))
 - P. K. Sen. *Estimates of the regression coefficient based on Kendall's tau.* JASA, 1968. <https://doi.org/10.1080/01621459.1968.10480934> (paper [6](06-stand-in-and-shadows.md))
 - Shen, Jie, Liu, Ding. *SAM2Matting.* ECCV 2026. <https://arxiv.org/abs/2606.27339> (paper [5](05-cutout.md))
@@ -65,4 +67,5 @@ These are other people's work. The add-on downloads them from their own sources 
 - L. Yang and others. *Depth Anything V2.* 2024. <https://arxiv.org/abs/2406.09414> (paper [5](05-cutout.md))
 - P. Yang, Zhou, Hao, Tao. *MatAnyone 2.* CVPR 2026. <https://arxiv.org/abs/2512.11782> (paper [5](05-cutout.md))
 - X. Yang and others. *SAM 3D Body.* 2026. <https://arxiv.org/abs/2602.15989> (paper [6](06-stand-in-and-shadows.md))
+- F. Zhang and others. *MediaPipe Hands: on-device real-time hand tracking.* 2020. <https://arxiv.org/abs/2006.10214> (paper [6](06-stand-in-and-shadows.md))
 - S. Zhuo, T. Sim. *Defocus map estimation from a single image.* Pattern Recognition, 2011. <https://doi.org/10.1016/j.patcog.2011.03.009> (paper [5](05-cutout.md))
