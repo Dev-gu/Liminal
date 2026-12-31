@@ -94,6 +94,86 @@ class Track:
         return self.pos[i].lerp(self.pos[j], f), self.rot[min(i, len(self.rot) - 1)].slerp(self.rot[min(j, len(self.rot) - 1)], f), (z(i) * (1 - f) + z(j) * f) / self.w
 
 
+# ---- jumps: the phone loses its place and finds it again, and what it wrote down leaps from one picture to the next. Nobody moves like that ----
+SHOVE, LEAST = 100., .03  # metres a second squared within one picture, and how far off it ends up. Real movement stays below 65 in every recording so far, the leaps are above 150
+
+
+def jumps(track):
+    """Where the phone's own idea of its place leaps: [(first picture after it began, first one after it, how far too much, how much of that is there in every picture between)], pictures of the recording counted from 0.
+    A leap starts from one picture to the next, far harder than a hand can push, and a moment later everything goes on as fast as before. A real fast movement gathers speed, and stopping or
+    starting changes the speed for good: both are left alone. So is a place where the phone stood still in the track first and caught up afterwards, for that way was really walked."""
+    P = np.array([tuple(p) for p in track.pos], float).reshape(-1, 3)
+    n, fps = len(P), track.fps
+    if n < 24:
+        return []
+    S, out, i = np.diff(P, axis=0), [], 6  # the step from each picture to the next
+    most = max(3, round(.17 * fps))
+    while i < len(S) - 6:
+        was = np.median(S[i - 3:i], 0)
+        hard = np.linalg.norm(S[i] - S[i - 1])
+        if hard * fps * fps < SHOVE:
+            i += 1
+            continue
+        end = None
+        for j in range(i + 1, min(i + most, len(S) - 6) + 1):
+            then = np.median(S[j:j + 3], 0)
+            if np.linalg.norm(S[j] - then) < max(.0015, .06 * hard):
+                end = j
+                break
+        if end is None or np.linalg.norm(then - was) > .25 * hard or (np.linalg.norm(S[i - 3:i], axis=1) < 1e-6).all():
+            i += 1 if end is None else max(1, end - i)
+            continue
+        k = (np.arange(i, end) - i + 1) / (end - i + 1)
+        gone = np.cumsum(S[i:end] - was - (then - was) * k[:, None], 0)  # beyond what was walked meanwhile
+        off = gone[-1]
+        if np.linalg.norm(off) >= LEAST:
+            out.append((i + 1, end, off, np.clip(gone @ off / (off @ off), 0, 1)))
+        i = end
+    return out
+
+
+def slips(track, found):
+    """How far off the track is in every picture of the recording because of its leaps.
+    To the side everything after a leap is off by all of it: every step anybody took stays exactly as long as it was. Up and down the phone knows best how high it is, since it sees the floor:
+    there the leap is spread over a few seconds, so nobody ends up under the floor or above it."""
+    n = len(track.pos)
+    O = np.zeros((n, 3))
+    for a, b, off, much in found:
+        part = np.zeros(n)
+        part[a:b + 1] = much
+        part[b:] = 1
+        O[:, :2] += part[:, None] * off[:2]
+        half = max(1.5, abs(off[2]) / .04) * track.fps
+        x, y = max(0, a - half), min(n - 1, b + half)
+        t = np.clip((np.arange(n) - x) / max(1, y - x), 0, 1)
+        O[:, 2] += (part - t * t * (3 - 2 * t)) * off[2]
+    return O
+
+
+def slip_at(track, O, fps, n):
+    """The same for the n pictures of the film."""
+    x = np.clip(np.arange(n) / fps * track.fps, 0, len(O) - 1)
+    return np.stack([np.interp(x, np.arange(len(O)), O[:, i]) for i in range(3)], 1)
+
+
+def push(ob, V, start):
+    """Moves an object by V, one row for each picture from start on."""
+    from .volume import bags
+    fc = {c.array_index: c for b in bags(ob.animation_data.action) for c in b.fcurves if c.data_path == "location"} if ob.animation_data and ob.animation_data.action else {}
+    if not fc:
+        curves(ob, "location", V + np.array(ob.location), start)
+        return
+    for i, c in fc.items():
+        co = np.empty(len(c.keyframe_points) * 2, np.float32)
+        for a in ("co", "handle_left", "handle_right"):
+            c.keyframe_points.foreach_get(a, co)
+            if a == "co":
+                more = np.interp(co[::2], np.arange(start, start + len(V)), V[:, i])
+            co[1::2] += more
+            c.keyframe_points.foreach_set(a, co)
+        c.update()
+
+
 def make_camera(track, scene, name="Clip"):
     """A camera that moves the way the phone did, under an empty that can be put anywhere."""
     fps = scene.render.fps / scene.render.fps_base

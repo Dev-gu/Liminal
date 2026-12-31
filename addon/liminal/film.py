@@ -91,6 +91,7 @@ class Film(PropertyGroup):
     place: PointerProperty(type=bpy.types.Object)
     person: PointerProperty(type=bpy.types.Object)
     spot: IntProperty()
+    steady: BoolProperty(name="Take out tracking jumps", default=True, description="For clips you import from now on: where the phone lost its place for a moment and its track leaps from one picture to the next, the leap is taken out. Fast movement of your own stays as it is")
     kind: EnumProperty(name="Rooms", items=lambda s, c: kinds(), default=1, description="What the one button builds. Rooms that are already there stay as they are")
     rate: EnumProperty(name="Pictures a second", items=[("CLIP", "Like the clip", "Every picture of the recording"), ("30", "30", "Half as many to render if the phone recorded 60"), ("24", "24", "Like cinema")], default="CLIP", description="Used when a clip is imported")
     along: BoolProperty(name="Rooms from your walk", default=False, update=lambda s, c: walked(s), description="Builds the rooms round the way you walked with the phone: halls where you went straight on, rooms where you turned or stood, and a wall where you put the phone down at one. The walk never goes through a wall. Everything about the rooms can still be changed")
@@ -467,8 +468,54 @@ def bring(scene, path, stack=False):
     f.place, f.camera = camtrack.make_camera(t, scene, "Clip" if len(f.shots) == 1 else "Clip %d" % len(f.shots))
     f.length = scene.frame_end
     f["zoom"] = t.at(0)[2]
+    leaps(f, t)
+    if f.steady:
+        mend(f, True, t)
     stage(scene)
     return t
+
+
+def leaps(f, t=None):
+    """Looks for places where the phone's track jumps, and writes them down with the clip: picture of the clip it begins at, the one it is over at, how many metres. Returns how many there are."""
+    if t is None:
+        t = camtrack.Track(camtrack.find(f.clip if os.path.exists(f.clip) else f.video, os.path.join(f.folder, "clip"))[0])
+    r = f.id_data.render
+    k = r.fps / r.fps_base / t.fps
+    found = camtrack.jumps(t)
+    f.camera["jumps"] = [x for a, b, off, _ in found for x in (math.floor((a - 1) * k) + 1, math.ceil(b * k) + 1, round(math.sqrt(sum(float(v) ** 2 for v in off)), 4))]
+    return len(found)
+
+
+def look_back():
+    """Clips from before this was there: looks for jumps, changes nothing."""
+    for s in bpy.data.scenes:
+        for q in reel(s.liminal_film):
+            if q.camera and q.folder and "jumps" not in q.camera:
+                try:
+                    leaps(q)
+                except Exception:  # the recording is not there any more, or not one of ours
+                    pass
+
+
+def jumps(f):
+    q = list(f.camera.get("jumps") or []) if f.camera else []
+    return [(int(q[i]), int(q[i + 1]), q[i + 2]) for i in range(0, len(q), 3)]
+
+
+def mend(f, on, t=None):
+    """Takes the jumps out of the way of the phone, or puts them back. Whoever was cut out before goes along: the picture hangs on the camera, the bodies for the shadows get the same push over the floor."""
+    c = f.camera
+    if bool(c.get("mended")) == on or not jumps(f):
+        return
+    if t is None:
+        t = camtrack.Track(camtrack.find(f.clip if os.path.exists(f.clip) else f.video, os.path.join(f.folder, "clip"))[0])
+    r = f.id_data.render
+    V = camtrack.slip_at(t, camtrack.slips(t, camtrack.jumps(t)), r.fps / r.fps_base, max(1, f.length)) * (-1 if on else 1)
+    camtrack.push(c, V, f.start)
+    for b in person.everyone(f.place)[1]:
+        if b.parent == f.place:  # their feet stand on the floor already
+            camtrack.push(b, V * (1, 1, 0), f.start)
+    c["mended"] = on
 
 
 def blur(scene, video):
@@ -562,7 +609,7 @@ def leave(o):
 
 def stands(f):
     """Where every clip stands and whether people are in it: what the sound depends on."""
-    return [float(f.only)] + [round(x, 4) for q in reel(f) if q.place for k in camtrack.times(q.place) or [q.start] for r in camtrack.placed(q.place, k) for x in r]
+    return [float(f.only)] + [1. for q in reel(f) if q.camera and q.camera.get("mended") and jumps(q)] + [round(x, 4) for q in reel(f) if q.place for k in camtrack.times(q.place) or [q.start] for r in camtrack.placed(q.place, k) for x in r]
 
 
 def moved(f):
@@ -1612,6 +1659,33 @@ class LIMINAL_OT_pin(Op, Operator):
             b.matrix_world = M
 
 
+class LIMINAL_OT_steady(Op, Operator):
+    """Takes the places out where the phone's track jumps from one picture to the next, or puts them back. The camera, the people and their shadows go along. Your own keyframes stay as they are"""
+    bl_idname, bl_label = "liminal.steady", "Take out tracking jumps"
+
+    @classmethod
+    def poll(cls, context):
+        f = context.scene.liminal_film
+        return f.camera is not None and f.place is not None and not JOB
+
+    def go(self, context):
+        s = context.scene
+        f = s.liminal_film
+        new = "jumps" not in f.camera
+        if new:
+            leaps(f)
+        n = jumps(f)
+        if new and n:
+            self.report({"INFO"}, "The tracking jumps at %d place%s. Press again to take that out" % (len(n), "" if len(n) == 1 else "s"))
+            return
+        if not n:
+            self.report({"INFO"}, "The tracking of this clip does not jump anywhere")
+            return
+        mend(f, not f.camera.get("mended"))
+        s.frame_set(s.frame_current)
+        self.report({"INFO"}, "%d jump%s %s" % (len(n), "" if len(n) == 1 else "s", "taken out" if f.camera["mended"] else "put back"))
+
+
 class LIMINAL_OT_group(Op, Operator):
     """Makes the selected objects part of the shot, so that they move and turn with it: a character, a shadow catcher, a camera"""
     bl_idname, bl_label = "liminal.group", "Add selected"
@@ -1892,6 +1966,7 @@ class LIMINAL_PT_film(Side, Panel):
         c.prop(f, "along")
         c.prop(f, "tall")
         c.prop(f, "rate")
+        c.prop(f, "steady")
         c.separator()
         c.label(text="Or step by step")
         c.operator("liminal.clip", icon="CAMERA_DATA")
@@ -1975,6 +2050,16 @@ class LIMINAL_PT_place(Side, Panel):
             k = c.box().column(align=True)
             ts, now = camtrack.times(b), context.scene.frame_current
             k.label(text="Line it up over time" if not ts else "%d keyframe%s on this clip" % (len(ts), "" if len(ts) == 1 else "s"), icon="KEYFRAME_HLT" if any(abs(t - now) < .5 for t in ts) else "KEYFRAME")
+            if f.camera:
+                there, on = jumps(f), bool(f.camera.get("mended"))
+                if "jumps" not in f.camera:
+                    k.operator("liminal.steady", text="Look for tracking jumps", icon="VIEWZOOM")
+                elif there:
+                    k.operator("liminal.steady", text="Tracking jumps are out: %d" % len(there) if on else "Take out %d tracking jump%s" % (len(there), "" if len(there) == 1 else "s"), icon="CHECKMARK" if on else "TRACKING", depress=on)
+                    for a, e, d in there[:6]:
+                        k.label(text="%d to %d: %.0f cm" % (f.start + a - 1, f.start + e - 1, d * 100), icon="BLANK1")
+                    if ts:
+                        k.label(text="Delete keyframes that made up for them" if on else "Your keyframes stay as they are", icon="INFO")
             off = loose(context.scene, b)
             if off:
                 k.label(text="Not kept yet: set a keyframe", icon="ERROR")
@@ -2015,7 +2100,7 @@ class LIMINAL_PT_sound(Side, Panel):
         c.operator("liminal.sound", icon="SPEAKER")
 
 
-CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_pin, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
+CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_pin, LIMINAL_OT_steady, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
 
 
 def register():

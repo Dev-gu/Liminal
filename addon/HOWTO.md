@@ -130,7 +130,9 @@ The camera, the people and their shadows move as one. *Move* and *Turn* work wit
 
 ### Lining the shot up over time
 
-Sometimes the phone loses its place for a moment, and from there on the walk is a few centimetres off. Keyframes on the place of the clip put that right:
+Sometimes the phone loses its place for a moment, and its track jumps from one picture to the next. New clips have such jumps taken out by themselves. For a clip that is in the scene already, **Move the shot** lists them: press *Take out tracking jumps*, and press it again to put them back. Keyframes you have set stay as they are, so delete those that only made up for a jump.
+
+What is still off after that, you put right with keyframes on the place of the clip:
 
 1. Go to the last picture where everything still fits. Under **Move the shot** press *Set keyframe here*.
 2. Go to the picture where it is off. Move the shot with **G** or turn it with **R** until it fits. Press *Set keyframe here* again. In between it glides from one to the other. For a sudden jump, set the two keyframes right before and right after it.

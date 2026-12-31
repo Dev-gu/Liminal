@@ -270,7 +270,7 @@ def plan(scene):
                     who.append([name, {str(row[0]): row[1] for row in l["people"]}])
         except (OSError, ValueError, KeyError):
             pass
-        shots.append({"start": q.start, "place": [list(x) for x in rest(q.place)], "pins": [[t, *(x for r in placed(q.place, t) for x in r)] for t in times(q.place)], "people": who, "cutout": os.path.join(q.folder, "cutout")})
+        shots.append({"start": q.start, "place": [list(x) for x in rest(q.place)], "pins": [[t, *(x for r in placed(q.place, t) for x in r)] for t in times(q.place)] + ([["mended"]] if q.camera.get("mended") and film.jumps(q) else []), "people": who, "cutout": os.path.join(q.folder, "cutout")})
         lens = next(c for g in bags(q.camera.data.animation_data.action) for c in g.fcurves if c.data_path == "lens")
         x, y = max(a, q.start), min(b, q.start + q.length - 1)
         for k in sorted({j for k, _ in marks if x <= k <= y for j in range(max(q.start, k - AROUND), min(q.start + q.length - 1, k + AROUND) + 1)}) if stops else range(x, y + 1):

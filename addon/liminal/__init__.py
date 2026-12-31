@@ -18,6 +18,9 @@ def opened(*_):
             volume.clean_view(s)
             post.fit(s)
         film.stow(s.liminal_film, s)
+    if not bpy.app.background and not bpy.app.timers.is_registered(film.look_back):
+        bpy.app.timers.register(film.look_back, first_interval=2.)
+    for s in bpy.data.scenes:
         for q in film.reel(s.liminal_film):
             if q.place and "liminal_rest" not in q.place:  # where it stands before anybody lines it up with keyframes
                 film.camtrack.note_rest(q.place)
