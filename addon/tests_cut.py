@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "liminal", "ai", "cutout.py"), encoding="utf8").read()
-want = ("shelved", "face", "enter", "see_through", "between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
+want = ("is_leg", "shelved", "face", "enter", "see_through", "between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
 from concurrent.futures import ThreadPoolExecutor
 SEEN = {}
 SHELF = None
@@ -385,5 +385,7 @@ def shown(bgr, noise=6):
 box = (120, 100, 280, 300)
 check("a black or grey sock is no face", not any(is_face(ask, shown(c), box) for c in ((12, 12, 13), (22, 20, 19), (48, 46, 45))))
 check("faces of light and dark skin are, also in dim light", all(is_face(ask, shown(c), box) for c in ((150, 175, 215), (95, 120, 165), (45, 62, 92), (24, 33, 50), (14, 19, 29), (150, 150, 160))))
+check("one's own leg from above is a leg though the models are not sure", is_leg([.07, .02, .1, -.1, .08], 79) and is_leg([.04, .06, -.04], 67) and is_leg([.16, .2], 0))
+check("a hand over the floor and a faint finger stay a hand", not is_leg([-.11, -.2, .09], 81) and not is_leg([.02, .01], 27) and not is_leg([], 80))
 print("done,", bad, "bad")
 raise SystemExit(bad > 0)

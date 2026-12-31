@@ -1182,6 +1182,24 @@ def face(ask, f, b):
     return seen > .5 and seen - sure("a foot. a leg.") > .2
 
 
+def is_leg(votes, down):
+    """votes: how much more like a leg than like an arm, in some pictures; down: how many degrees the phone looks down.
+    One's own leg from above looks strange to the models, so their yes is a faint one. But one only sees it with the phone pointing at the floor, and then a faint yes is enough."""
+    v = float(np.median(votes)) if votes else -1.
+    return v > .1 or v > 0 and down > 45
+
+
+def looks_down(ks):
+    """How many degrees the phone looks down in these pictures of the film, from its way that the add-on leaves in camera.json."""
+    try:
+        with open(os.path.join(OUT, "camera.json")) as f:
+            turn = json.load(f)["turn"]
+        z = [turn[k - 1][8] for k in ks if k <= len(turn)]
+        return float(np.degrees(np.arcsin(np.clip(np.median(z), -1, 1)))) if z else 0.
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return 0.
+
+
 def limbs(fr, people):
     """Of everybody without a head: is it a leg, which stands on the floor, or a hand, which hangs in the air? Asked for in a few of the pictures."""
     ask = Finder()
@@ -1189,7 +1207,7 @@ def limbs(fr, people):
         cs = [c for c, _ in q["todo"].values()]
         big = sorted(cs, key=lambda c: -float((q["soft"][c] > 127).mean()))[:max(3, len(cs) // 2)]
         votes = []
-        for c in sorted(big)[::max(1, len(big) // 5)]:
+        for c in sorted(big)[::max(1, len(big) // 12)]:
             m = cv2.resize(q["soft"][c], (fr[c].shape[1], fr[c].shape[0])) > 127
             y, x = np.nonzero(m)
             if len(y) < 400:
@@ -1199,7 +1217,8 @@ def limbs(fr, people):
             f = cv2.resize(f, None, fx=480 / max(f.shape[:2]), fy=480 / max(f.shape[:2]))
             sure = lambda what: max((float(v) for v, _ in ask(f, what, .05)), default=0)
             votes.append(sure("a foot. a leg.") - sure("a hand. an arm."))
-        q["leg"] = bool(votes) and float(np.median(votes)) > .1
+        q["leg"] = is_leg(votes, looks_down(q["todo"]))
+        print("Leg" if q["leg"] else "Arm", "in %d pictures:" % len(q["todo"]), "%.2f" % np.median(votes or [0]), "looking down %.0f" % looks_down(q["todo"]), flush=True)
     del ask
     torch.cuda.empty_cache()
 
