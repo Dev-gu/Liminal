@@ -18,6 +18,9 @@ def opened(*_):
             volume.clean_view(s)
             post.fit(s)
         film.stow(s.liminal_film, s)
+        for q in film.reel(s.liminal_film):
+            if q.place and "liminal_rest" not in q.place:  # where it stands before anybody lines it up with keyframes
+                film.camtrack.note_rest(q.place)
     for o in bpy.data.objects:  # files from an older version
         if o.type == "MESH" and o.library is None and o.liminal_break.on and o.visible_camera:
             breaks.unseen(o)

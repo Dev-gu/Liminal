@@ -425,7 +425,7 @@ def keys(idb, path, index, points):
 def shift(q, start):
     """The clip begins at this picture of the film."""
     if q.start != start:
-        obs = {q.camera, *(q.place.children_recursive if q.place else ()), *cast(q)}
+        obs = {q.camera, q.place, *(q.place.children_recursive if q.place else ()), *cast(q)}
         person.later([o for o in obs if o], start - q.start)
         q.start = start
 
@@ -562,7 +562,7 @@ def leave(o):
 
 def stands(f):
     """Where every clip stands and whether people are in it: what the sound depends on."""
-    return [float(f.only)] + [round(x, 4) for q in reel(f) if q.place for r in q.place.matrix_world for x in r]
+    return [float(f.only)] + [round(x, 4) for q in reel(f) if q.place for k in camtrack.times(q.place) or [q.start] for r in camtrack.placed(q.place, k) for x in r]
 
 
 def moved(f):
@@ -575,7 +575,12 @@ def moved(f):
 
 def by_hand(f):
     """Did somebody put this clip where it is? Then it stays there."""
-    return f.place is not None and ("settled" not in f or max(abs(a - b) for a, b in zip(f["settled"], [x for r in f.place.matrix_basis for x in r])) > .001)
+    return f.place is not None and ("settled" not in f or max(abs(a - b) for a, b in zip(f["settled"], stood(f))) > .001)
+
+
+def stood(f):
+    """Where the clip stands, without the corrections made with keyframes."""
+    return [x for r in (camtrack.rest(f.place) if camtrack.steps(f.place) else f.place.matrix_basis) for x in r]
 
 
 def walk(v):
@@ -591,7 +596,7 @@ def walk(v):
     for q in reel(f):
         if not q.camera or not q.place:
             continue
-        T, line = I @ q.place.matrix_world, []
+        T, line = I @ camtrack.note_rest(q.place), []
         for k in range(q.start, q.start + max(1, q.length)):
             p = flat(T @ camtrack.pose(q.camera, k)[0])
             if not line or math.dist(p, line[-1]) > .2 or k == q.start + q.length - 1:
@@ -692,13 +697,13 @@ def along(context, again=False):
                 e = (a, b)[end]
                 d[1 - x] = round(e[1 - x] / STEP) * STEP - e[1 - x]
             T = Matrix.Translation(d) @ T
-        f.place.matrix_world = B @ T
+        camtrack.put(f.place, B @ T)
         context.view_layer.update()
         note_place(f)
         stow(f)
     pick(f, now)
     V = v.matrix_world.inverted()
-    P = [V @ (q.place.matrix_world @ camtrack.pose(q.camera, k)[0]) for q in reel(f) for k in range(q.start, q.start + q.length, 5)]
+    P = [V @ (camtrack.placed(q.place, k) @ camtrack.pose(q.camera, k)[0]) for q in reel(f) for k in range(q.start, q.start + q.length, 5)]
     step = 2 * 14.64
     for i in (0, 1):
         want = (max(abs(p[i]) for p in P) * abs(v.scale[i]) + 7) * 2
@@ -712,7 +717,8 @@ def along(context, again=False):
 
 
 def note_place(f):
-    f["settled"] = [round(x, 4) for r in f.place.matrix_basis for x in r]
+    f["settled"] = [round(x, 4) for x in stood(f)]
+    camtrack.note_rest(f.place)
 
 
 def cleared(scene, v, root):
@@ -739,7 +745,7 @@ def goes_on(context):
     q, v = f.shots[f.now - 1], active_volume(context)
     context.view_layer.update()
     T = camtrack.after((q.place, q.camera), q.start + q.length - 1, f.place, f.camera, f.start)
-    f.place.matrix_world = T
+    camtrack.put(f.place, T)
     said = ""
     root = volume.root_of(v) if v else None
     if root:
@@ -757,10 +763,10 @@ def goes_on(context):
             for o, h in was:
                 o.hide_viewport = h
         if M:
-            f.place.matrix_world = M
+            camtrack.put(f.place, M)
             said = "Put at a wall like the one the phone lay at"
         elif got:
-            f.place.matrix_world = got[0]
+            camtrack.put(f.place, got[0])
             if got[1] or got[2]:
                 said = "Moved %.1f m and turned %d degrees so that the walk fits" % (got[1], abs(got[2]))
         else:
@@ -823,7 +829,7 @@ def settle(context, again=False, check=False):
     was = cleared(context.scene, v, root)
     try:
         with volume.whole(root):
-            if check and camtrack.roomy(context.scene, context.evaluated_depsgraph_get(), f.place.matrix_world.copy(), camtrack.filmed(f.place)):
+            if check and camtrack.roomy(context.scene, context.evaluated_depsgraph_get(), camtrack.rest(f.place), camtrack.filmed(f.place)):
                 return None
             got = camtrack.settle(f.place, f.camera, context.scene, root, v.liminal.rooms, f.spot, first=f.start, last=f.start + max(1, f.length) - 1)
             note_place(f)
@@ -1529,7 +1535,9 @@ class LIMINAL_OT_move(Op, Operator):
         b.select_set(True)
         context.view_layer.objects.active = b
         if self.how == "CURSOR":
-            b.location = context.scene.cursor.location
+            M = camtrack.rest(b)
+            M.translation = context.scene.cursor.location
+            camtrack.put(b, M)
         if self.how not in ("MOVE", "TURN") or not context.area or context.area.type != "VIEW_3D":
             return
         with context.temp_override(region=next(r for r in context.area.regions if r.type == "WINDOW")):
@@ -1537,6 +1545,71 @@ class LIMINAL_OT_move(Op, Operator):
                 bpy.ops.transform.translate("INVOKE_DEFAULT", orient_type="GLOBAL", constraint_axis=(True, True, False))
             else:
                 bpy.ops.transform.rotate("INVOKE_DEFAULT", orient_axis="Z", orient_type="GLOBAL", constraint_axis=(False, False, True), center_override=b.matrix_world.translation)
+
+
+def loose(scene, b):
+    """Was the handle moved by hand at this picture without a keyframe for it? The next picture would throw that away."""
+    if not camtrack.steps(b):
+        return False
+    A, B = camtrack.placed(b, scene.frame_current), b.matrix_basis if not b.parent else b.matrix_world
+    return (A.translation - B.translation).length > 5e-4 or A.to_quaternion().rotation_difference(B.to_quaternion()).angle % math.tau > 5e-4
+
+
+class LIMINAL_OT_pin(Op, Operator):
+    """Keyframes for the whole shot: small corrections over time, so that what you filmed and the rooms line up"""
+    bl_idname, bl_label = "liminal.pin", "Set keyframe"
+    how: EnumProperty(items=[("SET", "Set keyframe", "Keeps where the whole shot is now, at this picture. Between two keyframes it glides from one to the other"),
+                             ("PREV", "Keyframe before", "Go to the keyframe before this picture"), ("NEXT", "Next keyframe", "Go to the next keyframe"),
+                             ("REMOVE", "Delete keyframe", "Takes the keyframe at this picture away"),
+                             ("ALL", "Move all keyframes along", "What you just moved by hand counts for the whole clip: every keyframe moves the same way"),
+                             ("CLEAR", "Delete all keyframes", "The shot stands where it stood before it had keyframes")], options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.liminal_film.place is not None
+
+    @classmethod
+    def description(cls, context, p):
+        return next(i.description for i in p.bl_rna.properties["how"].enum_items if i.identifier == p.how)
+
+    def go(self, context):
+        s = context.scene
+        f = s.liminal_film
+        b, k = f.place, s.frame_current
+        ts, turn = camtrack.times(b), camtrack.TURNS.get(b.rotation_mode, ("rotation_euler", 3))[0]
+        if self.how in ("PREV", "NEXT"):
+            there = [t for t in ts if (t < k if self.how == "PREV" else t > k)]
+            if there:
+                s.frame_set(round(there[-1] if self.how == "PREV" else there[0]))
+            return
+        if self.how == "SET":
+            if not ts and "liminal_rest" not in b:
+                camtrack.note_rest(b)
+            for path in ("location", turn):
+                b.keyframe_insert(path, frame=k)
+            return
+        if not ts:
+            raise ValueError("This shot has no keyframes")
+        if self.how == "ALL":
+            now, was = b.matrix_world.copy(), camtrack.placed(b, k)
+            camtrack.put(b, now @ was.inverted() @ camtrack.rest(b))
+        elif self.how == "REMOVE" and len(ts) > 1:
+            if not any(abs(t - k) < .5 for t in ts):
+                raise ValueError("There is no keyframe at this picture")
+            for c in camtrack.steps(b).values():
+                for p in reversed([p for p in c.keyframe_points if abs(p.co.x - k) < .5]):
+                    c.keyframe_points.remove(p)
+                c.update()
+            s.frame_set(k)
+        else:
+            if self.how == "REMOVE" and abs(ts[0] - k) >= .5:
+                raise ValueError("There is no keyframe at this picture")
+            M = camtrack.rest(b)
+            from .volume import bags
+            for g in bags(b.animation_data.action):
+                for c in [c for c in g.fcurves if c.data_path in ("location", turn, "scale")]:
+                    g.fcurves.remove(c)
+            b.matrix_world = M
 
 
 class LIMINAL_OT_group(Op, Operator):
@@ -1899,6 +1972,23 @@ class LIMINAL_PT_place(Side, Panel):
             c.operator("liminal.move", text="Start at 3D cursor", icon="PIVOT_CURSOR").how = "CURSOR"
             c.prop(b, "location", text="Start")
             c.prop(b, "rotation_euler", index=2, text="Direction")
+            k = c.box().column(align=True)
+            ts, now = camtrack.times(b), context.scene.frame_current
+            k.label(text="Line it up over time" if not ts else "%d keyframe%s on this clip" % (len(ts), "" if len(ts) == 1 else "s"), icon="KEYFRAME_HLT" if any(abs(t - now) < .5 for t in ts) else "KEYFRAME")
+            off = loose(context.scene, b)
+            if off:
+                k.label(text="Not kept yet: set a keyframe", icon="ERROR")
+            r = k.row(align=True)
+            r.scale_y = 1.3
+            r.operator("liminal.pin", text="", icon="PREV_KEYFRAME").how = "PREV"
+            r.operator("liminal.pin", text="Set keyframe here", icon="KEY_HLT").how = "SET"
+            r.operator("liminal.pin", text="", icon="NEXT_KEYFRAME").how = "NEXT"
+            if ts:
+                if off:
+                    k.operator("liminal.pin", text="Move all keyframes along", icon="CON_FOLLOWPATH").how = "ALL"
+                r = k.row(align=True)
+                r.operator("liminal.pin", text="Delete this one", icon="KEY_DEHLT").how = "REMOVE"
+                r.operator("liminal.pin", text="Delete all", icon="X").how = "CLEAR"
             if moved(f):
                 c.label(text="Render makes the sound anew", icon="INFO")
         else:
@@ -1925,7 +2015,7 @@ class LIMINAL_PT_sound(Side, Panel):
         c.operator("liminal.sound", icon="SPEAKER")
 
 
-CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
+CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_pin, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
 
 
 def register():

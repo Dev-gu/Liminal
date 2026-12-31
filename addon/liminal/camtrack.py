@@ -171,6 +171,124 @@ def pose(ob, k):
     return Vector([fc["location", i].evaluate(k) for i in range(3)]), Quaternion([fc["rotation_quaternion", i].evaluate(k) for i in range(4)])
 
 
+# ---- keyframes on the handle a shot hangs on: small corrections by hand, where the measured movement and the rooms do not meet ----
+TURNS = {"QUATERNION": ("rotation_quaternion", 4), "AXIS_ANGLE": ("rotation_axis_angle", 4)}
+
+
+def steps(base):
+    """The curves that move the handle itself: {(what, which axis): curve}."""
+    from .volume import bags
+    ad = base.animation_data if base else None
+    if not ad or not ad.action:
+        return {}
+    return {(c.data_path, c.array_index): c for b in bags(ad.action) for c in b.fcurves
+            if c.data_path in ("location", "rotation_euler", "rotation_quaternion", "rotation_axis_angle", "scale") and len(c.keyframe_points)}
+
+
+def times(base):
+    """The pictures at which the handle has keyframes."""
+    return sorted({round(k.co.x, 3) for c in steps(base).values() for k in c.keyframe_points})
+
+
+def written(base, k):
+    """Where the keyframes put the handle at picture k."""
+    fc = steps(base)
+    read = lambda path, n: [fc[path, i].evaluate(k) if (path, i) in fc else getattr(base, path)[i] for i in range(n)]
+    path, n = TURNS.get(base.rotation_mode, ("rotation_euler", 3))
+    v = read(path, n)
+    turn = Quaternion(v).normalized() if n == 4 and path == "rotation_quaternion" else Quaternion(v[1:], v[0]) if n == 4 else Euler(v, base.rotation_mode)
+    M = Matrix.LocRotScale(Vector(read("location", 3)), turn, Vector(read("scale", 3)))
+    return base.parent.matrix_world @ base.matrix_parent_inverse @ M if base.parent else M
+
+
+def placed(base, k):
+    """Where the handle of a shot is at picture k."""
+    return written(base, k) if steps(base) else base.matrix_world.copy()
+
+
+def rest(base):
+    """Where the shot stands apart from the corrections made with keyframes. The rooms are built round this, so they stay the same while somebody lines the shot up with them."""
+    t = times(base)
+    if not t:
+        return base.matrix_world.copy()
+    now, q = placed(base, t[0]), list(base.get("liminal_rest") or [])
+    if len(q) == 16:
+        was = Matrix([q[i:i + 4] for i in range(0, 16, 4)])
+        if (was.translation - now.translation).length < 1 and was.to_quaternion().rotation_difference(now.to_quaternion()).angle < .5:
+            return was
+    return now
+
+
+def note_rest(base):
+    M = rest(base)
+    base["liminal_rest"] = [x for r in M for x in r]
+    return M
+
+
+def put(base, M):
+    """Puts a shot somewhere else. Its keyframes go along, so every correction stays what it is, seen from the shot."""
+    if not steps(base):
+        base.matrix_world = M
+    else:
+        D = M @ rest(base).inverted()
+        if max(abs(a - b) for r, q in zip(D, Matrix()) for a, b in zip(r, q)) > 1e-5:
+            carry(base, D)
+        base.matrix_world = placed(base, bpy.context.scene.frame_current)
+    base["liminal_rest"] = [x for r in M for x in r]
+
+
+def carry(base, D):
+    """Moves and turns everything the keyframes of the handle say by D."""
+    ts, fc = times(base), steps(base)
+    P = base.parent.matrix_world @ base.matrix_parent_inverse if base.parent else Matrix()
+    want, path = {t: P.inverted() @ D @ placed(base, t) for t in ts}, TURNS.get(base.rotation_mode, ("rotation_euler", 3))
+    still = P.inverted() @ D @ base.matrix_world
+    how = {round(k.co.x, 3): k.interpolation for c in fc.values() for k in c.keyframe_points}
+    for name, n in (("location", 3), path):
+        if not any(p == name for p, _ in fc):  # not animated: it only stands somewhere else
+            if name == "location":
+                base.location = still.translation
+            else:
+                turned(base, still)
+            continue
+        said, was = {}, None
+        for t in ts:
+            if name == "location":
+                said[t] = want[t].translation
+            else:
+                was = said[t] = angles_of(base, want[t], was)
+        for i in range(n):
+            if (name, i) not in fc:
+                base.keyframe_insert(name, index=i, frame=ts[0])
+        fc = steps(base)
+        for i in range(n):
+            c = fc[name, i]
+            c.keyframe_points.clear()
+            for t in ts:
+                k = c.keyframe_points.insert(t, said[t][i])
+                k.interpolation, k.handle_left_type, k.handle_right_type = how[t], "AUTO_CLAMPED", "AUTO_CLAMPED"
+            c.update()
+
+
+def angles_of(base, M, was=None):
+    """How the handle has to be turned, written the way it writes it down, without a whole turn against the keyframe before."""
+    q = M.to_quaternion()
+    if base.rotation_mode == "QUATERNION":
+        if was is not None and q.dot(Quaternion(was)) < 0:
+            q.negate()
+        return list(q)
+    if base.rotation_mode == "AXIS_ANGLE":
+        a, r = q.to_axis_angle()
+        return [r, *a]
+    near = Euler(was, base.rotation_mode) if was is not None else base.rotation_euler
+    return list(q.to_euler(base.rotation_mode, near))
+
+
+def turned(base, M):
+    name, _ = TURNS.get(base.rotation_mode, ("rotation_euler", 3))
+    setattr(base, name, angles_of(base, M))
+
+
 def heading(q):
     """Which way somebody goes who holds the camera like this. Straight down, it is where the top of the picture points."""
     v, up = q @ Vector((0, 0, -1)), q @ Vector((0, 1, 0))
@@ -206,7 +324,7 @@ def clear(scene, dg, T, path, floor, spot=None):
 def after(prev, last, base, ob, first):
     """Where the next clip goes on: its first picture is taken where the last one was, looking the same way. prev, last: camera and its last picture."""
     q, r = prev
-    P = q.matrix_world.copy()
+    P = placed(q, last)
     at, turn = pose(r, last)
     way = P.to_quaternion() @ turn
     at = P @ at
@@ -343,7 +461,7 @@ def settle(base, ob, scene, root, rooms, seed=0, tries=4000, first=1, last=None)
     if wall:
         T = against(base, ob, scene, root, wall, seed, first, n)
         if T:
-            base.matrix_world = T
+            put(base, T)
             return 1.
     skip = [o for o in (o for o in members(root)) if o.get("part_of") == "light"]
     hidden = [(o, o.hide_viewport) for o in skip]
@@ -382,5 +500,5 @@ def settle(base, ob, scene, root, rooms, seed=0, tries=4000, first=1, last=None)
             break
     if best is None:
         raise ValueError("The walk in this clip does not fit into these rooms. Make the volume larger or press Somewhere else.")
-    base.matrix_world = best[1]
+    put(base, best[1])
     return best[0]

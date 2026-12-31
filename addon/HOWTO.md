@@ -128,6 +128,16 @@ Behind every surface is what a real building has there: studs, insulation, pipes
 
 The camera, the people and their shadows move as one. *Move* and *Turn* work with the mouse, *Start at 3D cursor* puts the start where you clicked. **Add selected** puts your own character, light or shadow catcher into the same group.
 
+### Lining the shot up over time
+
+Sometimes the phone loses its place for a moment, and from there on the walk is a few centimetres off. Keyframes on the place of the clip put that right:
+
+1. Go to the last picture where everything still fits. Under **Move the shot** press *Set keyframe here*.
+2. Go to the picture where it is off. Move the shot with **G** or turn it with **R** until it fits. Press *Set keyframe here* again. In between it glides from one to the other. For a sudden jump, set the two keyframes right before and right after it.
+3. Do the same wherever it drifts again. The arrows beside the button go from keyframe to keyframe.
+
+If the panel says *Not kept yet*, you have moved the shot without setting a keyframe, and the next picture would undo it. *Move all keyframes along* uses that move for the whole clip instead. The rooms stay as they are, also when you press *Generate*.
+
 ## Flashlight
 
 **Add flashlight** gives the camera a beam. The flashlight itself is never seen. *Pull up* and *Put down* animate it from the picture shown now, and *Up* can be keyed by hand.

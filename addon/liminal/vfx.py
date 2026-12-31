@@ -135,7 +135,7 @@ def shown(q, k):
 
 def good(scene, every=22.):
     """Points that show something: somebody in the picture, a calm camera that looks along the rooms, spread over the film. At least one for each clip."""
-    from .camtrack import pose
+    from .camtrack import placed, pose
     f = scene.liminal_film
     film.stow(f)
     fps, out = scene.render.fps / scene.render.fps_base, []
@@ -144,13 +144,14 @@ def good(scene, every=22.):
         a, b = max(q.start, scene.frame_start), min(q.start + q.length - 1, scene.frame_end)
         if not q.camera or b - a < 2 * fps:
             continue
-        n, edge, M = max(1, round((b - a + 1) / fps / every)), min(1.2 * fps, (b - a) / 5), q.place.matrix_world
+        n, edge, M = max(1, round((b - a + 1) / fps / every)), min(1.2 * fps, (b - a) / 5), None
         for i in range(n):
             x, y = a + (b - a) * i / n, a + (b - a) * (i + 1) / n
             x, y = max(x, a + edge) + (.12 * (y - x) if i else 0), min(y, b - edge)
             best, step = None, max(1, round(fps / 10))
             for k in range(round(x), max(round(x), round(y)) + 1, step):
                 (p0, r0), (p1, r1) = pose(q.camera, k - 1), pose(q.camera, k + 1)
+                M = placed(q.place, k)
                 p0, p1, r0, r1 = Vector(p0), Vector(p1), Quaternion(r0), Quaternion(r1)
                 speed = (p1 - p0).length * fps / 2 + 1.5 * r0.rotation_difference(r1).angle * fps / 2
                 look = (M.to_3x3() @ (r1 @ Vector((0, 0, -1)))).normalized()
@@ -253,7 +254,7 @@ def plan(scene):
     line, heard = rows(a, b, marks, fps, p.hold, p.slow / 100, N, B) if stops else ([], [])
     when = {} if stops else over(row if p.each and len(row) > 1 else [(a, b - a + 1)], a, b, stages, fps, p.pace, p.slow / 100)
     shots, cam = [], {}
-    from .camtrack import pose
+    from .camtrack import placed, pose, rest, steps, times
     from .volume import bags
     for q in film.reel(f):
         if not q.camera:
@@ -269,12 +270,15 @@ def plan(scene):
                     who.append([name, {str(row[0]): row[1] for row in l["people"]}])
         except (OSError, ValueError, KeyError):
             pass
-        shots.append({"start": q.start, "place": [list(x) for x in q.place.matrix_world], "people": who, "cutout": os.path.join(q.folder, "cutout")})
+        shots.append({"start": q.start, "place": [list(x) for x in rest(q.place)], "pins": [[t, *(x for r in placed(q.place, t) for x in r)] for t in times(q.place)], "people": who, "cutout": os.path.join(q.folder, "cutout")})
         lens = next(c for g in bags(q.camera.data.animation_data.action) for c in g.fcurves if c.data_path == "lens")
         x, y = max(a, q.start), min(b, q.start + q.length - 1)
         for k in sorted({j for k, _ in marks if x <= k <= y for j in range(max(q.start, k - AROUND), min(q.start + q.length - 1, k + AROUND) + 1)}) if stops else range(x, y + 1):
             if stops or stages[when[k][0]] != "final":
                 at, turn = pose(q.camera, k)
+                if steps(q.place):  # keyframes on the handle: the same as if the camera itself had moved like that
+                    M = rest(q.place).inverted() @ placed(q.place, k)
+                    at, turn = M @ at, M.to_quaternion() @ turn
                 cam[str(k)] = [*at, *turn, lens.evaluate(k) / 36]
     return {"folder": folder(scene), "final": film.pictures(scene), "size": size, "stages": stages, "shots": shots, "cam": cam, "when": when, "mask": p.mask, "glow": p.glow,
             "row": line, "heard": heard, "stops": marks, "fly": N, "build": B}
@@ -287,7 +291,7 @@ def stamp(scene, info):
     for q in (*v.liminal.floors, *v.liminal.rooms) if v else ():
         said.append([str(getattr(q, k)) for k in volume.FLOOR_KEEP if hasattr(q, k)])
     look = [round(scene.view_settings.exposure, 3), scene.liminal_film.samples, scene.liminal_film.only, [[o.name, o.hide_render] for q in film.reel(scene.liminal_film) for o in film.cast(q)], post.sign(scene)]
-    return json.loads(json.dumps([3, scene.liminal_vfx.way, said, look, info["size"], [[q["start"], q["place"], q["cutout"]] for q in info["shots"]]]))
+    return json.loads(json.dumps([3, scene.liminal_vfx.way, said, look, info["size"], [[q["start"], q["place"], q["cutout"], *([q["pins"]] if q["pins"] else [])] for q in info["shots"]]]))
 
 
 def spans(ks):
