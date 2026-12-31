@@ -35,13 +35,14 @@ This is work in progress. It needs a recent Chrome, Edge or Opera with WebGPU, a
 [Download `liminal-blender.zip`](https://github.com/Dev-gu/Liminal/raw/main/download/liminal-blender.zip) and drop it into a Blender 5 window, or use Edit, Preferences, Get Extensions, Install from Disk. In the 3D view press N and open the tab Liminal.
 Shape a box, press Generate, and it fills with rooms from the same generator, with all materials, lamps and objects ready to render. It can also bring in a CamTrack AR clip, cut the person out without a green screen, stand them in the rooms and render the finished video with sound. Walls, floors and ceilings can be broken open, with studs, ducts, pipes and beams behind them.
 
-**[How-to guide](addon/HOWTO.md)** · [What is new](addon/NEWS.md) · [All about the add-on](addon/README.md)
+**[How-to guide](addon/HOWTO.md)** · [What is new](addon/NEWS.md) · [All about the add-on](addon/README.md) · [Research papers](papers/README.md)
 
 ![Broken ceiling with ducts and pipes, and one big hole through wall, ceiling and floor](addon/guide/behind.jpg)
 
 Every place has a code, shown in the pause menu. The same code always gives the same place. Your position is saved.
 
 ## Files
+- `papers/`: ten papers on how every part of the add-on works, with the math, and a list of everything it builds on
 - `src/game/`: level generator (`plan.js`, `worldgen.js`, `build.js`, `themes.js`, `stuff.js`), holes (`cut.js`), twisting halls (`twist.js`), loading around you (`stream.js`), player and menus (`game.js`), surfaces, sound
 - `src/gpu/`: the renderer (path tracing, noise cleanup, sharp upscaling, picture finishing)
 - `assets/`: textures and models; `blender/`: the scripts that make them in Blender 4.3
