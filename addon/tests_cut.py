@@ -6,11 +6,12 @@ import cv2
 import numpy as np
 
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "liminal", "ai", "cutout.py"), encoding="utf8").read()
-want = ("enter", "see_through", "between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
+want = ("face", "enter", "see_through", "between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
 from concurrent.futures import ThreadPoolExecutor
 SEEN = {}
 say = lambda *a: None
 exec("\n".join(ast.get_source_segment(src, n) for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in want))
+is_face = face
 bad = 0
 
 
@@ -374,5 +375,14 @@ seq = [corner(k, True) for k in range(12)]
 have = {k: seq[k][1] for k in range(7, 12)}
 got = enter([q[0] for q in seq], have)
 check("a door frame of the same colour is not", not any(have[k][:600].max() > 60 for k in got), got)
+# a black sock is no face, whatever the models say. A face is one in every colour of skin
+ask = lambda c, what, t: [(.9, None)] if what == "a face." else [(.1, None)]
+def shown(bgr, noise=6):
+    f = np.full((400, 400, 3), (90, 110, 130), np.uint8)
+    f[100:300, 120:280] = np.clip(np.array(bgr) + np.random.default_rng(1).normal(0, noise, (200, 160, 1)), 0, 255).astype(np.uint8)
+    return f
+box = (120, 100, 280, 300)
+check("a black or grey sock is no face", not any(is_face(ask, shown(c), box) for c in ((12, 12, 13), (22, 20, 19), (48, 46, 45))))
+check("faces of light and dark skin are, also in dim light", all(is_face(ask, shown(c), box) for c in ((150, 175, 215), (95, 120, 165), (45, 62, 92), (24, 33, 50), (14, 19, 29), (150, 150, 160))))
 print("done,", bad, "bad")
 raise SystemExit(bad > 0)

@@ -1075,6 +1075,10 @@ def heads(fr, picks, outlines=()):
 def face(ask, f, b):
     """A second, closer look: a dark sock from above looks like a head too, but not like a face."""
     x0, y0, x1, y1 = (int(v) for v in b)
+    # a black sock from above has fooled the models. In the middle of a face, whatever its colour, there is warm skin: more red than blue. In a sock there is nothing but black and grey
+    p = cv2.GaussianBlur(f[y0 + int(.3 * (y1 - y0)):y0 + int(.85 * (y1 - y0)), x0 + int(.2 * (x1 - x0)):x0 + int(.8 * (x1 - x0))], (0, 0), 1.5).astype(np.float32)
+    if p.size and (p[..., 2] > 1.06 * p[..., 0] + 2).mean() < .15 and np.median(p.max(-1)) < 60:
+        return False
     m = int(.35 * (y1 - y0))
     c = f[max(0, y0 - m):y1 + m, max(0, x0 - m):x1 + m]
     c = cv2.resize(c, None, fx=320 / max(c.shape[:2]), fy=320 / max(c.shape[:2]))
