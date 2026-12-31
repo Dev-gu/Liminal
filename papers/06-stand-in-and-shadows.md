@@ -78,9 +78,11 @@ SAM 3D Body [Yang and others 2026b](#ref-sam3dbody) estimates 70 points of a bod
 
 1. **Bones keep their length.** The sum of the lengths of eight long bones is brought to its median over time by moving the body nearer or farther. A body that shrinks by 5 % for one picture is really 5 % further away.
 2. **One size, one floor.** Every picture where feet were really filmed gives an equation. With $`h_k`$ the camera's height, $`z_k`$ how far the sole lies below it for a body of size 1 (a negative number), $`S`$ the person's true size and $`\ell`$ an error of the floor,
-```math
-h_k + \ell + S\,z_k = 0 .
-```
+
+   ```math
+   h_k + \ell + S\,z_k = 0 .
+   ```
+
    There are hundreds of equations for a few unknowns. They are solved by least squares, reweighted 25 times [Holland and Welsch 1977](#ref-irls) so that errors above 2 cm count in proportion and not squared, with weak wishes for $`S=1`$ and $`\ell=0`$. $`S`$ stays in 0.75 to 1.3 and $`\ell`$ within 25 cm.
 3. **Feet where they are seen.** The lower edge of the filmed outline says where the sole ends in the picture, and the floor's height says how far away that is. First the whole body moves, then each foot, and the knee goes half the way.
 4. **Touching is touching.** The lowest part of a body rests on the floor, unless it is more than 0.32 m up, which is a jump. Feet, hands and knees within the last 9 cm are drawn onto it. This also holds for somebody crawling on all fours.
