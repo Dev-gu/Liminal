@@ -144,10 +144,10 @@ The arrows change the order and the cross takes a clip out. If the phone was put
 
 ### Which rooms you get
 
-*Rooms*, under **What gets generated**, decides how the place is built. Press *Generate* after a change.
+*Rooms*, under **What gets generated**, decides how the place is built. Press *Generate* after a change. Every new volume starts by chance with one of the first two, each with its own ceiling tiles and light; the line at the bottom of Blender says which.
 
 - **Lore accurate** keeps to what the found recordings show: much more yellow, big bright halls with rows of pillars, solid blocks, walls that just end, and mostly empty rooms with one single thing in them. It also sets the very large ceiling tiles.
-- **Open and calm** gives wide, nearly empty rooms of one height with low walls and papered piers. New volumes start with it.
+- **Open and calm** gives wide, nearly empty rooms of one height with low walls and papered piers.
 - **As before** builds every kind of room, as the add-on did up to version 1.8. Scenes from before keep it.
 
 ![A hall from Lore accurate](guide/hall.jpg)

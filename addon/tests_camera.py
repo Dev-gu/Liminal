@@ -1,6 +1,6 @@
 # somebody clicks Blender's own camera in the list: the film still goes through the clip's
 import bpy,sys,os
-sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'out'));import liminal;liminal.register()
+sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),'out'));import liminal;liminal.register();liminal.volume.LOOKS=(os.environ.get("LIMINAL_LOOK","CALM"),)
 from liminal import film as F,flashlight as L
 ok=lambda n,c,*x:print('TEST','ok  ' if c else 'FAIL',n,*x,flush=True)
 s=bpy.context.scene;f=s.liminal_film;d=s.camera;f.tall='720';f.rate='24';ran=[]

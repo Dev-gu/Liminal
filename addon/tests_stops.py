@@ -3,7 +3,7 @@ import bpy,sys,os,time,math,random
 here=os.path.dirname(os.path.abspath(__file__));sys.path.insert(0,os.path.join(here,'out'))
 import liminal;from liminal import volume,film,vfx,flight
 from mathutils import Euler,Vector
-liminal.register();s=bpy.context.scene;bad=0;T=time.time()
+liminal.register();liminal.volume.LOOKS=(os.environ.get("LIMINAL_LOOK","CALM"),);s=bpy.context.scene;bad=0;T=time.time()
 def ok(n,c,*x):
     global bad;bad+=not c;print('TEST','ok  ' if c else 'FAIL',n,*x,'(%.0f s)'%(time.time()-T),flush=True)
 for o in list(s.objects):bpy.data.objects.remove(o)

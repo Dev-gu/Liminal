@@ -3,7 +3,7 @@ import bpy,sys,os,math,time
 here=os.path.dirname(os.path.abspath(__file__));sys.path.insert(0,os.path.join(here,'out'))
 import liminal;from liminal import volume,film,camtrack
 from mathutils import Vector
-liminal.register();s=bpy.context.scene;V=bpy.context.view_layer;A=sys.argv[sys.argv.index('--')+1:];D,clips=A[0],A[1:];bad=0;T0=time.time();os.makedirs(D,exist_ok=True)
+liminal.register();liminal.volume.LOOKS=(os.environ.get("LIMINAL_LOOK","CALM"),);s=bpy.context.scene;V=bpy.context.view_layer;A=sys.argv[sys.argv.index('--')+1:];D,clips=A[0],A[1:];bad=0;T0=time.time();os.makedirs(D,exist_ok=True)
 for o in list(s.objects):bpy.data.objects.remove(o)
 def ok(n,c,*x):
     global bad;bad+=not c;print('TEST','ok  ' if c else 'FAIL',n,*x,'(%.0f s)'%(time.time()-T0),flush=True)

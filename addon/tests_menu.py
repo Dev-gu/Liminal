@@ -2,7 +2,7 @@
 import bpy, sys, os
 sys.path.insert(0, os.environ.get("LIMINAL_AT") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 import liminal
-liminal.register()
+liminal.register();liminal.volume.LOOKS=(os.environ.get("LIMINAL_LOOK","CALM"),)
 from liminal import ui, film, double, vfx, flashlight, volume, post, nodes
 bad = 0
 def check(ok, what):
@@ -107,6 +107,14 @@ v.liminal.yellow = 1
 r = {q.index: q.name for q in v.liminal.rooms}
 T = [(r.get(o.get("room", -1)) == "The Yellow Rooms", o["tint"][3], [round(x, 2) for x in o["tint"][:3]]) for o in volume.members(volume.root_of(v)) if o.get("part_of") in ("lamps", "light", "walls")]
 check(T and all((t[1] == 1 and t[2] == [.73, 1, .76]) if t[0] else t[1] == 0 for t in T), "old yellow light reaches the yellow rooms and no others %s" % [sum(t[0] for t in T), len(T)])
+volume.LOOKS = ("CALM", "LORE")
+old, got = {k: getattr(v.liminal, k) for k in ("calm", "boards", "stops", "seed")}, set()
+for i in range(40):
+    o = volume.new_box(bpy.context)
+    got.add((o.liminal.calm, o.liminal.boards, round(o.liminal.stops, 2)))
+    bpy.data.objects.remove(o)
+check(got == {("CALM", "LONG", 0), ("LORE", "WIDE", -.6)}, "a new volume has one of two looks by chance, with its tiles and light %s" % sorted(got))
+check(all(getattr(v.liminal, k) == x for k, x in old.items()), "volumes that are there keep theirs")
 v.liminal.calm = "LORE"
 check(abs(v.liminal.stops + .6) < 1e-4 and v.liminal.boards == "WIDE", "lore accurate brings its tiles and light")
 import glob

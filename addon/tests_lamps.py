@@ -5,7 +5,7 @@ from mathutils import Vector as V
 from mathutils.bvhtree import BVHTree
 here=os.path.dirname(os.path.abspath(__file__));sys.path.insert(0,os.path.join(here,'out'))
 import liminal;from liminal import volume,ui
-liminal.register();s=bpy.context.scene;bad=0
+liminal.register();liminal.volume.LOOKS=(os.environ.get("LIMINAL_LOOK","CALM"),);s=bpy.context.scene;bad=0
 def look(seed,theme,warp,loose,size):
     global bad
     bpy.ops.liminal.volume();v=bpy.context.object;p=v.liminal;p.seed=seed;p.place=(310+seed,-77);p.warp=warp;v.scale=size
@@ -30,9 +30,10 @@ def look(seed,theme,warp,loose,size):
                 elif a+b<1:q=t[0]*(1-a-b)+t[1]*a+t[2]*b
                 else:continue
                 h=T.ray_cast(q-V((0,0,.06)),V((0,0,1)),.14)
-                if h[0] is not None:hit.setdefault(key,[]).append((round(h[0].z-q.z,4),own[h[2]]))
+                rim=min((q-t[i]).cross(t[(i+1)%len(t)]-t[i]).length/max((t[(i+1)%len(t)]-t[i]).length,1e-9) for i in range(len(t)))  # in rooms that lean the lamp's own frame covers a hair of it
+                if h[0] is not None and rim>.001:hit.setdefault(key,[]).append((round(h[0].z-q.z,4),own[h[2]]))
     bad+=bool(hit) or not lens;print('TEST','FAIL' if hit or not lens else 'ok  ','seed',seed,'warp',warp,'size',size,':',len(lit),'pieces of plastic,',len(hit),'with something across',flush=True)
     for k in list(hit)[:3]:print('     ',k,len(hit[k]),hit[k][:3],flush=True)
     volume.clear(v);bpy.data.objects.remove(v)
-for seed,theme,warp,loose,size in((1,'0',0,0,(44,44,3)),(2,'0',0,1,(44,44,3)),(3,'0',1,.35,(44,44,3)),(4,'1',0,.35,(44,44,3)),(5,'2',1,1,(44,44,3)),(6,'-1',2,.35,(44,44,3)),(7,'-1',1,.35,(60,30,9)),(8,'0',0,.35,(30,60,6)),(9,'-1',0,.35,(44,44,3)),(10,'0',2,.35,(44,44,3))):look(seed,theme,warp,loose,size)
+for tiles,(seed,theme,warp,loose,size) in [('CALM',q) for q in((1,'0',0,0,(44,44,3)),(2,'0',0,1,(44,44,3)),(3,'0',1,.35,(44,44,3)),(4,'1',0,.35,(44,44,3)),(5,'2',1,1,(44,44,3)),(6,'-1',2,.35,(44,44,3)),(7,'-1',1,.35,(60,30,9)),(8,'0',0,.35,(30,60,6)),(9,'-1',0,.35,(44,44,3)),(10,'0',2,.35,(44,44,3)))]+[('LORE',q) for q in((1,'0',0,0,(44,44,3)),(3,'0',1,.35,(44,44,3)),(5,'2',1,1,(44,44,3)),(10,'0',2,.35,(44,44,3)))]:volume.LOOKS=(tiles,);look(seed,theme,warp,loose,size)
 liminal.unregister();print('TEST done,',bad,'bad')

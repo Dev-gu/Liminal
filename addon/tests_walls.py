@@ -2,7 +2,7 @@
 import bpy,sys,os,math,time
 here=os.path.dirname(os.path.abspath(__file__));sys.path.insert(0,os.path.join(here,'out'))
 import liminal;from liminal import volume
-liminal.register();s=bpy.context.scene;out=os.path.abspath(sys.argv[-1]);os.makedirs(out,exist_ok=True)
+liminal.register();liminal.volume.LOOKS=(os.environ.get("LIMINAL_LOOK","CALM"),);s=bpy.context.scene;out=os.path.abspath(sys.argv[-1]);os.makedirs(out,exist_ok=True)
 for o in list(s.objects):bpy.data.objects.remove(o)
 bad=0
 def ok(n,c,*x):

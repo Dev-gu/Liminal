@@ -58,9 +58,14 @@ def prepare(ob):
     ob.liminal.is_volume = True
 
 
+LOOKS = ("CALM", "LORE")
+
+
 def fresh(p):
-    """What a new volume starts with. Volumes in older files keep what they were made with."""
-    p.calm, p.boards, p.paper, p.lines, p.marks, p.stops, p.warp = "CALM", "LONG", .04, 1.8, .3, 0, .3
+    """What a new volume starts with: one of the two looks by chance, each with its own ceiling tiles and light. Volumes in older files keep what they were made with."""
+    p.calm = random.choice(LOOKS)
+    p.boards, p.stops = ("WIDE", -.6) if p.calm == "LORE" else ("LONG", 0)
+    p.paper, p.lines, p.marks, p.warp = .04, 1.8, .3, .3
     p.ceiling_color = .88, .825, .72
     p.beam, p.yellow = 165, 1
 

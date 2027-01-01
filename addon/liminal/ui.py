@@ -251,12 +251,17 @@ class Op:
             return {"CANCELLED"}
 
 
+def began(op, ob):
+    op.report({"INFO"}, "This volume starts as %s. Another look: What gets generated, Rooms" % {"LORE": "Lore accurate", "CALM": "Open and calm"}[ob.liminal.calm])
+
+
 class LIMINAL_OT_volume(Op, Operator):
     """Adds a box to fill with rooms. Move, turn and stretch it; taller gives more floors"""
     bl_idname, bl_label = "liminal.volume", "New volume"
 
     def go(self, context):
         ob = volume.new_box(context)
+        began(self, ob)
         ob.location = context.scene.cursor.location
         for o in context.selected_objects:
             o.select_set(False)
@@ -279,6 +284,7 @@ class LIMINAL_OT_use(Op, Operator):
     def go(self, context):
         volume.prepare(context.object)
         volume.fresh(context.object.liminal)
+        began(self, context.object)
         if context.scene.render.engine != "CYCLES":
             volume.setup_render(context.scene)
             volume.soft_view(context.scene)

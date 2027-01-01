@@ -3,7 +3,7 @@ import bpy, json, math, os, sys, tempfile, random
 sys.path.insert(0, os.environ.get("LIMINAL_AT") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 import numpy as np
 import liminal
-liminal.register()
+liminal.register();liminal.volume.LOOKS=(os.environ.get("LIMINAL_LOOK","CALM"),)
 from liminal import double, figure, film, gait, hair, human, person, vfx, volume
 bad = 0
 def check(ok, what):

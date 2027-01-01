@@ -3,7 +3,7 @@ import bpy,sys,os,math,types
 from mathutils import Euler,Matrix,Quaternion,Vector
 here=os.path.dirname(os.path.abspath(__file__));sys.path.insert(0,os.path.join(here,'out'))
 import liminal;from liminal import film,camtrack,volume,vfx,person
-bpy.ops.wm.read_factory_settings(use_empty=True);liminal.register();s=bpy.context.scene;f=s.liminal_film;bad=0
+bpy.ops.wm.read_factory_settings(use_empty=True);liminal.register();liminal.volume.LOOKS=(os.environ.get("LIMINAL_LOOK","CALM"),);s=bpy.context.scene;f=s.liminal_film;bad=0
 def ok(t,what,more=''):
     global bad
     bad+=not t;print('TEST','ok  ' if t else 'FAIL',what,more,flush=True)
