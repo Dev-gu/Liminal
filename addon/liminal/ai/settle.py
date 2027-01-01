@@ -238,7 +238,7 @@ def laid(a, b):
 
 def alone(k, seen, n, now, fps=60):
     """Sixty pictures a second: no limb and no lamp is there for a single one of them. What only this picture has goes, what only this one lacks comes back.
-    With fewer pictures a second a fast finger is further away in the next one, so it is looked for further away.
+    With fewer pictures a second a fast finger is further away in the next one, so it is looked for further away. At thirty or less a whole hand or a stick is somewhere else in every picture: there nothing goes.
     The outlines are laid over each other as a whole, so this also holds where everything is a blur and no spot can be followed."""
     a, w, every = seen[k]["a"][n], [], []
     for side in ((k - 1, k - 2), (k + 1, k + 2)):
@@ -249,7 +249,7 @@ def alone(k, seen, n, now, fps=60):
         every += q
     low = np.min(every, 0)  # to come back, a piece has to be there in all of them: two pictures with the same lamp must not bring it into the one between
     ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(round(9 * np.clip(60 / fps, 1, 2.5))) + 1,) * 2)
-    more = (a > 100) & (cv2.dilate(w[0], ker) < 60) & (cv2.dilate(w[1], ker) < 60)
+    more = (a > 100) & (cv2.dilate(w[0], ker) < 60) & (cv2.dilate(w[1], ker) < 60) & (fps > 45)
     less = (a < 100) & (cv2.erode(low, ker) > 200) & (len(every) > 3)
     for m, as_ in ((more, np.maximum(*w)), (less, low)):
         num, l, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)

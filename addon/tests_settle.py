@@ -105,6 +105,9 @@ def sweep(x):
 rows = {j: {"a": {0: sweep(760 + 30 * (j - 3))}} for j in range(1, 6)}
 gone = [int((rows[3]["a"][0].astype(int) - S.alone(3, rows, 0, rows[3]["a"][0].copy(), v) > 100).sum()) for v in (60, 30)]
 check("a fast finger stays at thirty pictures a second", gone[0] > 500 and gone[1] == 0, "%d dots gone with the reach for sixty, %d now" % tuple(gone))
+rows = {j: {"a": {0: sweep(760 + 110 * (j - 3))}} for j in range(1, 6)}
+gone = [int((rows[3]["a"][0].astype(int) - S.alone(3, rows, 0, rows[3]["a"][0].copy(), v) > 100).sum()) for v in (60, 30, 24)]
+check("and a very fast one too", gone[0] > 500 and gone[1:] == [0, 0], "%d %d %d" % tuple(gone))
 # two fingers on a dark mat, the cutout has shut the gap between them; the same drawn as dark hair stays as it is
 m, true = np.zeros((720, 960), np.uint8), np.zeros((720, 960), np.uint8)
 for q, x0 in ((m, 395), (true, 395)):
