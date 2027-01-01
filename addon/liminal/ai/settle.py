@@ -236,8 +236,9 @@ def laid(a, b):
     return cv2.warpAffine(b, M, (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
 
 
-def alone(k, seen, n, now):
+def alone(k, seen, n, now, fps=60):
     """Sixty pictures a second: no limb and no lamp is there for a single one of them. What only this picture has goes, what only this one lacks comes back.
+    With fewer pictures a second a fast finger is further away in the next one, so it is looked for further away.
     The outlines are laid over each other as a whole, so this also holds where everything is a blur and no spot can be followed."""
     a, w, every = seen[k]["a"][n], [], []
     for side in ((k - 1, k - 2), (k + 1, k + 2)):
@@ -247,7 +248,7 @@ def alone(k, seen, n, now):
         w.append(q[0])
         every += q
     low = np.min(every, 0)  # to come back, a piece has to be there in all of them: two pictures with the same lamp must not bring it into the one between
-    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(round(9 * np.clip(60 / fps, 1, 2.5))) + 1,) * 2)
     more = (a > 100) & (cv2.dilate(w[0], ker) < 60) & (cv2.dilate(w[1], ker) < 60)
     less = (a < 100) & (cv2.erode(low, ker) > 200) & (len(every) > 3)
     for m, as_ in ((more, np.maximum(*w)), (less, low)):
@@ -537,7 +538,7 @@ def settle(out, clip=None, tell=lambda share: None, into=None, threads=None, fir
         return np.mean([np.zeros(shape, np.float32) if x is None or x.shape != shape else x / np.float32(255) for x in w], 0) if any(x is not None for x in w) else None
 
     def one(k, seen):
-        return [n for n in range(len(layers)) if k in here[n] and draw(out, stage, n, k, seen[k]["film"], seen[k]["was"][n], alone(k, seen, n, together(k, seen, n, reach)), stops[n].get(k, (0, 0, 0)), steady(k, seen, n))]
+        return [n for n in range(len(layers)) if k in here[n] and draw(out, stage, n, k, seen[k]["film"], seen[k]["was"][n], alone(k, seen, n, together(k, seen, n, reach), info["fps"]), stops[n].get(k, (0, 0, 0)), steady(k, seen, n))]
     changed, seen, jobs, ahead = {}, {}, [], iter(need)
     with ThreadPoolExecutor(threads) as pool:
         upto = 0

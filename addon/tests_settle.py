@@ -93,6 +93,18 @@ got = S.alone(3, rows, 0, rows[3]["a"][0].copy())
 check("what only one picture has goes, what it lacks comes back", (np.abs(got.astype(int) - true) > 100).sum() < 250, "%d dots wrong before, %d after" % ((np.abs(rows[3]["a"][0].astype(int) - true) > 100).sum(), (np.abs(got.astype(int) - true) > 100).sum()))
 got = S.alone(2, rows, 0, rows[2]["a"][0].copy())
 check("the pictures beside it stay", (got == rows[2]["a"][0]).all())
+# a finger that sweeps past: at thirty pictures a second it is twice as far away in the next one
+def sweep(x):
+    m = np.zeros((720, 960), np.uint8)
+    cv2.rectangle(m, (180, 470), (700, 719), 255, -1)
+    cv2.ellipse(m, (400, 300), (130, 180), 0, 0, 360, 255, -1, cv2.LINE_AA)
+    cv2.line(m, (60, 719), (150, 420), 255, 60, cv2.LINE_AA)
+    return cv2.line(m, (700, 560), (x, 300), 255, 26, cv2.LINE_AA)
+
+
+rows = {j: {"a": {0: sweep(760 + 30 * (j - 3))}} for j in range(1, 6)}
+gone = [int((rows[3]["a"][0].astype(int) - S.alone(3, rows, 0, rows[3]["a"][0].copy(), v) > 100).sum()) for v in (60, 30)]
+check("a fast finger stays at thirty pictures a second", gone[0] > 500 and gone[1] == 0, "%d dots gone with the reach for sixty, %d now" % tuple(gone))
 # two fingers on a dark mat, the cutout has shut the gap between them; the same drawn as dark hair stays as it is
 m, true = np.zeros((720, 960), np.uint8), np.zeros((720, 960), np.uint8)
 for q, x0 in ((m, 395), (true, 395)):

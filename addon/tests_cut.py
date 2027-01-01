@@ -137,6 +137,13 @@ film_ = coloured((170, 175, 180), (110, 120, 190), crook, (48, 50, 66))
 film_[620:960][body[620:960] > 127] = (46, 48, 64)  # further down the sleeve has the colour of that thing
 got = joined(body, np.maximum(body, crook), one=np.maximum(body, crook), film=film_)
 check("a dark thing beside a hand stays out, though a sleeve near it has its colour", (got[420:600, 812:826] > 127).mean() < .02, "%.3f" % (got[420:600, 812:826] > 127).mean())
+shade = coloured((170, 175, 180), (110, 120, 190), tip_, (62, 72, 128))
+got = joined(body, whole_, one=whole_, film=shade)
+check("a finger in the shade is still a finger", got[on_].min() > 230, "%d" % got[on_].min())
+cold = coloured((176, 167, 157), (117, 124, 149), crook, (79, 83, 101))  # cold light: a pale hand, and a brown curtain that is a little red as well
+cold[620:960][body[620:960] > 127] = (78, 82, 99)
+got = joined(body, np.maximum(body, crook), one=np.maximum(body, crook), film=cold)
+check("a brown curtain in cold light is no finger", (got[420:600, 812:826] > 127).mean() < .02, "%.3f" % (got[420:600, 812:826] > 127).mean())
 side = cv2.rectangle(np.zeros((960, 1280), np.uint8), (800, 300), (835, 900), 255, -1)
 got = joined(body, np.maximum(body, side), one=np.maximum(body, side), film=coloured((200, 205, 210), (32, 30, 30), side, (22, 29, 38)))
 check("the side of a dark couch beside black trousers stays out", (got[320:880, 812:830] > 127).mean() < .02, "%.3f" % (got[320:880, 812:830] > 127).mean())

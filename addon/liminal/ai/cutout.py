@@ -1141,6 +1141,8 @@ def third(film, spot, them, place, most=10):
         return False
     v, a = np.median(lab[m > 0], 0), np.median(a, 0)
     d = (np.median(b, 0) if len(b) > 5 else a) - a
+    if -d[1] > 8 and .6 <= (v[1] - a[1] - d[1]) / -d[1] <= 1.15 and np.hypot(v[1], v[2]) > 11:  # as red as the skin beside it, before a place that is not: the side of a finger that lies in the shade, or its bright tip. What is nearly grey says nothing: in cold light a brown curtain is as red as a hand
+        return False
     off = float(np.linalg.norm(v - a - d * np.clip((v - a) @ d / max(float(d @ d), 1e-6), 0, 1)))
     return off > most or (off > .6 * most and v[0] < a[0] - 8)  # darker than somebody and than the place: less is enough
 
