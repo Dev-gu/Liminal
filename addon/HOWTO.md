@@ -135,6 +135,7 @@ The arrows change the order and the cross takes a clip out. If the phone was put
 - **Hide roof** and **Hide walls** open a floor or a room so that you can look in. They can be hidden in the render as well.
 - **What gets generated** decides on the style, lamps, stairs, pits, bent rooms and more. Press *Generate* afterwards. *Loose ceiling tiles* sets in how many rooms a few tiles lie a little loose in their frame; 0 leaves the ceiling perfect.
 - **Walls, floors and ceilings**, folded into *Look*, colors each of the three and sets how strong the wallpaper's print and fine lines, the marks in the carpet and the relief of all surfaces are.
+- **Old yellow light**, folded into *Look*, *Lamps*, gives the yellow rooms the light of old tubes: greenish yellow where it is bright, warm brown in the shade. New volumes have it. Other styles do not change.
 - **Ready looks:** the small button in the head of *Look* lists them, such as *Freshly built* or *Long forgotten*. Type a name and press + to keep your own, for other projects too.
 - **Rooms of your own** puts a room of a certain size, shape and style where you want it.
 - Click an object to swap it for another, or to add one. What you moved by hand stays when you press *Generate* again, as long as *keep* is on.

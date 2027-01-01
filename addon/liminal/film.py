@@ -1364,6 +1364,7 @@ def everything(context, paths):
     if not s.liminal_film.only and not ai_ready():
         raise RuntimeError("The AI files are not there yet. Press Get AI files first, or switch on Camera only.")
     v = active_volume(context)
+    begun = v is None and s.render.engine != "CYCLES"
     if v is None:
         v = volume.new_box(context)
         v.scale = (4 * 14.64, 4 * 14.64, 3)
@@ -1371,6 +1372,8 @@ def everything(context, paths):
         v.liminal.theme = s.liminal_film.kind
         context.view_layer.update()
     volume.setup_render(s, s.liminal_film.samples)
+    if begun:
+        volume.soft_view(s)
     post.fit(s)
     bring(s, paths[0])
     if not volume.root_of(v):

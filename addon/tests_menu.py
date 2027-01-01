@@ -94,11 +94,21 @@ miss = [k for k in double.Double.bl_rna.properties.keys() if k not in ("rna_type
 check(not miss, "every setting of the stand-ins is in the menu %s" % miss)
 miss = [k for k in double.Human.bl_rna.properties.keys() if k not in ("rna_type", "name") and ("Human", k) not in Fake.seen]
 check(not miss, "every setting of a person is in the menu %s" % miss)
+v.liminal.yellow = 0
 v.liminal.wall_color, v.liminal.marks, v.liminal.relief = (.5, .6, .7), 0, 2
 volume.apply(v) if hasattr(volume, "apply") else None
 w = next(o for o in volume.members(volume.root_of(v)) if o.get("part_of") == "walls")
 f = next(o for o in volume.members(volume.root_of(v)) if o.get("part_of") == "floor")
 check([round(x, 2) for x in w.get("shade", ())] == [-.5, -.4, -.3] and w.get("relief") == 1 and f.get("marks") == -1, "colors, relief and carpet marks reach the rooms")
+v.liminal.rooms[0].name = "The Yellow Rooms"
+for q in (v.liminal, *v.liminal.rooms):
+    q.tint_on = False
+v.liminal.yellow = 1
+r = {q.index: q.name for q in v.liminal.rooms}
+T = [(r.get(o.get("room", -1)) == "The Yellow Rooms", o["tint"][3], [round(x, 2) for x in o["tint"][:3]]) for o in volume.members(volume.root_of(v)) if o.get("part_of") in ("lamps", "light", "walls")]
+check(T and all((t[1] == 1 and t[2] == [.78, 1, .78]) if t[0] else t[1] == 0 for t in T), "old yellow light reaches the yellow rooms and no others %s" % [sum(t[0] for t in T), len(T)])
+v.liminal.calm = "LORE"
+check(abs(v.liminal.stops + .6) < 1e-4 and v.liminal.boards == "WIDE", "lore accurate brings its tiles and light")
 import glob
 base = os.path.join(os.path.dirname(ui.__file__), "presets", "liminal", "looks")
 looks = sorted(glob.glob(base + "/*.py"))

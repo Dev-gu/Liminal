@@ -351,7 +351,7 @@ def clay(kept, scene, soft=1.):
     kept.set(s, cavity_type="BOTH")
     kept.set(s, cavity_ridge_factor=.6 * soft, cavity_valley_factor=1.4 * soft, curvature_ridge_factor=.6 * soft, curvature_valley_factor=.8 * soft)
     kept.set(d, matcap_ssao_distance=.6, matcap_ssao_attenuation=1.)
-    kept.set(scene.view_settings, view_transform="Standard", exposure=0., gamma=1.)
+    kept.set(scene.view_settings, look="None", view_transform="Standard", exposure=0., gamma=1.)
     if scene.world:
         kept.set(scene.world, color=(0, 0, 0))
 
@@ -408,7 +408,7 @@ def prepare(kept, scene, kind, a, b):
         png(kept, r)
         kept.set(r, use_motion_blur=False, use_persistent_data=False)
         kept.set(c, samples=32, use_adaptive_sampling=False, use_denoising=False, max_bounces=0)
-        kept.set(scene.view_settings, view_transform="Standard", exposure=0., gamma=1.)
+        kept.set(scene.view_settings, look="None", view_transform="Standard", exposure=0., gamma=1.)
         for l in scene.view_layers:
             kept.set(l, material_override=edges())
         for o in who:

@@ -5,6 +5,7 @@
 **Update:** download `liminal-blender.zip` below and install it over the old version (Edit, Preferences, Get Extensions, arrow at the top right, Install from Disk). Then restart Blender. Your scenes and their rooms stay exactly as they are.
 
 - **New yellow rooms.** New volumes start with *Open and calm*: wide, nearly empty rooms, low walls with a wooden cap, papered piers and broad ways from one room into the next. The wallpaper is paler, the carpet smoother, the light softer. Scenes you already have keep *As before*, and the same number still gives the same place there.
+- **1.9.1: the light of the yellow rooms.** Old tubes shine a little green, and the paper turns the light warm again. Lit places are greenish yellow now and shadows brown instead of black, the light spreads wider and the whole picture is softer. New volumes have it; *Old yellow light* under *Look*, *Lamps* sets how much, also in older scenes, and only in the yellow rooms. There are fewer dark rails on the walls of *Open and calm* rooms. The VFX breakdown puts the contrast look of a scene back after its plain stages.
 - **Lore accurate.** The first choice under *What gets generated*, *Rooms*: much more yellow, big bright halls with rows of pillars, solid blocks, walls that just end, very large ceiling tiles, and only the kinds of room the found recordings show. Most rooms are empty, or hold one single thing.
 
 ![A hall from Lore accurate](https://raw.githubusercontent.com/Dev-gu/Liminal/main/addon/guide/hall.jpg)

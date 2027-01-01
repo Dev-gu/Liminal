@@ -46,6 +46,15 @@ def live(self, context):
 
 AGE = [("-1", "As it comes", "")] + [(str(i), n, "") for i, n in enumerate(("New", "Lived in", "Fading", "Half forgotten", "Forgotten", "Nearly gone", "Gone"))]
 F = lambda n, v, a, b, d="", **k: FloatProperty(name=n, default=v, soft_min=a, soft_max=b, description=d, update=live, **k)
+def rooms_as(p, c):
+    """What goes with a kind of rooms: the recordings show very large tiles, and lamps so large that each has to give less."""
+    lore = p.calm == "LORE"
+    if lore:
+        p.boards = "WIDE"
+    if abs(p.stops - (0 if lore else -.6)) < 1e-4:  # only while nobody has set the light by hand
+        p.stops = -.6 if lore else 0
+
+
 C = lambda n: FloatVectorProperty(name=n, subtype="COLOR", default=(1, 1, 1), min=0, max=1, update=live)
 ON = lambda n, v, d="": BoolProperty(name=n, default=v, description=d, update=live)
 
@@ -156,7 +165,7 @@ class Volume(PropertyGroup):
     low: BoolProperty(name="Low rooms", default=True)
     made: BoolProperty(name="Things built inside", default=True)
     mix: BoolProperty(name="Mixed styles", default=True)
-    calm: EnumProperty(name="Rooms", default="BUSY", update=lambda s, c: setattr(s, "boards", "WIDE") if s.calm == "LORE" else None, items=[("LORE", "Lore accurate", "As the found recordings show the place: much more yellow, big halls with piers shaped like a cross, solid blocks and walls that just end, large ceiling tiles, and only the kinds of room that were seen there. Rooms lose their things first and their shape later"), ("CALM", "Open and calm", "Wide, nearly empty rooms of one height. Low walls with a wooden cap, papered piers, wide ways from one room into the next, and stretches where there never was a lamp"), ("BUSY", "As before", "Every kind of room, as the add-on made them up to version 1.8")])
+    calm: EnumProperty(name="Rooms", default="BUSY", update=rooms_as, items=[("LORE", "Lore accurate", "As the found recordings show the place: much more yellow, big halls with piers shaped like a cross, solid blocks and walls that just end, large ceiling tiles, and only the kinds of room that were seen there. Rooms lose their things first and their shape later"), ("CALM", "Open and calm", "Wide, nearly empty rooms of one height. Low walls with a wooden cap, papered piers, wide ways from one room into the next, and stretches where there never was a lamp"), ("BUSY", "As before", "Every kind of room, as the add-on made them up to version 1.8")])
     boards: EnumProperty(name="Ceiling tiles", default="SMALL", items=[("LONG", "61 x 122 cm", "Long tiles. A lamp takes the place of exactly one"), ("SMALL", "61 x 61 cm", "Square tiles. A lamp takes the place of two"), ("WIDE", "127 x 114 cm", "Very large tiles with lamps just as large, four thick tubes in each, as in the best known films about these rooms")])
     loose: FloatProperty(name="Loose ceiling tiles", default=.35, min=0, max=1, subtype="FACTOR", description="In how many rooms a few tiles of the ceiling are lifted, pushed up or turned a little. Each is an object of its own, so you can move or delete it. 0: none")
     lifted: FloatProperty(name="How far lifted", default=1, min=0, soft_max=4, description="How far loose ceiling tiles stand out of their frame. 1: 4 to 19 mm, as in a real office. 0: they lie flat")
@@ -171,6 +180,7 @@ class Volume(PropertyGroup):
     lights_on: ON("Lamps on", True)
     tint_on: ON("Tint", False)
     tint: C("Light colour")
+    yellow: F("Old yellow light", 0, 0, 1.5, "Only in the yellow rooms: lamps shine a little green, as old tubes do, and walls, carpet and ceiling are warmer. Lit places turn greenish yellow and shadows brown. 0: none")
     paper: F("Wallpaper print", 1, 0, 3, "How clearly the print on the yellow wallpaper shows. 0: plain yellow walls")
     lines: F("Wallpaper lines", 1, 0, 3, "The fine lines from top to bottom in the yellow wallpaper, and the seams between its rolls. 0: none")
     marks: F("Carpet marks", 1, 0, 3, "Strokes in the carpet where its pile was pushed over. 0: freshly laid")
@@ -254,6 +264,7 @@ class LIMINAL_OT_volume(Op, Operator):
         context.view_layer.objects.active = ob
         if context.scene.render.engine != "CYCLES":
             volume.setup_render(context.scene)
+            volume.soft_view(context.scene)
             post.fit(context.scene)
 
 
@@ -270,6 +281,7 @@ class LIMINAL_OT_use(Op, Operator):
         volume.fresh(context.object.liminal)
         if context.scene.render.engine != "CYCLES":
             volume.setup_render(context.scene)
+            volume.soft_view(context.scene)
             post.fit(context.scene)
 
 
@@ -674,7 +686,7 @@ class LIMINAL_PT_lamps(NeedsVolume, Panel):
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
-        for k in ("lights_on", "beam", "tint_on", "tint"):
+        for k in ("lights_on", "beam", "yellow", "tint_on", "tint"):
             if k != "tint" or p.tint_on:
                 c.prop(p, k)
         r = c.row(align=True)

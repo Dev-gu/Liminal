@@ -61,7 +61,7 @@ export function genChunk(seed0,cx,cy,mem){ const base=mem.base,fl=mem.fl||0,plan
   function trimOf(ez,fz,sd,R,d,part=3){ if(R.z)return; const t=themeOf(R.pat),lost=k=>R.w>1&&U(R.id,k)<.13*R.w,n=[-d[1]*sd,d[0]*sd],w=sd>0?[-d[0],-d[1]]:d,z=R.fz,an=q=>q??6;
     const S=(D,z0,z1,mt)=>{ if(!(part&(z0>1.9?1:2)))return; const c=(z0+z1)/2,e=ez(c),f=fz(c),A=sd>0?f.R:e.R,B=sd>0?e.L:f.L; if((B[0]-A[0])*w[0]+(B[1]-A[1])*w[1]<.03)return; slab(A,B,w,n,D,z0,z1,MAT[mt],an(sd>0?f.g:e.g),an(sd>0?e.l:f.l)); if(sd>0)for(const[q,g]of[[e,d],[f,[-d[0],-d[1]]]])if(q.alone)slab(q.L,q.R,[g[1],-g[0]],[-g[0],-g[1]],D,z0,z1,MAT[mt],6,6) };
     if(t.wain&&R.H-z>1.9&&!lost(61)){const[h,lo,rail]=t.wain;S(.012,z,z+h,lo);S(rail===lo?.013:.030,z+h,z+h+.035,rail);if(t.base)S(.024,z,z+t.base[1],t.base[0])} else if(t.base&&!lost(62))S(.013,z,z+t.base[1],t.base[0]);
-    if(R.calm&&U(R.id,66+(Math.abs(d[0])>.5?0:1))<.6)S(.028,z+.43,z+.515,'woodDark'); // a rail against carts and chairs
+    if(R.calm&&U(R.id,66+(Math.abs(d[0])>.5?0:1))<.35)S(.028,z+.43,z+.515,'woodDark'); // a rail against carts and chairs
     if(hook.deep&&part&2)foot(ez,fz,sd,R,d,n,w,!t.base||lost(62)?0:t.wain?.024:.013);
     if(!t.fam&&R.v[2]>.5&&R.v[2]<.53)S(.013,.92,.98,'trim'); if(t.crown&&R.H>2.3&&!lost(63)){S(.030,R.H-.11,R.H-.045,t.crown);S(.065,R.H-.045,R.H-.001,t.crown)} }
   // Where wall and floor meet nothing is quite straight: the floor covering creeps up a little here and less there, and the foot of a bare wall bulges by a few millimetres

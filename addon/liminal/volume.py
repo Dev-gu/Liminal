@@ -60,8 +60,14 @@ def prepare(ob):
 
 def fresh(p):
     """What a new volume starts with. Volumes in older files keep what they were made with."""
-    p.calm, p.boards, p.paper, p.lines, p.marks, p.stops, p.warp = "CALM", "LONG", .04, 1.8, .3, .35, .3
+    p.calm, p.boards, p.paper, p.lines, p.marks, p.stops, p.warp = "CALM", "LONG", .04, 1.8, .3, 0, .3
     p.ceiling_color = .88, .825, .72
+    p.beam, p.yellow = 165, 1
+
+
+def soft_view(scene):
+    """The picture a new scene starts with: softer between light and dark, as an old recording is."""
+    scene.view_settings.look, scene.view_settings.exposure = "AgX - Medium Low Contrast", 1.6
 
 
 def squares(ob, dg):
@@ -494,6 +500,7 @@ def reached(p, objects, shapes):
     return {r.index for r in p.rooms if r.level in at}
 
 
+YELLOW = {"walls": (1, .90, .80), "floor": (1, .94, .88), "ceiling": (1.02, .958, .972), "tile": (1.02, .958, .972), "lamp": (.78, 1, .78)}  # measured on pictures of such rooms: old tubes shine a little green, and the paper turns what bounces off it warm again
 SHADES = {"walls": "wall_color", "floor": "floor_color", "ceiling": "ceiling_color", "tile": "ceiling_color"}
 
 
@@ -567,6 +574,8 @@ def refresh(ob):
         own = o.liminal_thing
         st = p.stops + (f.stops if f else 0) + (r.stops if r else 0)
         on = (r.lights_on if r else True) and (f.lights_on if f else True) and p.lights_on
+        old = p.yellow if r and r.name == "The Yellow Rooms" else 0
+        aged = lambda k: [1 + old * (x - 1) for x in YELLOW[k]]
         new = put(o, "room_stops", st) | put(o, "stops", own.stops)
         new |= put(o, "off", 0. if on and own.on else 1.)
         new |= put(o, "dirt", p.dirt + (f.dirt if f else 0) + (r.dirt if r else 0) + own.dirt)
@@ -576,9 +585,9 @@ def refresh(ob):
         elif part == "floor":
             new |= put(o, "marks", p.marks - 1)
         if part in SHADES:
-            new |= put(o, "relief", p.relief - 1) | put(o, "shade", [x - 1 for x in getattr(p, SHADES[part])])
+            new |= put(o, "relief", p.relief - 1) | put(o, "shade", [x * y - 1 for x, y in zip(getattr(p, SHADES[part]), aged(part))])
         new |= put(o, "forgotten", p.forgotten + (f.forgotten if f else 0) + (r.forgotten if r else 0))
-        t = own.tint if own.tint_on else r.tint if r and r.tint_on else p.tint if p.tint_on else None
+        t = own.tint if own.tint_on else r.tint if r and r.tint_on else p.tint if p.tint_on else aged("lamp") if old else None
         new |= put(o, "tint", [*t, 1.] if t else [0., 0., 0., 0.])
         gone = bool(r and r.hidden or f and f.hidden)
         if part in ("object", "light") and o.get("rank", 0) > 0 and not o.get("lamp_model"):
