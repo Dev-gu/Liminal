@@ -2006,6 +2006,7 @@ class LIMINAL_PT_film(Side, Panel):
             k.prop(o, '["room_light"]', text="Lit by the room", slider=True)
             k.prop(o, '["brightness"]', text="Brightness")
             k.prop(o, '["distance"]', text="Nearer or farther")
+            k.operator("liminal.in_front", icon="MOD_SOLIDIFY").name = o.name
         c.operator("liminal.sound", icon="SPEAKER")
         c.operator("liminal.expose", icon="LIGHT_SUN")
         c.prop(context.scene.view_settings, "exposure", text="Exposure")
@@ -2026,6 +2027,28 @@ class LIMINAL_PT_film(Side, Panel):
         r = c.row(align=True)
         r.operator("liminal.render", icon="RENDER_ANIMATION")
         r.operator("liminal.render", text="Go on", icon="PLAY").go_on = True
+
+
+class LIMINAL_OT_in_front(Op, Operator):
+    """Where somebody reaches into a wall of the rooms, the wall covers them. This brings them out in front of it in the pictures you choose. They stay as big as they were filmed"""
+    bl_idname, bl_label = "liminal.in_front", "Keep in front of the walls"
+    name: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    first: IntProperty(name="From picture", min=0)
+    last: IntProperty(name="To picture", min=0)
+
+    def invoke(self, context, event):
+        s = context.scene
+        self.first, self.last = (s.frame_preview_start, s.frame_preview_end) if s.use_preview_range else (s.frame_current, min(s.frame_end, s.frame_current + 30))
+        return context.window_manager.invoke_props_dialog(self)
+
+    def go(self, context):
+        s, ob = context.scene, bpy.data.objects.get(self.name)
+        if not ob or not ob.get("liminal_person"):
+            raise RuntimeError("This person is not in the scene any more")
+        if bpy.app.is_job_running("RENDER"):
+            raise RuntimeError("Wait until the render is finished")
+        n, near = person.in_front(s, ob, *sorted((self.first, self.last)))
+        self.report({"INFO"}, "Brought in front of the wall in %d pictures, %.0f %% nearer at most" % (n, 100 - near * 100) if n else "Nobody reaches into a wall in these pictures")
 
 
 class LIMINAL_OT_show_clip(Op, Operator):
@@ -2111,7 +2134,7 @@ class LIMINAL_PT_sound(Side, Panel):
         c.operator("liminal.sound", icon="SPEAKER")
 
 
-CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_pin, LIMINAL_OT_steady, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
+CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_in_front, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_pin, LIMINAL_OT_steady, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
 
 
 def register():

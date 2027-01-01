@@ -262,6 +262,69 @@ def hit(ob, at, way):
     return (e.matrix_world @ p - at).length, .5 + p.x / -p.z * zoom, .5 - p.y / -p.z * zoom * w / h
 
 
+def in_front(scene, ob, first, last, room=.03, least=.5):
+    """Pictures first to last: wherever somebody reaches into a wall, or stands behind it, they come nearer to the camera and smaller by
+    the same amount, so the picture shows them exactly as they were filmed. least: what is nearer than this part of the way is not a wall they
+    lean on but something they are meant to be behind. Returns how many pictures needed it, and how near the nearest is (1: as measured)."""
+    from .volume import bags
+    now, path, own = scene.frame_current, '["distance"]', {o.name for o in everyone(ob.parent.parent)[0] + everyone(ob.parent.parent)[1]}
+    ad = ob.animation_data
+    was = [c for b in (bags(ad.action) if ad and ad.action else []) for c in b.fcurves if c.data_path == path]
+    usual = lambda k: was[0].evaluate(k) if was and len(was[0].keyframe_points) else float(ob["distance"])
+    side = 4  # comes and goes over a few pictures instead of jumping
+    span = range(max(scene.frame_start, first - 2 * side - 1), min(scene.frame_end, last + 2 * side + 1) + 1)
+    base, need = {k: usual(k) for k in span}, dict.fromkeys(span, 1.)
+    try:
+        for k in range(first, last + 1):
+            scene.frame_set(k)
+            dg = bpy.context.evaluated_depsgraph_get()
+            e = ob.evaluated_get(dg)
+            n = len(e.data.vertices)
+            if k not in need or n < 9:
+                continue
+            V = np.empty(n * 3, np.float32)
+            e.data.vertices.foreach_get("co", V)
+            V = V.reshape(-1, 3)
+            V = V[V[:, 2] < -.01]
+            M, eye = e.matrix_world, e.matrix_world.translation.copy()
+            for v in V[::max(1, len(V) // 2500)]:
+                d = M @ Vector(v.tolist()) - eye
+                far = d.length
+                d.normalize()
+                at, left = 0., far + room
+                for _ in range(12):
+                    hit_, p, _, _, o, _ = scene.ray_cast(dg, eye + d * at, d, distance=left - at)
+                    if not hit_:
+                        break
+                    at = (p - eye).length
+                    if o.name not in own:
+                        q = (at - room) / far
+                        if least <= q < min(need[k], .998):
+                            need[k] = q
+                        break
+                    at += .0005
+                    if at >= left:
+                        break
+    finally:
+        scene.frame_set(now)
+    if min(need.values()) >= 1:
+        return 0, 1.
+    low = {k: min(need.get(j, 1.) for j in range(k - side, k + side + 1)) for k in span}
+    for k in span:  # the mean of what is low enough for its neighbours is low enough here
+        v = [low.get(j, 1.) for j in range(k - side, k + side + 1)]
+        ob["distance"] = base[k] * sum(v) / len(v)
+        ob.keyframe_insert(path, frame=k)
+    for b in bags(ob.animation_data.action):
+        for c in b.fcurves:
+            if c.data_path == path:
+                for q in c.keyframe_points:
+                    if span[0] <= round(q.co.x) <= span[-1]:
+                        q.interpolation = "LINEAR"
+                c.update()
+    scene.frame_set(now)
+    return sum(v < 1 for v in need.values()), min(need.values())
+
+
 def renew(folder, obs):
     """The pictures of the cutout changed on the disk: shows what is there now, also in the shadows."""
     with open(os.path.join(folder, "clip.json")) as f:

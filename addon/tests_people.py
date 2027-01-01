@@ -70,5 +70,13 @@ bpy.ops.liminal.hide_person(name=got[1].name);B=shot('one');g=at(B,.6,.5);ok('hi
 P0=camtrack.filmed(f.place);ok('the shot knows where people stand',len(P0)>3 and all(abs(p.y-3)<.4 and abs(p.x)<.2 for _,p in P0),P0[0][1].to_tuple(2))
 me=bpy.data.meshes.new('w');me.from_pydata([(-9,-9,0),(9,-9,0),(9,9,0),(-9,9,0)],[],[(0,1,2,3)]);fl=bpy.data.objects.new('floor',me);s.collection.objects.link(fl);[setattr(o,'hide_viewport',True) for o in got+rest];bpy.context.view_layer.update();dg=bpy.context.evaluated_depsgraph_get();ok('free floor is fine',camtrack.roomy(s,dg,f.place.matrix_world,P0))
 me=bpy.data.meshes.new('w');me.from_pydata([(-9,3.1,0),(9,3.1,0),(9,3.1,3),(-9,3.1,3)],[],[(0,1,2,3)]);wa=bpy.data.objects.new('wall',me);s.collection.objects.link(wa);bpy.context.view_layer.update();dg=bpy.context.evaluated_depsgraph_get();ok('a wall in their back is not',not camtrack.roomy(s,dg,f.place.matrix_world,P0))
+# a wall half a hand before the person: brought out in the chosen pictures, covering the same spot, and only there
+s.frame_start,s.frame_end=1,N;me=bpy.data.meshes.new('w');me.from_pydata([(-9,2.8,-1),(9,2.8,-1),(9,2.8,4),(-9,2.8,4)],[],[(0,1,2,3)])
+if person.everyone(f.place)[0]:
+    o=person.everyone(f.place)[0][0];o.hide_viewport=False;w=bpy.data.objects.new('near wall',me);s.collection.objects.link(w)
+    def seen(k):s.frame_set(k);p=pts(o);e=o.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world;q=np.array([e.inverted()@Vector(x) for x in p]);q=q[q[:,2]<-.01];return p[:,1].max(),np.percentile(q[:,0]/-q[:,2],[0,50,100]),np.percentile(q[:,1]/-q[:,2],[0,50,100])
+    a,b=seen(15),seen(2);n,near=person.in_front(s,o,15,16);c2,d=seen(15),seen(2);ok('in front of the wall',n==2 and a[0]>2.8>c2[0]+.02 and .5<near<1,n,round(near,3),round(float(a[0]),2),round(float(c2[0]),2));ok('covers the same spot',np.allclose(a[1],c2[1],atol=1e-3) and np.allclose(a[2],c2[2],atol=1e-3));ok('other pictures stay',abs(b[0]-d[0])<1e-3);ok('nothing to do is nothing done',person.in_front(s,o,15,16)[0]==0)
+else:print('TEST FAIL nobody left for the wall test')
+bpy.data.objects.remove(w)
 e=bpy.data.objects.new('Mine',None);s.collection.objects.link(e);film.join_group(f,s,[e]);film.drop(f);ok('all go together, own things stay','Mine' in s.objects and not [o for o in s.objects if o.get('liminal_person') or o.get('liminal_body')])
 liminal.unregister();print('TEST done')

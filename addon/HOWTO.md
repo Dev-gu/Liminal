@@ -57,6 +57,7 @@ Settings worth knowing:
 - **Cutout detail**, **Sharpen** and **Even out light** need another press on *Cut me out*.
 - If you cut a clip out again after the video was rendered, press *Go on*. Only the pictures in which something changed are rendered again. The old ones are kept in the folder `pictures before`.
 - Every person has their own box with *Lit by the room*, *Brightness*, *Nearer or farther* and a button that hides them.
+- *Keep in front of the walls* in the same box helps where a wall of the rooms covers somebody for a while. Give the first and the last picture; only these change, with a soft start and end over a few pictures. Then render these pictures again.
 
 Shadows need no setting. The add-on follows head, arms, hands, legs and feet of everybody and lets a body in the same pose throw the shadow, also where the picture cuts somebody off.
 
@@ -245,6 +246,7 @@ The stages at a point, in this order:
 | --- | --- |
 | This walk goes through a wall here | Press *Another spot*, move the shot, make the box larger, or switch on *Rooms from your walk* |
 | Somebody looks too near or too far away | Use *Nearer or farther* in their box |
+| A wall swallows somebody's head or arm | Press *Keep in front of the walls* in their box and give the pictures |
 | Somebody in the background should not be there | Hide them with the button in their box |
 | A photo or furniture was cut out as a person | *Click a wrong piece away*, then click it |
 | Too dark or too bright | Press *Set brightness*, or use *Exposure* |
