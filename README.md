@@ -19,8 +19,6 @@ A Blender add-on that builds liminal spaces: endless, randomly generated Backroo
 - **Flashlight, dust in the air, a place that changes over time,** and a camera look with an optional VHS tape.
 - **Effects breakdown:** one press renders the film, and another film that takes it apart layer by layer.
 
-  ![One picture of an effects breakdown](addon/guide/vfx.jpg)
-
 ## Files
 - `addon/`: the add-on, its guide and its tests
 - `blender/`: the scripts that make the objects, textures and people in Blender

@@ -1,6 +1,6 @@
 # Liminal for Blender
 
-Endless back rooms inside a box you shape, with the same generator, materials and models as the game.
+Endless back rooms inside a box you shape, with our own generator, materials and models.
 
 **Install:** download [`liminal-blender.zip`](../download/liminal-blender.zip) from this repository. In Blender 5: Edit, Preferences, Get Extensions, arrow at the top right, Install from Disk. The panel is in the 3D view: press N, tab Liminal.
 
@@ -8,7 +8,7 @@ Endless back rooms inside a box you shape, with the same generator, materials an
 
 **Rooms:** New volume, stretch the box (taller gives more floors, any closed mesh works too), Generate. Light, dirt and objects have sliders for the whole box, each floor, each room and each object. Hide roof opens one floor in the 3D view so you can look in from above. *Light angle* says how wide ceiling lamps throw their light: narrower gives people and furniture clearer shadows, 180 is even light from everywhere.
 
-**Rooms:** the list above the video size says what the one button builds. The classic yellow Backrooms are the default; "As it comes" and every other style of the game are there too.
+**Rooms:** the list above the video size says what the one button builds. The classic yellow Backrooms are the default; "As it comes" and every other style are there too.
 
 **Shadows of people:** a clip only shows somebody's front, so the add-on follows arms, hands, fingers, legs and feet of everybody in every picture and builds a body from them, for the shadow alone. It also puts right how far away somebody is, so feet stand on the floor and throw their shadow there, bent down or on their knees too. Nothing to set.
 
