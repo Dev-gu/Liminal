@@ -68,6 +68,7 @@ def fresh(p):
 def soft_view(scene):
     """The picture a new scene starts with: softer between light and dark, as an old recording is."""
     scene.view_settings.look, scene.view_settings.exposure = "AgX - Medium Low Contrast", 1.6
+    scene.cycles.diffuse_bounces = 12  # light finds its way into the far corners. In such rooms this costs next to nothing
 
 
 def squares(ob, dg):
@@ -500,7 +501,7 @@ def reached(p, objects, shapes):
     return {r.index for r in p.rooms if r.level in at}
 
 
-YELLOW = {"walls": (1, .90, .80), "floor": (1, .94, .88), "ceiling": (1.02, .958, .972), "tile": (1.02, .958, .972), "lamp": (.78, 1, .78)}  # measured on pictures of such rooms: old tubes shine a little green, and the paper turns what bounces off it warm again
+YELLOW = {"walls": (1, .885, .80), "floor": (1, .93, .89), "ceiling": (1.02, .958, .972), "tile": (1.02, .958, .972), "lamp": (.73, 1, .76)}  # measured on pictures of such rooms: old tubes shine a little green, and the paper turns what bounces off it warm again
 SHADES = {"walls": "wall_color", "floor": "floor_color", "ceiling": "ceiling_color", "tile": "ceiling_color"}
 
 
@@ -732,7 +733,7 @@ def setup_render(scene, samples=64):
     c.use_denoising, c.denoiser = True, "OPENIMAGEDENOISE"
     if hasattr(c, "denoising_use_gpu"):
         c.denoising_use_gpu = True
-    c.max_bounces, c.diffuse_bounces, c.glossy_bounces, c.transmission_bounces, c.transparent_max_bounces = 12, 6, 8, 8, 32
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces, c.transmission_bounces, c.transparent_max_bounces = 12, max(6, c.diffuse_bounces), 8, 8, 32
     c.sample_clamp_indirect = 8
     c.caustics_reflective = c.caustics_refractive = False
     scene.view_settings.view_transform = "AgX"

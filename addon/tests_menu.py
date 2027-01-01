@@ -106,7 +106,7 @@ for q in (v.liminal, *v.liminal.rooms):
 v.liminal.yellow = 1
 r = {q.index: q.name for q in v.liminal.rooms}
 T = [(r.get(o.get("room", -1)) == "The Yellow Rooms", o["tint"][3], [round(x, 2) for x in o["tint"][:3]]) for o in volume.members(volume.root_of(v)) if o.get("part_of") in ("lamps", "light", "walls")]
-check(T and all((t[1] == 1 and t[2] == [.78, 1, .78]) if t[0] else t[1] == 0 for t in T), "old yellow light reaches the yellow rooms and no others %s" % [sum(t[0] for t in T), len(T)])
+check(T and all((t[1] == 1 and t[2] == [.73, 1, .76]) if t[0] else t[1] == 0 for t in T), "old yellow light reaches the yellow rooms and no others %s" % [sum(t[0] for t in T), len(T)])
 v.liminal.calm = "LORE"
 check(abs(v.liminal.stops + .6) < 1e-4 and v.liminal.boards == "WIDE", "lore accurate brings its tiles and light")
 import glob

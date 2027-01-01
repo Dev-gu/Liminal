@@ -200,6 +200,7 @@ def uv(b):
 
 
 # ---- a painted surface: colour, normal and roughness from its pictures ----
+PLAIN = {"yellowA": (.8191, .7288, .3066), "yellowB": (.8342, .7528, .3529)}  # their colour without the print
 FAINT = {"yellowA": .7177, "yellowB": .7412}  # wallpapers whose print all but vanishes in the light of a room, and how bright they are on average
 PILE = {"carpet": 1., "officecarpet": .55, "hallcarpet": .7, "shopcarpet": .45, "redcarpet": .8, "browncarpet": .8}  # carpets, and how clearly strokes show in their pile
 
@@ -236,6 +237,7 @@ def surface(tex, vary, turn):
         if tex in FAINT:  # paper with its print tone on tone: clear in one place, nearly gone in the next, as it is on a wall that hung in this light for years. The slider in the menu takes it further or away
             s = b.sep(plain)
             off = b.sub(b.mul(b.vec("DOT_PRODUCT", col, (.2126, .7152, .0722), out=1), 1 / FAINT[tex]), 1)
+            col = b.mix(b.lim(b.add(1, b.attr("print", "OBJECT").outputs["Fac"])), PLAIN[tex], col)  # below 1 the print that is in the picture itself goes too
             much = b.range(b.noise(b.xyz(b.mul(s[0], .9), b.mul(s[1], .55), 5.1), 1, 2), .3, .7, .55, 1.25)
             off = b.mul(off, b.mul(b.mul(b.add(1, b.attr("print", "OBJECT").outputs["Fac"]), 2.1), much))
             off = b.math("MAXIMUM", b.math("MINIMUM", off, .10), -.34)
@@ -321,10 +323,11 @@ def surface(tex, vary, turn):
             f = b.vec("ABSOLUTE", b.vec("SUBTRACT", b.vec("FRACTION", b.vec("ADD", cell, (.5, .5, 0))), (.5, .5, 0)))
             fs = b.sep(f)
             d = b.math("MINIMUM", b.mul(fs[0], wide), b.mul(fs[1], deep_))
-            joint, bar = b.smooth(.0170, .0160, d), b.smooth(.0122, .0114, d)
+            joint, bar = b.smooth(b.add(.0170, b.mul(big, .0035)), .0160, d), b.smooth(.0122, .0114, d)  # large boards lie with a wider gap
             side = b.vec("ADD", b.vec("FLOOR", b.vec("ADD", b.vec("SCALE", cell, scale=2), (.5, .5, 0))), (.25, .25, 41))  # not every board lies equally close to its rail
             deep = b.range(b.sep(b.white(side))[1], 0, 1, .62, .34)
-            rail = b.mix(.6, (.70, .665, .55), col)
+            deep = b.mul(deep, b.sub(1, b.mul(big, .22)))
+            rail = b.mix(.6, b.mix(big, (.70, .665, .55), (.50, .465, .38)), col)
             col = b.mix(bar, b.mix(joint, col, b.mix(1, col, deep, "MULTIPLY")), rail)
             ro = b.mixf(bar, ro, .42)
             n = b.vec("NORMALIZE", b.mixv(bar, n, geo.outputs["Normal"]))
