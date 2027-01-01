@@ -28,7 +28,7 @@ bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair
 toaster,sink,refrigerator,book,clock,vase,scissors,teddy bear,hair drier,toothbrush,banner,blanket,bridge,cardboard,counter,curtain,door,floor,flower,fruit,gravel,house,light,mirror,
 net,pillow,platform,playing field,railroad,river,road,roof,sand,sea,shelf,snow,stairs,tent,towel,tree,fence,ceiling,sky,cabinet,table,pavement,mountain,grass,dirt,paper,food,building,
 rock,rug,window""".replace("\n", "").split(",")
-sys.path[:0] = [os.path.join(R, "python"), os.path.join(R, "code"), os.path.join(R, "code_sam2matting")]
+sys.path[:0] = [os.path.join(R, "python"), os.path.join(R, "code"), os.path.join(R, "code_sam2matting"), os.path.dirname(os.path.abspath(__file__))]
 os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TORCH_HOME=os.path.join(R, "cache"))
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
@@ -1079,6 +1079,15 @@ def together(fr, one, two, other, ids, fps, base, share):
                 b = np.maximum(b, a * wide(cv2.dilate(tear.astype(np.uint8), ker(2)) & (theirs < .5)))
             if gap.any():
                 b = np.maximum(b, 255 * wide(cv2.dilate(gap, ker(4)) & (theirs < .5)))
+            tip = solid((x > .75) & (y < .6) & (e > .6) & (theirs < .5) & ~room, 2)
+            if tip.any():  # the end of a fast finger, curls at a neck: the first has it, the third has it, it hangs on somebody, and the film says that it looks more like them than like the place beside it
+                small = cv2.resize(fr[k], y.shape[::-1], interpolation=cv2.INTER_AREA).astype(np.float32)
+                tip = solid(tip & alike(small, tip, y > .9, (x < .2) & (e < .5) & (anyone < .05)), 2)
+                n, l = cv2.connectedComponents(tip)
+                deep, touch = cv2.distanceTransform(np.pad(tip, 1, mode="edge"), cv2.DIST_L2, 5)[1:-1, 1:-1], cv2.dilate((y > .6).astype(np.uint8), ker(3)) > 0
+                tip = np.isin(l, [j for j in range(1, n) if 2.5 < deep[l == j].max() < 20 and e[l == j].mean() > .8 and touch[l == j].any() and not half[l == j].any() and not third(small, l == j, y > .9, (x < .2) & (anyone < .1))]).astype(np.uint8)
+            if tip.any():
+                b = np.maximum(b, a * wide(cv2.dilate(tip, ker(5)) & (theirs < .5)))
             # a streak that is only half there, in the middle of somebody and nowhere near a real opening
             full = closed(np.maximum(anyone, gap))
             streak = (full - np.maximum(anyone, gap) > .06) & (full > .9) & (x > .3) & (anyone > .45) & (y > theirs) & (cv2.erode(e, ker(8)) > .9) & (cv2.dilate(((anyone < .25) & (gap == 0)).astype(np.uint8), ker(6)) == 0) & ~room
@@ -1097,6 +1106,43 @@ def together(fr, one, two, other, ids, fps, base, share):
     with ThreadPoolExecutor(8) as e:
         one.update(zip(ids, e.map(join, ids)))
     say("Putting the outlines together", base + share)
+
+
+def alike(film, spots, them, place, reach=26, close=3):
+    """Which of the spots look more like somebody close by than like the place close by. All of it is small. Every spot is compared with the colours it is nearest to on either side."""
+    n, l, st, _ = cv2.connectedComponentsWithStats(spots.astype(np.uint8))
+    film, out = cv2.GaussianBlur(film, (0, 0), .8), np.zeros(spots.shape, np.float32)
+    dark, film = film.mean(-1) < 60, 60 * np.log(film + 12)  # by how many times brighter, not by how much: a brown couch beside black trousers is another thing
+    for j in range(1, n):
+        x0, y0 = max(0, st[j, 0] - reach), max(0, st[j, 1] - reach)
+        at = np.s_[y0:st[j, 1] + st[j, 3] + reach, x0:st[j, 0] + st[j, 2] + reach]
+        m, f = l[at] == j, film[at]
+        near = cv2.dilate(m.astype(np.uint8), np.ones((2 * reach + 1,) * 2, np.uint8)) > 0
+        some = [f[near & q[at]] for q in (them, place)]
+        if min(len(q) for q in some) < 30:
+            continue
+        p, q = (np.partition(np.linalg.norm(f[m][:, None] - c[::max(1, len(c) // 250)][None], axis=-1), 4, 1)[:, 4] for c in some)
+        v = np.zeros(m.shape, np.float32)
+        v[m] = (p < .65 * q) & (~dark[at][m] | (p < close))  # in doubt it is the place, and in the dark everything is a little alike
+        out[at] += cv2.GaussianBlur(v, (0, 0), 2) / np.maximum(cv2.GaussianBlur(m.astype(np.float32), (0, 0), 2), 1e-3) * m
+    return out > .5
+
+
+def third(film, spot, them, place, most=10):
+    """Whether a spot is neither somebody, nor the place, nor a mix of both as at the edge of a fast hand, but a third thing between them: what lies in the crook of a hand, darker than the hand and the wall. All of it is small. Compared is only what is right beside it."""
+    y, x = np.nonzero(spot)
+    at = np.s_[max(0, y.min() - 16):y.max() + 17, max(0, x.min() - 16):x.max() + 17]
+    m, them, place = spot[at].astype(np.uint8), them[at], place[at]
+    lab = cv2.cvtColor(cv2.GaussianBlur(film[at], (0, 0), .8).clip(0, 255).astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    close, near = (cv2.dilate(m, np.ones((n, n), np.uint8)) > 0 for n in (17, 29))
+    a = lab[close & them] if (close & them).sum() >= 15 else lab[near & them]
+    b = lab[near & place]
+    if len(a) < 5:
+        return False
+    v, a = np.median(lab[m > 0], 0), np.median(a, 0)
+    d = (np.median(b, 0) if len(b) > 5 else a) - a
+    off = float(np.linalg.norm(v - a - d * np.clip((v - a) @ d / max(float(d @ d), 1e-6), 0, 1)))
+    return off > most or (off > .6 * most and v[0] < a[0] - 8)  # darker than somebody and than the place: less is enough
 
 
 def see_through(film, a, sure):
@@ -1193,6 +1239,75 @@ def heads(fr, picks, outlines=()):
     del ask
     torch.cuda.empty_cache()
     return out
+
+
+def hazed(fr, q, fps):
+    """A lamp behind somebody lays a veil over their head. Where it was seen in one of the pictures looked at so far, it is measured several times a second. Gives picture number -> veil."""
+    import haze
+    picture = lambda c: (fr[c], q["soft"][c])
+    at = {q["todo"][k][0]: b for k, b in q["heads"].items()}
+    got = haze.find(at, picture)
+    if not any(v["haze"] @ haze.EYE > .015 for v in got.values()):
+        return {}
+    return haze.find(headed(fr, q, fps), picture)
+
+
+def headed(fr, q, fps):
+    """Where the head is, looked for several times a second. Gives picture number -> box. Done once for each person, and only if somebody asks."""
+    if "at_" in q:
+        return q["at_"]
+    at = q["at_"] = {q["todo"][k][0]: b for k, b in q["heads"].items()}
+    cs = sorted({c for c, _ in q["todo"].values()})
+    ask, step, last = Finder(), max(1, round(.25 * fps)), None
+    for c in cs[::step]:
+        if c in at:
+            last = at[c]
+            continue
+        a = q["soft"][c] > 127
+        y, x = np.nonzero(a)
+        if len(y) < 400:
+            continue
+        m = int(.06 * max(np.ptp(y), np.ptp(x)))
+        x0, y0 = max(0, x.min() - m), max(0, y.min() - m)
+        f = fr[c][y0:y.max() + m, x0:x.max() + m]
+        for _, b in sorted(ask(f, "a head.", .35), key=lambda b: -b[0])[:3]:
+            b = [max(0, b[0] + x0), max(0, b[1] + y0), b[2] + x0, b[3] + y0]
+            wide, high = b[2] - b[0], b[3] - b[1]
+            mine = a[b[1] + high // 4:b[3] - high // 4, b[0] + wide // 4:b[2] - wide // 4]
+            same = last is not None and np.hypot(b[0] + b[2] - last[0] - last[2], b[1] + b[3] - last[1] - last[3]) < 2 * (last[3] - last[1]) and .6 < high / max(1, last[3] - last[1]) < 1.6
+            if mine.size and mine.mean() > .8 and .5 < wide / max(1, high) < 1.6 and (same or face(ask, fr[c], b)):
+                at[c] = last = b
+                break
+    del ask
+    torch.cuda.empty_cache()
+    return at
+
+
+def evened(f, a, q, k, c, fps):
+    """A small picture of somebody in even light, good enough to see what is hair and what is skin. Gives light and outline."""
+    import haze
+    l, a = haze.small(f, a)
+    v = haze.between(q["veil"], c, fps)
+    if v is not None:
+        l = haze.clear(l ** (1 / 2.2), haze.veil(f, a, v)) ** 2.2
+    return (l * np.exp(-q["light"][k]) * q["tint"] * q["white"][k] * q["lift"][k]).astype(np.float32), a  # not cut off at white: a bright cheek would lose its colour and pass for a gleam
+
+
+def glossy(fr, q, fps):
+    """Whether somebody has black hair that came out grey, and how much. None if not."""
+    import gloss
+    import haze
+    if not q["heads"] or any(haze.between(q["veil"], c, fps) is not None for c, _ in q["todo"].values()):  # through a veil no colour can be trusted
+        return None
+
+    def look(at):
+        by, seen = {c: k for k, (c, _) in q["todo"].items()}, []
+        for c in sorted(at)[::max(1, len(at) // 40)]:
+            h, w = fr[c].shape[:2]
+            l, a = evened(fr[c], q["soft"][c], q, by[c], c, fps)
+            seen.append(gloss.parts(l, a, gloss.where(at, c, w, h, fps)))
+        return gloss.measure(seen)
+    return look(headed(fr, q, fps)) if look({q["todo"][k][0]: b for k, b in q["heads"].items()}) else None
 
 
 def face(ask, f, b):
@@ -2400,6 +2515,9 @@ def main():
         sizes += q["sizes"]
     if any(not q["heads"] for q in people):
         limbs(fr, [q for q in people if not q["heads"]])
+    import haze
+    for q in people:
+        q["veil"] = hazed(fr, q, fps) if q["heads"] else {}
     whole = float(np.clip(np.median(sizes), .2, 3)) if sizes else None if people else 1
     faces = [], []
     for q in people:
@@ -2416,6 +2534,9 @@ def main():
             if q["heads"] and k not in q["heads"]:
                 continue
             f, a = fr[c], q["soft"][c]
+            v = haze.between(q["veil"], c, fps)
+            if v is not None:
+                f = (haze.clear(f.astype(np.float32) / 255, haze.veil(f, a, v)) * 255).round().astype(np.uint8)
             if q["heads"]:  # black clothes are not a dark picture: the face says how bright it is
                 b = q["heads"][k]
                 bw, bh = b[2] - b[0], b[3] - b[1]
@@ -2445,7 +2566,11 @@ def main():
             lum, at = faces
         q["lift"], q["tint"] = dict(zip(ks, lifts(ks, lum, FPS, at))), tint / float(tint @ np.array([.07, .72, .21]))
         q["white"] = skin(ks, [(k, v * q["tint"]) for k, v in q.pop("tone")], FPS)
+    for q in people:
+        q["gloss"] = glossy(fr, q, FPS)
+    info["gloss"] = [q["gloss"] is not None for q in people]
     info["scale"] = whole
+    info["veil"] = sum(haze.between(q["veil"], c, fps) is not None for q in people for c, _ in q["todo"].values())
     stack = layers(people)
     name = lambda d, n: os.path.join(OUT, d if n == 0 else "%s %d" % (d, n + 1))
     for n in range(max(1, len(stack))):
@@ -2462,6 +2587,9 @@ def main():
         by, more_ = int(max(size) / 100) + 3, int(size[0] / 240) + 6  # so far round it what is almost black, and the fine detail, look for their colours
         col, there = feather(col[at].astype(np.float32), there, film[at].astype(np.float32) / 255, size[0], 4 + by + more_)
         there[there < .012] = 0
+        v = haze.between(q["veil"], shots[k][0], fps)
+        if v is not None:
+            col = haze.clear(col, cv2.resize(haze.veil(film, a, v), size[::-1], interpolation=cv2.INTER_LINEAR)[at])
         far = lambda m, r: cv2.dilate(m.astype(np.uint8), np.ones((2 * r + 1,) * 2, np.uint8)) > 0
         near = far(there > 0, 4)  # nothing of the place it was filmed in stays in the file
         on = far(near, by)
@@ -2477,7 +2605,16 @@ def main():
             out[at][near, :3] = (c[in_] * 255).round()
             cv2.imwrite(os.path.join(name(kind, n), "%04d.png" % k), out, fast)
         put("person", lit)
-        put("light", unlit(lit, there, q["tint"] * q["white"][k], q["lift"][k], q["lift"][k] * float(np.exp(-np.mean(q["light"][k]))), on, max(size)))
+        plain = unlit(lit, there, q["tint"] * q["white"][k], q["lift"][k], q["lift"][k] * float(np.exp(-np.mean(q["light"][k]))), on, max(size))
+        if q["gloss"]:
+            import gloss
+            c = shots[k][0]
+            h = gloss.where(q["at_"], c, *fr[c].shape[1::-1], FPS)  # the boxes are in dots of the small pictures, film may be larger
+            if h:
+                m = gloss.parts(*evened(film, a, q, k, c, FPS), h)[0]
+                m = cv2.resize(m, size[::-1], interpolation=cv2.INTER_LINEAR)[at][on]
+                plain = np.clip(gloss.dull(plain ** 2.2, m, q["gloss"]), 0, 1) ** (1 / 2.2)
+        put("light", plain)
     todo = sorted({k for q in people for k in q["todo"]})
     for q in people:
         q["order"], q["at"] = sorted(q["todo"]), 0

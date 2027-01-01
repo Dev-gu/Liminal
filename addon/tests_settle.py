@@ -133,6 +133,18 @@ cv2.ellipse(shirt, (480, 330), (110, 140), 0, 0, 360, 255, -1, cv2.LINE_AA)
 cv2.ellipse(g, (480, 330), (110, 140), 0, 0, 360, (120, 150, 205), -1)
 cv2.line(g, (300, 505), (250, 430), (20, 20, 20), 4)
 check("a cable beside a dark shirt is no hair", (S.strands(g, shirt)[0] == shirt).all())
+h = np.clip(wall, 0, 255).astype(np.uint8)  # black hair with a gleam on it, and a darker beam right above the head
+h[280:300] = np.clip(wall[280:300] - 32, 0, 255)
+head = np.zeros((720, 960), np.uint8)
+cv2.ellipse(head, (480, 520), (190, 230), 0, 0, 360, 255, -1, cv2.LINE_AA)
+h[head > 127] = (24, 24, 28)
+for x in range(400, 570, 14):
+    cv2.line(h, (x, 318), (x - 4, 345), (86, 86, 86), 5, cv2.LINE_AA)
+cv2.ellipse(h, (480, 600), (120, 150), 0, 0, 360, (120, 150, 205), -1)
+got = S.strands(h, head)[0]
+in_ = cv2.erode(head, np.ones((9, 9)))[308:360, 400:570] > 0
+check("a gleam on black hair is no hole", got[308:360, 400:570][in_].min() > 235, "%d" % got[308:360, 400:570][in_].min())
+check("a beam above the head is no hair", got[282:286, 300:660].mean() < 4, "%.1f" % got[282:286, 300:660].mean())
 f[:300] = np.random.default_rng(2).integers(0, 255, (300, 960, 3))
 check("before a busy wall nothing changes", (np.abs(S.strands(f, m)[0][:290].astype(int) - m[:290]) > 20).sum() == 0)
 print("done, %d bad" % bad)

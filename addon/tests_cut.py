@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "liminal", "ai", "cutout.py"), encoding="utf8").read()
-want = ("is_leg", "shelved", "face", "enter", "see_through", "between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
+want = ("is_leg", "shelved", "face", "enter", "see_through", "alike", "third", "between", "stacked", "same_one", "together", "doubted", "calm", "threads", "steady", "halves", "laid", "clearer", "spurs", "back_again", "present", "apart_from", "twice", "skin", "pale", "alone", "framed", "spared", "unlit")
 from concurrent.futures import ThreadPoolExecutor
 SEEN = {}
 SHELF = None
@@ -50,12 +50,12 @@ check("also not backwards", sorted(same_one({**arm, **swing}, 80, 60)) == sorted
 hidden = {i: disc(300 + i, 200, 80) for i in list(range(10, 30)) + list(range(55, 80))}
 check("the same person after a moment stays", len(same_one(hidden, 15, 60)) == len(hidden))
 # joining the outlines: the third model knows a couch from a leg, and closes a gap in the middle of people
-def joined(two, sure, other=(), one=None):
+def joined(two, sure, other=(), one=None, film=None):
     """two: the outline that counts, sure: where the third model sees people. Both 960 lines high."""
     SEEN.clear()
     SEEN[0] = cv2.resize(sure, (160, 120), interpolation=cv2.INTER_AREA)
     q = {0: (two if one is None else one).copy()}
-    together({0: np.zeros((960, 1280, 3), np.uint8)}, q, {0: two}, [{0: o} for o in other], [0], 60, 0, 0)
+    together({0: np.zeros((960, 1280, 3), np.uint8) if film is None else film}, q, {0: two}, [{0: o} for o in other], [0], 60, 0, 0)
     return q[0]
 
 
@@ -119,6 +119,27 @@ check("a head that is there as a ghost becomes solid", got[230:470, 430:770].min
 wrong = cv2.dilate(body, np.ones((1, 121), np.uint8))
 got = joined(body, wrong, one=wrong)
 check("a strip of floor along a leg stays out though both others want it", (got[:, 820:850] > 127).mean() < .01)
+def coloured(place, them, more, what):
+    """A film: the place, somebody in front of it, and something more, with a little noise."""
+    f = np.full((960, 1280, 3), place, np.float32)
+    f[more > 127] = what
+    f[body > 127] = them
+    return np.clip(f + np.random.default_rng(3).normal(0, 2, f.shape), 0, 255).astype(np.uint8)
+
+
+tip_ = cv2.line(np.zeros((960, 1280), np.uint8), (790, 400), (900, 340), 255, 40)
+whole_ = np.maximum(body, tip_)
+got = joined(body, whole_, one=whole_, film=coloured((60, 120, 180), (110, 120, 190), tip_, (112, 124, 192)))
+on_ = (cv2.erode(tip_, np.ones((13, 13), np.uint8)) > 0) & (np.arange(1280) > 815)
+check("the tip of a finger that only the second misses comes back", got[on_].min() > 230, "%d" % got[on_].min())
+crook = cv2.rectangle(np.zeros((960, 1280), np.uint8), (800, 400), (830, 640), 255, -1)
+film_ = coloured((170, 175, 180), (110, 120, 190), crook, (48, 50, 66))
+film_[620:960][body[620:960] > 127] = (46, 48, 64)  # further down the sleeve has the colour of that thing
+got = joined(body, np.maximum(body, crook), one=np.maximum(body, crook), film=film_)
+check("a dark thing beside a hand stays out, though a sleeve near it has its colour", (got[420:600, 812:826] > 127).mean() < .02, "%.3f" % (got[420:600, 812:826] > 127).mean())
+side = cv2.rectangle(np.zeros((960, 1280), np.uint8), (800, 300), (835, 900), 255, -1)
+got = joined(body, np.maximum(body, side), one=np.maximum(body, side), film=coloured((200, 205, 210), (32, 30, 30), side, (22, 29, 38)))
+check("the side of a dark couch beside black trousers stays out", (got[320:880, 812:830] > 127).mean() < .02, "%.3f" % (got[320:880, 812:830] > 127).mean())
 left_, right_ = body.copy(), body.copy()
 left_[:, 580:], right_[:, :660] = 0, 0
 got = joined(left_, body, [right_], one=body), joined(right_, body, [left_], one=body)

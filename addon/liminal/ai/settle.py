@@ -414,6 +414,10 @@ def strands(film, a, calm=None, ask=False):
     # wall seen between hairs, also where it was taken for somebody: no hair has the very colour of the wall
     deep = cv2.distanceTransform(cv2.copyMakeBorder(m, 1, 1, 1, 1, cv2.BORDER_REPLICATE), cv2.DIST_L2, 5)[1:-1, 1:-1]
     seen = cv2.morphologyEx(((t < .5) & (beside < 14) & (m > 0) & (deep < 120) & (cv2.dilate(skin.astype(np.uint8), el(14)) == 0)).astype(np.uint8), cv2.MORPH_OPEN, el(1))
+    n, l = cv2.connectedComponents(seen, connectivity=8)
+    full = np.bincount(l[t < .1], minlength=n) >= np.maximum(2, .1 * np.bincount(l.ravel(), minlength=n))
+    full[0] = False
+    seen = full[l].astype(np.uint8)  # somewhere in a hole there is nothing but wall. A gleam on black hair is as grey as half a wall, and never more
     through = ((t < .8) & (beside < 14) & (cv2.dilate(seen, el(7)) > 0)).astype(np.uint8) | seen  # and the finer hairs around that spot. A mere gleam on the hair has no wall in it
     core = cv2.erode(cv2.morphologyEx(cv2.copyMakeBorder(m & (1 - through), 40, 40, 40, 40, cv2.BORDER_REPLICATE), cv2.MORPH_OPEN, el(12)), el(5))[40:-40, 40:-40]
     core &= 1 - cv2.dilate(seen, el(8))
@@ -424,6 +428,12 @@ def strands(film, a, calm=None, ask=False):
         rail = np.isin(l, far)
         rail &= cv2.distanceTransform((~(rail & (away > 55))).astype(np.uint8), cv2.DIST_L2, 5) < 75  # hairs elsewhere on the head may hang on to it
         w *= 1 - np.clip(soft(cv2.dilate(rail.astype(np.uint8), el(3)), 1) * 1.3, 0, 1)
+    plain = (t > .06) & (t < .85) & (away > 6) & (np.abs(t - soft(t, 3)) < .06)
+    plain = cv2.morphologyEx(plain.astype(np.uint8), cv2.MORPH_OPEN, el(3))
+    if plain.any():  # darker than the wall, but wide and without a hair in it: another piece of wall, a beam or a shadow. Right up to the head, whatever has its colour is that
+        beam, some = spread(f, plain.astype(np.float32), 40)
+        same = (m == 0) & (some > 1e-3) & (np.abs(f - beam).max(-1) < 16)
+        w *= 1 - np.clip(soft(cv2.dilate(same.astype(np.uint8), el(1)), .7) * 1.2, 0, 1)
     if w.max() < .05:
         return a, None, None
     b = a / 255. * (1 - w) + t * w
