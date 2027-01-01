@@ -4,14 +4,15 @@ import os
 import bpy
 from bpy.app.handlers import persistent
 
-from . import breaks, exr, film, fixer, flashlight, post, tools, ui, vfx, volume, world
+from . import breaks, double, exr, film, fixer, flashlight, flight, post, tools, ui, vfx, volume, world
 
-PARTS = (ui, tools, film, fixer, exr, flashlight, vfx, post)
+PARTS = (ui, tools, film, fixer, exr, flashlight, double, vfx, post)
 
 
 @persistent
 def opened(*_):
     found_again()
+    flight.tidy()  # the file was saved in the middle of a breakdown
     for s in bpy.data.scenes:
         if s.render.engine == "CYCLES" and any(o.type == "MESH" and o.liminal.is_volume for o in s.objects):
             volume.use_card(s)

@@ -19,7 +19,19 @@ From a clip filmed with a phone to a finished video of you in the Backrooms, wit
 4. If you see *Get helper programs*, press it. It fetches Node.js, which runs the generator of the rooms.
 5. Press *Get AI files* once. They are 8.7 GB and are kept in the folder `LiminalAI` in your user folder. You only need them for cutting people out. After an update of the add-on the button can come back; then it fetches only what is new.
 
-![The panel Clip and video, with a clip in it](guide/panel.jpg)
+## The menu
+
+Five headings at the top of the tab, in the order you work. Only the panels of one heading are shown at a time.
+
+![The five headings of the menu](guide/menu.jpg)
+
+- **Rooms:** make them, change their look, set up single floors and rooms, break holes, look inside.
+- **Clip:** your filmed clip, the cutout, and where the shot stands in the rooms.
+- **Stand-ins:** the shadow of whoever films, and a figure that walks.
+- **Light & sound:** exposure, flashlight, sound.
+- **Render:** the film, post-processing, the VHS effect and the VFX breakdown.
+
+What you rarely need is folded away: click a small arrow to open it. While something runs in the background, its bar is right under the headings, whichever one you are in.
 
 ## Your first video
 
@@ -34,7 +46,7 @@ Blender opens its own render window. If it is closed by accident, the render goe
 
 ## Step by step
 
-All buttons are in the panel **Clip and video**.
+The buttons are under **Clip**, in *Import settings and single steps*; rendering is under **Render**.
 
 | Button | What it does |
 | --- | --- |
@@ -110,7 +122,7 @@ Switch on **Rooms from your walk** and the rooms are built around the way you wa
 
 1. Import the first clip.
 2. Press **Add the next clip**. It comes after the first one as a hard cut and starts where the first one ended, looking the same way.
-3. To start somewhere else, click the clip in the list and use *Move*, *Turn* or *Start at 3D cursor* in the panel **Move the shot**.
+3. To start somewhere else, click the clip in the list and use *Move*, *Turn* or *Start at 3D cursor* in the panel **Place in the rooms**.
 
 The arrows change the order and the cross takes a clip out. If the phone was put down at a wall in the clip, the add-on looks for a wall like it in the rooms, and that counts more than starting where the last clip ended. You can also pick or drop several zips at once.
 
@@ -119,12 +131,14 @@ The arrows change the order and the cross takes a clip out. If the phone was put
 1. Press **New volume** and stretch the box. A taller box gets more floors. *Use mesh* takes any closed mesh as the box.
 2. Press **Generate**. *Somewhere else* builds another part of the endless place.
 
-- **Whole volume**, **Floors** and **Rooms** have sliders for light, colour, dirt, how forgotten a place is, and how many objects there are.
+- **Look**, **Floors** and **Single rooms** have sliders for light, colour, dirt, how forgotten a place is, and how many objects there are.
 - **Hide roof** and **Hide walls** open a floor or a room so that you can look in. They can be hidden in the render as well.
-- **What gets generated** decides on the style, lamps, stairs, pits, bent rooms and more. Press *Generate* afterwards. *Loose ceiling tiles* sets how many tiles are pushed up, turned or tilted a little; 0 leaves the ceiling perfect.
+- **What gets generated** decides on the style, lamps, stairs, pits, bent rooms and more. Press *Generate* afterwards. *Loose ceiling tiles* sets in how many rooms a few tiles lie a little loose in their frame; 0 leaves the ceiling perfect.
+- **Walls, floors and ceilings**, folded into *Look*, colors each of the three and sets how strong the wallpaper's print and fine lines, the marks in the carpet and the relief of all surfaces are.
+- **Ready looks:** the small button in the head of *Look* lists them, such as *Freshly built* or *Long forgotten*. Type a name and press + to keep your own, for other projects too.
 - **Rooms of your own** puts a room of a certain size, shape and style where you want it.
 - Click an object to swap it for another, or to add one. What you moved by hand stays when you press *Generate* again, as long as *keep* is on.
-- **Stain strength** in *Whole volume* makes all stains fainter or stronger.
+- **Stain strength** in *Look*, *Walls, floors and ceilings*, makes all stains fainter or stronger.
 - **Flicker** writes the flickering of the lamps as animation.
 
 ![Two floors with the roof hidden](guide/rooms.jpg)
@@ -133,11 +147,11 @@ The arrows change the order and the cross takes a clip out. If the phone was put
 
 Behind every surface is what a real building has there: studs, insulation, pipes and cables in the walls, joists and boards under the floors, round metal ducts, pipes on hangers, cables and steel beams over the ceiling. It is left out of the render as long as nobody can see it.
 
-1. In the panel **Behind the surfaces** choose a *Shape* and its size, press **Break open** and click a wall, a floor or a ceiling.
+1. In the panel **Break holes** choose a *Shape* and its size, press **Break open** and click a wall, a floor or a ceiling.
 2. Move, turn and stretch the shape like any other object. The hole follows. The shape itself is never rendered.
 3. Set how it breaks: *Noise* makes the outline wilder, *Piece size* the bits that broke out, *Torn paper* and *Paper strips* the wallpaper round it, *Rubble* what lies on the floor below. *Break studs too* goes through the timber, *All the way through* into the next room. One shape opens every wall, floor and ceiling it touches, so a single big one can tear through all of them; lift it off the floor if the floor should stay whole.
 
-**Use selected as break shape** takes any closed mesh of your own. *Close the hole* mends it again. *Take off* removes a whole floor or ceiling.
+**Use selected as break shape** takes any closed mesh of your own. *Close the hole* mends it again. *Take off*, under **Look inside**, removes a whole floor or ceiling.
 
 ![A break shape in a wall and its settings](guide/break.jpg)
 
@@ -149,21 +163,43 @@ The camera, the people and their shadows move as one. *Move* and *Turn* work wit
 
 ### Seeing your clip while you line things up
 
-**Show your clip**, under *Clip and video* and *Move the shot*, puts what you filmed in front of the rooms while you look through the camera, always at the same picture. **Rooms to clip** blends between the two. It is live in the 3D view, also in solid view, and you can move everything meanwhile. A render never shows it.
+**Show your clip**, under *Clip* and *Place in the rooms*, puts what you filmed in front of the rooms while you look through the camera, always at the same picture. **Rooms to clip** blends between the two. It is live in the 3D view, also in solid view, and you can move everything meanwhile. A render never shows it.
 
 A hand is as far away as it really was. If it should go through a wall, move the shot close enough that the hand reaches the wall.
 
 ### Lining the shot up over time
 
-Sometimes the phone loses its place for a moment, and its track jumps from one picture to the next. New clips have such jumps taken out by themselves. For a clip that is in the scene already, **Move the shot** lists them: press *Take out tracking jumps*, and press it again to put them back. Keyframes you have set stay as they are, so delete those that only made up for a jump.
+Sometimes the phone loses its place for a moment, and its track jumps from one picture to the next. New clips have such jumps taken out by themselves. For a clip that is in the scene already, **Place in the rooms** lists them: press *Take out tracking jumps*, and press it again to put them back. Keyframes you have set stay as they are, so delete those that only made up for a jump.
 
 What is still off after that, you put right with keyframes on the place of the clip:
 
-1. Go to the last picture where everything still fits. Under **Move the shot** press *Set keyframe here*.
+1. Go to the last picture where everything still fits. Under **Place in the rooms** press *Set keyframe here*.
 2. Go to the picture where it is off. Move the shot with **G** or turn it with **R** until it fits. Press *Set keyframe here* again. In between it glides from one to the other. For a sudden jump, set the two keyframes right before and right after it.
 3. Do the same wherever it drifts again. The arrows beside the button go from keyframe to keyframe.
 
 If the panel says *Not kept yet*, you have moved the shot without setting a keyframe, and the next picture would undo it. *Move all keyframes along* uses that move for the whole clip instead. The rooms stay as they are, also when you press *Generate*.
+
+## Stand-ins
+
+**Whoever films** is on by itself. Somebody stands behind the camera and walks, turns and crouches with it. The camera does not see them, only their shadow, when a lamp is behind you.
+
+- Without a cutout it is a whole person who holds a camcorder or a phone with both hands. A mirror shows them too, filming. Switch *Seen in mirrors* off if you want only the shadow.
+- In a film with a cutout it has legs, a body and a head but no arms, since yours are in the clip. It is in no mirror, and it fades away while somebody is in the picture.
+- *Height* and *Camera to body* fit it to you. Untick the box in the panel's head if you want no shadow.
+
+**Walking figure** is somebody everybody sees.
+
+- *Ahead of the camera* walks the way your camera takes, always the same bit in front of it.
+- *Along a line* follows a line on the floor. Move its points, or add more in edit mode. Speed, when they set off and what happens at the end can be set.
+- *Walks* is the way somebody moves: calm, slow, brisk, careful, tired or relaxed.
+
+**Who they are** is up to you, for both of them. *Clothes* is the protective suit or sweater, pants and sneakers, each with its own color. In *Body*, *Face and skin* and *Hair* you set gender, age, height, weight, muscles, shoulders, chest, waist and hips, the face, eyes and skin, nine ways to wear hair, its length and color, eyebrows and a beard. **Somebody else** rolls the dice. *The same* gives one of the two the looks of the other.
+
+![Different people made with the sliders](guide/figures.jpg)
+
+![Whoever films, seen in a mirror](guide/mirror.jpg)
+
+Feet find the floor by themselves, also on stairs. After *Generate*, or when you move the shot, the steps are worked out anew. Another number under *Movement* gives other small movements.
 
 ## Flashlight
 
@@ -189,12 +225,13 @@ Off at first. Tick the box in the head of the panel **VHS effect** and everythin
 
 - *Show on the last render* tries it on the picture you see in the render window.
 - The plain pictures are kept, the ones with the effect lie in a folder beside them. So you can change it or switch it off later and press *Make the video again from its pictures*. Nothing is rendered twice.
-- A tape has a thin dark line at the left edge and some flicker at the very bottom. *Clean side edges* takes the line away.
+- A tape has a thin dark line at the left edge and some flicker at the very bottom. *Clean side edges* takes the line away. *Strip over everything* lets the strip at the bottom run over the whole width, also over people in dark clothes.
+- It is on every picture of the video, also when you render with Blender's own command instead of the button.
 - It works on Windows.
 
 ## Clean video and OpenEXR
 
-**Effects are on** in the panel *Clip and video* is one button for everything together: post-processing and VHS. Press it and the video comes out absolutely clean, straight from the renderer. Press it again and all your settings are back. Videos and pictures without effects get their own names and their own folder (`pictures clean`), so neither ever replaces the other.
+**Effects are on** under *Render* is one button for everything together: post-processing and VHS. Press it and the video comes out absolutely clean, straight from the renderer. Press it again and all your settings are back. Videos and pictures without effects get their own names and their own folder (`pictures clean`), so neither ever replaces the other.
 
 **Keep OpenEXR files** is for compositing in other programs. Every picture is also kept in the folder `OpenEXR`, with the true colors and brightness from the renderer and no effects.
 
@@ -214,7 +251,7 @@ The stages at a point, in this order:
 1. The flight: the rooms this shot sees, on black, with the measured 3D body of the person standing where they stood and thin lines for the camera.
 2. Footage, camera track and cutout.
 3. Plain rooms, built up piece by piece: floor, walls, ceiling, things.
-4. Wireframe, materials without light, light and shadows, reflections, lit rooms. These are the real passes of the render.
+4. Materials without light, light and shadows, reflections, lit rooms. These are the real passes of the render. Shadows that people and stand-ins throw are in them, the people themselves are not. *Wireframe* can be switched on as well.
 5. The measured shape of the person, the person with their shadow in the rooms, and the final picture.
 
 ![The flight over the rooms: ceiling and near walls are gone, thin lines show where the camera was](guide/flight.jpg)
@@ -229,6 +266,8 @@ The stages at a point, in this order:
 - **Mask moves** picks the way it goes. **Seconds for each stage** and **Of that the mask moves** set the speed.
 - **Keeps playing** is the other kind of breakdown: the stages change while the film goes on, without points and without the flight.
 - **Film and breakdown in one video** also makes one file with the whole film first and the breakdown after it.
+- **Breakdown with every film** (on) does all of it with one press: *Render video* makes the film, then the breakdown, then the joined video.
+- The breakdown stays clean when the VHS effect is on. *VHS on the breakdown* puts it there too.
 
 ![Cutout, gray rooms, light coming in, final picture](guide/vfx.jpg)
 
@@ -259,4 +298,4 @@ The stages at a point, in this order:
 
 ## Licences
 
-The add-on is GPL 3 or later. The AI models are not part of it and are fetched from their own sources. MatAnyone 2 (NTU S-Lab License 1.0) and SAM2Matting (CC BY-NC 4.0) are **not for commercial use**. SAM 3D Body is under Meta's SAM License. Grounding DINO and SAM 2.1 are Apache 2.0. EoMT-DINOv3 is published by its makers under MIT and builds on Meta's DINOv3, which has a licence of its own. Depth Anything V2 has its licence on its page. The VHS effect is ntsc-rs by valadaptive (MIT, ISC and Apache 2.0). Scans of concrete, wood, plaster and jute are from Poly Haven (CC0).
+The add-on is GPL 3 or later. The AI models are not part of it and are fetched from their own sources. MatAnyone 2 (NTU S-Lab License 1.0), SAM2Matting (CC BY-NC-SA 4.0) and Depth Anything V2 Large (CC BY-NC 4.0) are **not for commercial use**. SAM 3D Body is under Meta's SAM License. Grounding DINO and SAM 2.1 are Apache 2.0. EoMT-DINOv3 is published by its makers under MIT and builds on Meta's DINOv3, which has a licence of its own. Depth Anything V2 has its licence on its page. The VHS effect is ntsc-rs by valadaptive (MIT, ISC and Apache 2.0). Scans of concrete, wood, plaster and jute are from Poly Haven (CC0).

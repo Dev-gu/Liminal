@@ -251,7 +251,8 @@ SETTINGS = listed()
 def fields():
     out = {"on": BoolProperty(name="VHS effect", default=False, description="The look of an old video tape over the whole picture, also over the people. The pictures without it are kept, so it can be switched on and off without rendering again"),
            "lines": IntProperty(name="Lines", default=640, min=0, soft_min=240, soft_max=1080, description="The picture is made this high for the effect and scaled up again. Fewer lines make it coarser. 0: full size"),
-           "clean": BoolProperty(name="Clean side edges", default=False, description="Without the thin dark line that a tape leaves at the left and right edge")}
+           "clean": BoolProperty(name="Clean side edges", default=False, description="Without the thin dark line that a tape leaves at the left and right edge"),
+           "strip": BoolProperty(name="Strip over everything", default=True, description="The strip at the bottom (Head switching) goes over the whole width, also over people in dark clothes. Switched off it is only seen where the picture is bright")}
     for q in SETTINGS:
         k = {"name": q["label"], "description": q.get("help", "")}
         if q["kind"] == "Boolean":
@@ -286,7 +287,7 @@ def works():
 
 def told(scene):
     v = scene.liminal_vhs
-    return {"settings": {q["id"]: float(round(getattr(v, "n" + q["id"]), 6)) if q["kind"] == "Double" else int(getattr(v, "n" + q["id"])) for q in SETTINGS if q["kind"] != "Group"}, "lines": v.lines, "clean": v.clean}
+    return {"settings": {q["id"]: float(round(getattr(v, "n" + q["id"]), 6)) if q["kind"] == "Double" else int(getattr(v, "n" + q["id"])) for q in SETTINGS if q["kind"] != "Group"}, "lines": v.lines, "clean": v.clean, "strip": v.strip}
 
 
 def tape_sign(scene):
@@ -401,16 +402,22 @@ def ended(scene, *_):
         return
     own = os.path.normcase(os.path.abspath(film.out_folder(scene)))
     wrote = [q for q in WROTE if os.path.exists(q) and os.path.splitext(q)[1].lower() in (".png", ".jpg", ".jpeg", ".tif", ".tiff")]
-    if any(os.path.normcase(os.path.abspath(q)).startswith(own) for q in WROTE):
-        return  # the film: its pictures get it when it is put together
     name = scene.name
+    if any(os.path.normcase(os.path.abspath(q)).startswith(own) for q in WROTE):
+        # the film: its pictures get it when it is put together. Rendered with Blender's own command instead of our button, that has to be started here
+        if len(WROTE) > 1 and not film.hooked() and not vfx_busy() and not film.missing_pictures(scene) and not bpy.app.background:
+            bpy.app.timers.register(lambda: film.finished(bpy.data.scenes[name]), first_interval=.5)
+        return
+    video = own_video(scene) if WROTE and not wrote else None
 
     def later():
         s = bpy.data.scenes.get(name)
         try:
             if s is None:
                 return None
-            if wrote:
+            if video:
+                whole(s, video)
+            elif wrote:
                 d = os.path.dirname(wrote[0])
                 out, job = tape(s, d, [os.path.basename(q) for q in wrote])
                 if job:
@@ -425,6 +432,49 @@ def ended(scene, *_):
         later()
     else:
         bpy.app.timers.register(later, first_interval=.3)
+
+
+def vfx_busy():
+    from . import vfx
+    return bool(vfx.RUN)
+
+
+def own_video(scene):
+    """The video file that Blender wrote by itself in this render, if it did."""
+    r = scene.render
+    if not r.is_movie_format:
+        return None
+    f = bpy.path.abspath(r.frame_path(frame=scene.frame_start))
+    if os.path.isfile(f):
+        return f
+    a = os.path.splitext(f)[0]
+    d = os.path.dirname(f) or "."
+    q = [os.path.join(d, n) for n in os.listdir(d) if os.path.join(d, n).startswith(a)] if os.path.isdir(d) else []
+    return max(q, key=os.path.getmtime) if q else None
+
+
+def whole(scene, video):
+    """The tape look on every picture of a video that Blender wrote: taken apart into pictures, run through the tape, and put together again beside it, with its sound."""
+    name, n = scene.name, scene.frame_end - scene.frame_start + 1
+    d = os.path.splitext(video)[0] + " pictures"
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    film.JOB_LAST["text"] = "VHS effect: taking the video apart"
+    film.recode(scene, [os.path.join(d, "")], video=video, count=n)
+    names = sorted(q for q in os.listdir(d) if q.endswith(".png"))
+    out, job = tape(scene, d, names)
+
+    def then():
+        s = bpy.data.scenes[name]
+        f = os.path.splitext(video)[0] + " VHS.mp4"
+        film.recode(s, [f], pictures=[os.path.join(out, q) for q in names], sound=video)
+        for q in (d, out):
+            shutil.rmtree(q, ignore_errors=True)
+        film.JOB_LAST["text"] = "Video with the VHS effect ready: " + f
+    if job:
+        beside(job, out, then)
+    else:
+        then()
 
 
 # ---- panels ----
@@ -475,7 +525,8 @@ class LIMINAL_OT_values(Op, Operator):
 
 
 class LIMINAL_PT_post(Side, Panel):
-    bl_label = "Post-processing"
+    bl_label, tab = "Post-processing", "RENDER"
+    bl_order = 2
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
@@ -499,7 +550,8 @@ class LIMINAL_PT_post(Side, Panel):
 
 
 class LIMINAL_PT_vhs(Side, Panel):
-    bl_label = "VHS effect"
+    bl_label, tab = "VHS effect", "RENDER"
+    bl_order = 3
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
@@ -518,6 +570,7 @@ class LIMINAL_PT_vhs(Side, Panel):
         c.active = v.on and every
         c.prop(v, "lines")
         c.prop(v, "clean")
+        c.prop(v, "strip")
         boxes = {"": c}
         for q in SETTINGS:
             up = boxes.get(q["in"])

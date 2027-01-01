@@ -99,6 +99,10 @@ with tempfile.TemporaryDirectory() as d:
         rows[k] = [k, .7, .1, .5, .7, 1., ys.min() / h, 0, 0, 1, xs[ys == ys.min()].mean() / w, .7, .7, 0.]
     arms, feet = H.alone(lambda k: (np.zeros((h, w, 3), np.uint8), A[k]), lambda k: os.path.join(d, "%d.png" % k), rows, shot, type("None_", (), {"look": lambda s, *a: (0., np.zeros((21, 2)), flat, 0.)})(), 60.)
     check("a leg from above is found by itself", len(feet) == n and not arms, len(feet))
+    whole = {k: np.pad(v[:-40, 30:-30], ((20, 20), (30, 30))) for k, v in A.items()}
+    fresh = {k: [*r[:13], 0.] for k, r in rows.items()}
+    both = H.alone(lambda k: (None, whole[k]), None, fresh, shot, None, 60.)
+    check("somebody who is in the picture as a whole is not whoever films", both == ([], []))
     up = []
     for k in range(1, n + 1):
         z = cv2.imread(os.path.join(d, "%d.png" % k), -1) / 65535 * 16

@@ -207,7 +207,7 @@ def generate(ob, context):
         world.run(node, "gen.mjs", a, b)
         clear(ob)
         root, head = world.build(b, node, context.scene, ob.name + " rooms", p.objects, p.mirrors, edits, ob.name)
-    tiles.lay(root, head, p.loose, edits, p.seed)
+    tiles.lay(root, head, p.loose, edits, p.seed, p.lifted)
     root["liminal_of"] = ob.name
     root.location = (0, 0, z)
     c = root.constraints.new("CHILD_OF")
@@ -479,6 +479,9 @@ def reached(p, objects, shapes):
     return {r.index for r in p.rooms if r.level in at}
 
 
+SHADES = {"walls": "wall_color", "floor": "floor_color", "ceiling": "ceiling_color", "tile": "ceiling_color"}
+
+
 def put(o, k, v):
     """Writes a value only if it is a new one, because Blender works an object out again for every write. Says whether it was."""
     old = o.get(k)
@@ -554,7 +557,11 @@ def refresh(ob):
         new |= put(o, "dirt", p.dirt + (f.dirt if f else 0) + (r.dirt if r else 0) + own.dirt)
         new |= put(o, "stains", p.stains - 1)
         if part == "walls":
-            new |= put(o, "print", p.paper - 1)
+            new |= put(o, "print", p.paper - 1) | put(o, "lines", p.lines - 1)
+        elif part == "floor":
+            new |= put(o, "marks", p.marks - 1)
+        if part in SHADES:
+            new |= put(o, "relief", p.relief - 1) | put(o, "shade", [x - 1 for x in getattr(p, SHADES[part])])
         new |= put(o, "forgotten", p.forgotten + (f.forgotten if f else 0) + (r.forgotten if r else 0))
         t = own.tint if own.tint_on else r.tint if r and r.tint_on else p.tint if p.tint_on else None
         new |= put(o, "tint", [*t, 1.] if t else [0., 0., 0., 0.])

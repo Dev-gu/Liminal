@@ -18,6 +18,7 @@ They are technical notes in the style of research papers. Nobody has peer-review
 | 8 | [The look](08-look.md) | Lens effects, VHS, and OpenEXR for other programs |
 | 9 | [Taking a shot apart](09-breakdown.md) | The VFX breakdown with its flight, layers and masks |
 | 10 | [From one button to a finished film](10-rendering-and-results.md) | Rendering, tests, measured results and known weak spots |
+| 11 | [Somebody who walks](11-walking.md) | How a shadow behind the camera and a walking figure find their steps |
 
 **[References](REFERENCES.md)**: every published paper, model and program it builds on, with links and licences.
 

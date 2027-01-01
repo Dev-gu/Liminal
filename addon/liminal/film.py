@@ -99,7 +99,7 @@ class Film(PropertyGroup):
     along: BoolProperty(name="Rooms from your walk", default=False, update=lambda s, c: walked(s), description="Builds the rooms round the way you walked with the phone: halls where you went straight on, rooms where you turned or stood, and a wall where you put the phone down at one. The walk never goes through a wall. Everything about the rooms can still be changed")
     tall: EnumProperty(name="Video size", items=[("CLIP", "Like the clip", "The size of the recording"), ("1080", "1080 lines", "Same shape, 1080 lines"), ("720", "720 lines", "Same shape, 720 lines")], default="CLIP", description="Used when a clip is imported")
     effects: BoolProperty(name="Effects", default=True, update=lambda s, c: post.fit(s.id_data), description="All effects together: post-processing and VHS. Switched off, the video is absolutely clean, straight from the renderer. Your settings stay as they are, and the pictures with and without effects lie in folders of their own")
-    keep_on: BoolProperty(name="Go on if it is stopped", default=True, description="If the render window is closed or Escape is pressed by accident, the video goes on after 3 seconds. Switch this off first to really stop")
+    keep_on: BoolProperty(name="Resume if stopped", default=True, description="If the render window is closed or Escape is pressed by accident, the video goes on after 3 seconds. Switch this off first to really stop")
     samples: IntProperty(name="Render quality", default=64, min=8, soft_max=1024, description="Rays per pixel. 64 looks as clean as 128 and takes little more than half the time")
     sharp: EnumProperty(name="Cutout detail", items=[("720", "Fast", "720 lines"), ("960", "Good", "960 lines"), ("1440", "Best", "Up to 1440 lines, needs more memory")], default="960")
     even: FloatProperty(name="Even out light", default=1, min=0, max=1, subtype="FACTOR", description="Takes changes of brightness and colour of the light in the clip off the person, so that only the rooms light them. Press Cut me out to apply")
@@ -107,7 +107,7 @@ class Film(PropertyGroup):
     hum: FloatProperty(name="Lamp hum", default=1, min=0, soft_max=3)
     air: FloatProperty(name="Air and rumble", default=1, min=0, soft_max=3)
     echo: FloatProperty(name="Echo", default=1, min=0, soft_max=3, description="How strongly the rooms answer. What it sounds like comes from the rooms themselves: short in a small one, long in a big one, dull over carpet, hard between tiles")
-    own: FloatProperty(name="Sound of the clip", default=1, min=0, soft_max=3, description="What the phone recorded, placed in the same rooms")
+    own: FloatProperty(name="Clip sound", default=1, min=0, soft_max=3, description="What the phone recorded, placed in the same rooms")
 
 
 LEASH = []
@@ -775,7 +775,7 @@ def note_place(f):
 def cleared(scene, v, root):
     """Nobody of the film and no box is in the way while a walk is tried out, and everything that is only hidden from view is there."""
     f = scene.liminal_film
-    hide = {o for q in reel(f) for o in (*cast(q), *(q.camera.children_recursive if q.camera else ()))} | {v}
+    hide = {o for q in reel(f) for o in (*cast(q), *(q.camera.children_recursive if q.camera else ()))} | {v, *double.every(scene)}
     was = [(o, o.hide_viewport) for o in hide if o] + [(o, o.hide_viewport) for o in volume.members(root) if o.hide_viewport and not o.get("out") and not o.get("cutaway")]
     for n, (o, _) in enumerate(was):
         o.hide_viewport = o in hide
@@ -938,6 +938,7 @@ def cut(scene, after=None):
             except (RuntimeError, ValueError) as e:
                 print("Liminal:", e)
         pick(g, seen)
+        double.late(s)
         if after:
             after()
     fps = scene.render.fps / scene.render.fps_base
@@ -1116,26 +1117,32 @@ def numbered(scene, d):
     return [n for n in ("%04d.png" % k for k in range(scene.frame_start, scene.frame_end + 1)) if os.path.exists(os.path.join(d, n))]
 
 
-def together(scene):
-    """The film from its finished pictures, with the tape look on them when that is switched on."""
+def together(scene, more=False):
+    """The film from its finished pictures, with the tape look on them when that is switched on. more: this was a render, so the breakdown follows by itself when that is wanted."""
     name = scene.name
 
     def then():
         s = bpy.data.scenes[name]
         JOB_LAST["text"] = "Video ready: " + join(s)
+        if more and s.liminal_vfx.auto and s.liminal_film.effects and any(q.camera for q in reel(s.liminal_film)):
+            s.liminal_vfx.both = True
+            if bpy.app.background:
+                vfx.make(bpy.context)
+            else:
+                bpy.app.timers.register(lambda: vfx.make(bpy.context) and None, first_interval=1.)
     exr.develop(scene, lambda: post.with_tape(bpy.data.scenes[name], then))
 
 
-def join(scene, d=None, title="backrooms", texts=(), more=(), names=None, heard=None):
+def join(scene, d=None, title="backrooms", texts=(), more=(), names=None, heard=None, clean=()):
     """Pictures and sound become one video file, with Blender's own encoder. texts: (words, first picture, the one after the last) to write at the bottom.
     names: which pictures, when they are not numbered like the film. heard: (picture of the video from 0, picture of the film, how many) for each stretch with sound, silence in between.
-    more: other (folder, texts, names, heard) that follow in the same video, each with the sound from the start."""
+    more: other (folder, texts, names, heard) that follow in the same video, each with the sound from the start. clean: folders that never get the VHS look."""
     parts = []
     for d, words, names, heard in ((d or pictures(scene), texts, names, heard), *((*q, None, None)[:4] for q in more)):
         names = names or numbered(scene, d)
         if not names:
             raise RuntimeError("There are no pictures to put together")
-        if post.tape_on(scene):
+        if post.tape_on(scene) and d not in clean:
             d, job = post.tape(scene, d, names)
             if job:
                 post.run(job)
@@ -1188,15 +1195,8 @@ def join(scene, d=None, title="backrooms", texts=(), more=(), names=None, heard=
             for k, v in (("anchor_x", "LEFT"), ("anchor_y", "BOTTOM"), ("alignment_x", "LEFT")):
                 if hasattr(t, k):
                     setattr(t, k, v)
-        if hasattr(r.image_settings, "media_type"):
-            r.image_settings.media_type = "VIDEO"
-        r.image_settings.file_format = "FFMPEG"
-        f = r.ffmpeg
-        f.format, f.codec = "MPEG4", "H264"
-        f.constant_rate_factor = "PERC_LOSSLESS"
-        f.audio_codec, f.audio_bitrate = "AAC", 256
         out = os.path.join(out_folder(scene), "%s%s %s.mp4" % (title, "" if scene.liminal_film.effects else " clean", time.strftime("%Y-%m-%d %H.%M")))
-        r.filepath, r.use_file_extension, r.use_sequencer = out, False, True
+        encoder(r, out)
         bpy.ops.render.render(animation=True, scene=s.name)
     finally:
         bpy.data.scenes.remove(s)
@@ -1206,6 +1206,59 @@ def join(scene, d=None, title="backrooms", texts=(), more=(), names=None, heard=
     if title == "backrooms":
         scene["liminal_joined"] = {"file": out, "from": scene.frame_start, "to": scene.frame_end, "tape": json.dumps(post.tape_sign(scene)), "clean": not scene.liminal_film.effects}
     return out
+
+
+def encoder(r, out):
+    """H.264 with sound into one file."""
+    if hasattr(r.image_settings, "media_type"):
+        r.image_settings.media_type = "VIDEO"
+    r.image_settings.file_format = "FFMPEG"
+    f = r.ffmpeg
+    f.format, f.codec = "MPEG4", "H264"
+    f.constant_rate_factor = "PERC_LOSSLESS"
+    f.audio_codec, f.audio_bitrate = "AAC", 256
+    r.filepath, r.use_file_extension, r.use_sequencer = out, False, True
+
+
+def recode(scene, to, video=None, pictures=(), sound=None, count=0):
+    """A video into pictures, or pictures and the sound of a video into a video."""
+    s = bpy.data.scenes.new("Liminal recode")
+    try:
+        ed = s.sequence_editor_create()
+        st = ed.strips if hasattr(ed, "strips") else ed.sequences
+        r = s.render
+        r.resolution_x, r.resolution_y = (max(2, int(v * scene.render.resolution_percentage / 100) // 2 * 2) for v in (scene.render.resolution_x, scene.render.resolution_y))
+        r.resolution_percentage, r.fps, r.fps_base = 100, scene.render.fps, scene.render.fps_base
+        s.view_settings.view_transform = "Standard"
+        if video:
+            q = st.new_movie("video", video, 1, 1)
+            s.frame_start, s.frame_end = 1, count or q.frame_final_duration
+            if hasattr(r.image_settings, "media_type"):
+                r.image_settings.media_type = "IMAGE"
+            r.image_settings.file_format, r.image_settings.color_mode, r.image_settings.color_depth = "PNG", "RGB", "8"
+            r.filepath, r.use_sequencer = to[0], True
+        else:
+            i = st.new_image("pictures", pictures[0], 1, 1)
+            for n in pictures[1:]:
+                i.elements.append(os.path.basename(n))
+            s.frame_start, s.frame_end = 1, len(pictures)
+            if sound:
+                try:
+                    st.new_sound("sound", sound, 2, 1)
+                except RuntimeError:  # a video without sound
+                    pass
+            encoder(r, to[0])
+        bpy.ops.render.render(animation=True, scene=s.name)
+    finally:
+        bpy.data.scenes.remove(s)
+
+
+def hooked():
+    return finished in bpy.app.handlers.render_complete
+
+
+def missing_pictures(scene):
+    return len(numbered(scene, pictures(scene))) < scene.frame_end - scene.frame_start + 1 if scene.liminal_film.camera else True
 
 
 def joined(scene):
@@ -1227,7 +1280,7 @@ def finished(scene, *_):
 
     def later():
         try:
-            together(scene)
+            together(scene, True)
         except (RuntimeError, OSError) as e:
             JOB_LAST["text"] = str(e)
         return None
@@ -1261,17 +1314,24 @@ def unhook(*_):
 
 def shoot(context, fresh=True):
     s = context.scene
+    if not vfx.RUN:
+        vfx.flight.tidy()  # a breakdown that never got to its end must not leave its rooms in the film
     through(s)
     volume.use_card(s)
     post.fit(s)
     if fresh and moved(s.liminal_film):
         bake(s)
     unhook()
+    if fresh or s.liminal_double.figure or double.shadows(s):  # going on with a film that was begun without it, it stays without
+        try:
+            double.refresh(s)
+        except (RuntimeError, ValueError, OSError) as e:
+            print("Liminal: no stand-in,", e)
     ready_frames(s, fresh)
     if bpy.app.background:
         bpy.ops.render.render(animation=True)
         exr.back()
-        together(s)
+        together(s, True)
         return s.get("liminal_result")
     bpy.app.handlers.render_complete.append(finished)
     bpy.app.handlers.render_cancel.append(stopped)
@@ -1928,34 +1988,26 @@ class LIMINAL_OT_render(Op, Operator):
 
 
 class LIMINAL_PT_film(Side, Panel):
-    bl_label = "Clip and video"
+    bl_idname, bl_label, tab = "LIMINAL_PT_film", "Clip", "CLIP"
 
     def draw(self, context):
         c, f = self.head(), context.scene.liminal_film
         if not ai_ready():
             c.operator("liminal.fetch_ai", icon="IMPORT")
+        c.prop(f, "kind")
         r = c.row()
         r.scale_y = 1.6
         r.operator("liminal.all", icon="FILE_MOVIE")
         if not JOB and not f.clip:
             c.label(text="Or drag the CamTrack AR zip in here", icon="IMPORT")
-        if JOB:
-            r = c.row(align=True)
-            r.progress(factor=JOB.get("share", 0), text=JOB["text"])
-            r.operator("liminal.halt", text="", icon="X")
-        elif JOB_LAST["text"]:
-            c.label(text=JOB_LAST["text"], icon="INFO")
         if f.camera:
             c.operator("liminal.look", icon="VIEW_CAMERA")
             clipview.draw(c, f)
         r = c.row()
-        r.scale_y = 1.3
         r.use_property_split = False
         r.prop(f, "only", toggle=True, icon="CON_CAMERASOLVER")
-        row = reel(f)
-        if row:
-            k = c.box().column()
-            k.label(text="Clips of this film")
+        if reel(f):
+            k = c.column(align=True)
             for i, q in enumerate(f.shots):
                 r = k.row(align=True)
                 r.operator("liminal.show_clip", text="%d  %s" % (i + 1, q.name), icon="RADIOBUT_ON" if i == f.now else "RADIOBUT_OFF").index = i
@@ -1967,39 +2019,65 @@ class LIMINAL_PT_film(Side, Panel):
                     r.operator("liminal.row", text="", icon=icon).how = how
                 if f.now:
                     k.operator("liminal.row", text="Start where the last clip ended", icon="SNAP_ON").how = "JOIN"
-        c.prop(f, "kind")
-        c.prop(f, "along")
-        c.prop(f, "tall")
-        c.prop(f, "rate")
-        c.prop(f, "steady")
+
+
+class LIMINAL_PT_steps(Side, Panel):
+    bl_label, bl_parent_id, tab = "Import settings and single steps", "LIMINAL_PT_film", "CLIP"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        c, f = self.head(), context.scene.liminal_film
+        for k, t in (("along", "From your walk"), ("tall", "Video size"), ("rate", "Frame rate"), ("steady", "Remove jumps")):
+            c.prop(f, k, text=t)
         c.separator()
-        c.label(text="Or step by step")
         c.operator("liminal.clip", icon="CAMERA_DATA")
         c.operator("liminal.spot", icon="FILE_REFRESH")
         if not f.only:
-            for k in ("sharp", "crisp", "even"):
-                c.prop(f, k)
             c.operator("liminal.cut", icon="OUTLINER_OB_ARMATURE")
-        if not f.only and person.everyone(f.place)[0]:
-            r = c.row()
-            r.scale_y = 1.4
-            r.operator("liminal.take", icon="EYEDROPPER")
-            r = c.row()
-            r.scale_y = 1.4
-            r.operator("liminal.fix", icon="BRUSH_DATA")
-            fixer.menu(c, f)
-            if not settled(f):
-                c.operator("liminal.calm", icon="MOD_SMOOTH")
-            for w in taken(f):
-                for a, b in parts(w):  # each on its own, so that one that should not have gone can come back alone
-                    r = c.row(align=True)
-                    r.label(text="Taken out: %d to %d" % (f.start + a - 1, f.start + b - 1), icon="TRASH")
-                    r = r.operator("liminal.put_back", icon="LOOP_BACK")
-                    r.clip, r.id, r.first, r.last = str(f.uid), w["id"], a, b
-        for o in person.everyone(f.place)[0] if not f.only else ():
+        c.operator("liminal.sound", icon="SPEAKER")
+        c.operator("liminal.expose", icon="LIGHT_SUN")
+
+
+class LIMINAL_PT_cut(Side, Panel):
+    bl_idname, bl_label, tab = "LIMINAL_PT_cut", "Cutout", "CLIP"
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and not context.scene.liminal_film.only
+
+    def draw(self, context):
+        c, f = self.head(), context.scene.liminal_film
+        if not person.everyone(f.place)[0]:
+            c.label(text="Nobody is cut out yet", icon="INFO")
+            return
+        r = c.row(align=True)
+        r.scale_y = 1.4
+        r.operator("liminal.take", icon="EYEDROPPER")
+        r.operator("liminal.fix", icon="BRUSH_DATA")
+        fixer.menu(c, f)
+        if not settled(f):
+            c.operator("liminal.calm", icon="MOD_SMOOTH")
+        for w in taken(f):
+            for a, b in parts(w):  # each on its own, so that one that should not have gone can come back alone
+                r = c.row(align=True)
+                r.label(text="Taken out: %d to %d" % (f.start + a - 1, f.start + b - 1), icon="TRASH")
+                r = r.operator("liminal.put_back", icon="LOOP_BACK")
+                r.clip, r.id, r.first, r.last = str(f.uid), w["id"], a, b
+
+
+class LIMINAL_PT_people(Side, Panel):
+    bl_label, bl_parent_id, tab = "People in the clip", "LIMINAL_PT_cut", "CLIP"
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and bool(person.everyone(context.scene.liminal_film.place)[0])
+
+    def draw(self, context):
+        c, f = self.head(), context.scene.liminal_film
+        for o in person.everyone(f.place)[0]:
             if o.get("empty"):
                 continue
-            k = c.box().column(align=True)
+            k = c.column(align=True)
             r = k.row(align=True)
             r.prop(o, "name", text="", icon="OUTLINER_OB_ARMATURE")
             r.operator("liminal.hide_person", text="", icon="HIDE_ON" if o.hide_render else "HIDE_OFF").name = o.name
@@ -2007,26 +2085,65 @@ class LIMINAL_PT_film(Side, Panel):
             k.prop(o, '["brightness"]', text="Brightness")
             k.prop(o, '["distance"]', text="Nearer or farther")
             k.operator("liminal.in_front", icon="MOD_SOLIDIFY").name = o.name
-        c.operator("liminal.sound", icon="SPEAKER")
-        c.operator("liminal.expose", icon="LIGHT_SUN")
-        c.prop(context.scene.view_settings, "exposure", text="Exposure")
-        c.prop(f, "samples")
-        c.prop(f, "keep_on")
-        s = context.scene
-        r = c.row()
-        r.scale_y = 1.3
-        r.use_property_split = False
-        r.prop(f, "effects", toggle=True, text="Effects are on" if f.effects else "Effects are off: clean video", icon="SHADERFX" if f.effects else "X")
-        exr.draw(c, s)
+            c.separator()
+
+
+class LIMINAL_PT_edge(Side, Panel):
+    bl_label, bl_parent_id, tab = "Quality of the cutout", "LIMINAL_PT_cut", "CLIP"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        c, f = self.head(), context.scene.liminal_film
+        for k in ("sharp", "crisp", "even"):
+            c.prop(f, k)
+
+
+class LIMINAL_PT_render(Side, Panel):
+    bl_idname, bl_label, tab = "LIMINAL_PT_render", "Film", "RENDER"
+    bl_order = 1
+
+    def draw(self, context):
+        c, s = self.head(), context.scene
+        f = s.liminal_film
+        r = c.row(align=True)
+        r.scale_y = 1.6
+        r.operator("liminal.render", icon="RENDER_ANIMATION")
+        r.operator("liminal.render", text="Go on", icon="PLAY").go_on = True
         if f.camera:
             n, all_ = finished_so_far(s), s.frame_end - s.frame_start + 1
             if n:
                 c.label(text="%s: %d of %d" % ("Finished pictures" if f.effects or s.liminal_exr.on else "Finished clean pictures", n, all_), icon="CHECKMARK" if n >= all_ else "TIME")
             if n >= all_:
                 c.operator("liminal.tape_join", icon="FILE_MOVIE")
-        r = c.row(align=True)
-        r.operator("liminal.render", icon="RENDER_ANIMATION")
-        r.operator("liminal.render", text="Go on", icon="PLAY").go_on = True
+        r = c.row()
+        r.scale_y = 1.3
+        r.use_property_split = False
+        r.prop(f, "effects", toggle=True, text="Effects are on" if f.effects else "Effects are off: clean video", icon="SHADERFX" if f.effects else "X")
+        r = c.row()
+        r.use_property_split = False
+        r.active = f.effects
+        r.prop(s.liminal_vhs, "on", text="VHS effect", toggle=True, icon="FILE_MOVIE")
+        r.prop(s.liminal_vfx, "auto", text="VFX breakdown at the end", toggle=True, icon="SEQUENCE")
+        c.prop(f, "samples")
+        c.prop(f, "keep_on")
+
+
+class LIMINAL_PT_exr(Side, Panel):
+    bl_label, bl_parent_id, tab = "OpenEXR files", "LIMINAL_PT_render", "RENDER"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        exr.draw(self.head(), context.scene)
+
+
+class LIMINAL_PT_exposure(Side, Panel):
+    bl_label, tab = "Exposure", "LIGHT"
+    bl_order = 1
+
+    def draw(self, context):
+        c = self.head()
+        c.prop(context.scene.view_settings, "exposure", text="Exposure")
+        c.operator("liminal.expose", icon="LIGHT_SUN")
 
 
 class LIMINAL_OT_in_front(Op, Operator):
@@ -2064,7 +2181,7 @@ class LIMINAL_OT_show_clip(Op, Operator):
 
 
 class LIMINAL_PT_place(Side, Panel):
-    bl_label = "Move the shot"
+    bl_idname, bl_label, tab = "LIMINAL_PT_place", "Place in the rooms", "CLIP"
 
     def draw(self, context):
         c, f = self.head(), context.scene.liminal_film
@@ -2113,6 +2230,14 @@ class LIMINAL_PT_place(Side, Panel):
         else:
             c.label(text="Import a clip, or select your person,")
             c.label(text="shadow catcher and camera and add them")
+
+
+class LIMINAL_PT_group(Side, Panel):
+    bl_label, bl_parent_id, tab = "What moves along", "LIMINAL_PT_place", "CLIP"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        c, b = self.head(), context.scene.liminal_film.place
         r = c.row(align=True)
         r.operator("liminal.group", text="Add selected", icon="ADD")
         if b:
@@ -2124,8 +2249,8 @@ class LIMINAL_PT_place(Side, Panel):
 
 
 class LIMINAL_PT_sound(Side, Panel):
-    bl_label = "Sound"
-    bl_options = {"DEFAULT_CLOSED"}
+    bl_label, tab = "Sound", "LIGHT"
+    bl_order = 3
 
     def draw(self, context):
         c, f = self.head(), context.scene.liminal_film
@@ -2134,7 +2259,7 @@ class LIMINAL_PT_sound(Side, Panel):
         c.operator("liminal.sound", icon="SPEAKER")
 
 
-CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_in_front, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_pin, LIMINAL_OT_steady, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_place, LIMINAL_PT_sound)
+CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_in_front, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_pin, LIMINAL_OT_steady, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_steps, LIMINAL_PT_cut, LIMINAL_PT_people, LIMINAL_PT_edge, LIMINAL_PT_place, LIMINAL_PT_group, LIMINAL_PT_render, LIMINAL_PT_exr, LIMINAL_PT_exposure, LIMINAL_PT_sound)
 
 
 def register():
@@ -2151,4 +2276,4 @@ def unregister():
         bpy.utils.unregister_class(c)
 
 
-from . import clipview, exr, fixer, post, vfx  # noqa: E402 - they need this module itself
+from . import clipview, double, exr, fixer, post, vfx  # noqa: E402 - they need this module itself

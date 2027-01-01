@@ -222,6 +222,23 @@ def listed():
     return out
 
 
+def strip(rgb, v):
+    """The strip at the bottom is made from the colors above it, so on dark clothes there was none, as if whoever stands there were in front of it.
+    Here its rows get the color of what is bright in them as the least, from one side to the other, before the effect works on them."""
+    n = 2 * (int(v.get("12", 0)) - int(v.get("13", 0))) if v.get("11") else 0
+    if n <= 0:
+        return rgb
+    n = min(n, rgb.shape[0] // 4)
+    def bright(q):
+        q = q.reshape(-1, 3)
+        w = q.mean(1) + 1e-4
+        return (q * w[:, None]).sum(0) / w.sum()
+    least = .5 * bright(rgb[-n:]) + .5 * bright(rgb)
+    rgb = rgb.copy()
+    rgb[-n:] = np.maximum(rgb[-n:], least)
+    return rgb
+
+
 def many(job, n):
     """A long list goes to several processes at once. Every picture depends on its number alone, so the result is the same."""
     import subprocess
@@ -290,6 +307,8 @@ def main():
         small = 0 < lines < s.height
         if small:
             rgb = size(io, rgb, round(s.width * lines / s.height), lines)
+        if job.get("strip"):
+            rgb = strip(rgb, job["settings"])
         side = 32 if job.get("clean") else 0  # the effect starts a little outside the picture, so its uneven first columns are not seen
         if side:
             rgb = np.ascontiguousarray(np.pad(rgb, ((0, 0), (side, side), (0, 0)), "reflect"))

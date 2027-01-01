@@ -526,6 +526,11 @@ def stride(ks, picture, path, rows, shot, fps):
     return ks
 
 
+def enters(a):
+    """Does this outline come in from below or from the side? Whoever films holds the phone, so their arms and legs always do. Somebody who is in the picture as a whole only has no head that was found."""
+    return max((e > 127).mean() for e in (a[-3:].max(0), a[:, :3].max(1), a[:, -3:].max(1))) > .02
+
+
 def alone(picture, path, rows, shot, net, fps, say=lambda share: None):
     """Arms and legs of whoever films: wherever somebody's head is not in the picture. rows: {picture: row} of one of them. Every stretch gets its true distances.
     Gives the pictures of arms and those of legs."""
@@ -535,6 +540,8 @@ def alone(picture, path, rows, shot, net, fps, say=lambda share: None):
             parts.append([])
         parts[-1].append(k)
     parts = [p for p in parts if len(p) > 4 and all(len(rows[k]) > 13 for k in p) and sum(rows[k][13] > 0 for k in p) < 2]
+    some = lambda p: [a for a in (picture(k)[1] for k in p[::max(1, len(p) // 12)]) if a is not None]
+    parts = [p for p in parts if np.mean([enters(a) for a in some(p)] or [0]) > .3]
     arms, feet, seen = [], [], []
     for n, p in enumerate(parts):
         say(.6 * n / len(parts))

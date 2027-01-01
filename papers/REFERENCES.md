@@ -10,16 +10,18 @@ These are other people's work. The add-on downloads them from their own sources 
 |---|---|---|---|
 | Grounding DINO tiny | finding people | Apache 2.0 | [model](https://huggingface.co/IDEA-Research/grounding-dino-tiny), [paper](https://arxiv.org/abs/2303.05499) |
 | SAM 2.1 base plus | following them | Apache 2.0 | [model](https://huggingface.co/facebook/sam2.1-hiera-base-plus), [paper](https://arxiv.org/abs/2408.00714) |
-| SAM2Matting | soft outlines | **not for commercial use**, see its page | [code](https://github.com/FudanCVL/SAM2Matting), [paper](https://arxiv.org/abs/2606.27339) |
+| SAM2Matting | soft outlines | CC BY-NC-SA 4.0, **not for commercial use** | [code](https://github.com/FudanCVL/SAM2Matting), [paper](https://arxiv.org/abs/2606.27339) |
 | MatAnyone 2 | a second opinion on outlines | NTU S-Lab 1.0, **not for commercial use** | [code](https://github.com/pq-yang/MatAnyone2), [paper](https://arxiv.org/abs/2512.11782) |
 | EoMT with DINOv3, COCO panoptic | the witness that says what is a person | MIT; see its page for DINOv3 | [model](https://huggingface.co/tue-mps/eomt-dinov3-coco-panoptic-large-640), [paper](https://arxiv.org/abs/2503.19108) |
-| Depth Anything V2, metric, indoor, large | distances | see its page | [model](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf), [paper](https://arxiv.org/abs/2406.09414) |
+| Depth Anything V2, metric, indoor, large | distances | CC BY-NC 4.0, not for commercial use | [model](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf), [paper](https://arxiv.org/abs/2406.09414) |
 | MediaPipe hand landmarks (2023) | points of a hand | Apache 2.0 | [version used](https://huggingface.co/opencv/handpose_estimation_mediapipe), [paper](https://arxiv.org/abs/2006.10214) |
 | SAM 3D Body | limbs | SAM License | [code](https://github.com/facebookresearch/sam-3d-body), [ONNX version used](https://huggingface.co/gok11/sam-3d-body-onnx), [paper](https://arxiv.org/abs/2602.15989) |
 
 ## Papers, programs and standards
 
 - N. Aaronson, W. Hartmann. *Testing, correcting, and extending the Woodworth model for interaural time difference.* JASA, 2014. <https://doi.org/10.1121/1.4861243> (paper [7](07-sound.md))
+- Carnegie Mellon University Graphics Lab. *Motion Capture Database.* <http://mocap.cs.cmu.edu>. The database was created with funding from NSF EIA-0196217. (paper [11](11-walking.md))
+- MakeHuman community. *MakeHuman and MPFB, base mesh, targets and skins.* CC0. <https://static.makehumancommunity.org> (paper [11](11-walking.md))
 - T. Sobotka. *AgX*, a view transform. Software. <https://github.com/sobotka/AgX> (paper [8](08-look.md), [10](10-rendering-and-results.md))
 - J. Allen, D. Berkley. *Image method for efficiently simulating small-room acoustics.* JASA, 1979. <https://doi.org/10.1121/1.382599> (paper [7](07-sound.md))
 - A. Appleby. *MurmurHash* and the test set SMHasher. Software. <https://github.com/aappleby/smhasher> (paper [1](01-rooms.md))
@@ -50,6 +52,7 @@ These are other people's work. The add-on downloads them from their own sources 
 - Intel. *Open Image Denoise.* Software. <https://www.openimagedenoise.org/> (paper [10](10-rendering-and-results.md))
 - *OpenEXR*, a file format for light. <https://openexr.com/en/latest/> (paper [8](08-look.md))
 - *OpenFX*, a plugin standard for visual effects. <https://openfx.readthedocs.io/en/latest/> (paper [8](08-look.md))
+- R. Murakami, Y. Otaka. *Estimated lower speed boundary at which the walk ratio constancy is broken in healthy adults.* 2017. <https://pmc.ncbi.nlm.nih.gov/articles/PMC5430280> (paper [11](11-walking.md))
 - K. Perlin. *An image synthesizer.* SIGGRAPH 1985. <https://doi.org/10.1145/325165.325247> (paper [2](02-breaking.md))
 - K. Perlin. *Improving noise.* SIGGRAPH 2002. <https://doi.org/10.1145/566654.566636> (paper [1](01-rooms.md), [2](02-breaking.md), [9](09-breakdown.md))
 - *Poly Haven*, textures and models under CC0. <https://polyhaven.com/license> (paper [3](03-light-and-materials.md))

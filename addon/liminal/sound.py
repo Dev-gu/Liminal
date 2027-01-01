@@ -136,7 +136,7 @@ def hear(scene, first, last, cam, N, hum, air, echo, clip, clip_level, seed, tel
                 dist = max(.35, d.length)
                 u = d / d.length if d.length > 1e-4 else Vector((0, 0, 1))
                 hit = scene.ray_cast(dg, e, u, distance=max(.01, dist - .25))
-                own = hit[0] and (hit[4] == o.parent or hit[4].get("part_of") == "lamps" or hit[4].get("liminal_person"))
+                own = hit[0] and (hit[4] == o.parent or hit[4].get("part_of") == "lamps" or hit[4].get("liminal_person") or hit[4].get("liminal_double"))
                 clear = .28 if hit[0] and not own else 1.
                 side = max(-1., min(1., u.dot(right)))
                 back = .82 + .18 * u.dot(ahead)

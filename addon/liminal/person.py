@@ -267,7 +267,7 @@ def in_front(scene, ob, first, last, room=.03, least=.5):
     the same amount, so the picture shows them exactly as they were filmed. least: what is nearer than this part of the way is not a wall they
     lean on but something they are meant to be behind. Returns how many pictures needed it, and how near the nearest is (1: as measured)."""
     from .volume import bags
-    now, path, own = scene.frame_current, '["distance"]', {o.name for o in everyone(ob.parent.parent)[0] + everyone(ob.parent.parent)[1]}
+    now, path, own = scene.frame_current, '["distance"]', {o.name for o in everyone(ob.parent.parent)[0] + everyone(ob.parent.parent)[1] + [o for o in scene.objects if o.get("liminal_double")]}
     ad = ob.animation_data
     was = [c for b in (bags(ad.action) if ad and ad.action else []) for c in b.fcurves if c.data_path == path]
     usual = lambda k: was[0].evaluate(k) if was and len(was[0].keyframe_points) else float(ob["distance"])

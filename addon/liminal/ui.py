@@ -1,9 +1,12 @@
 """Everything one sees: the settings, the buttons and the panel in the side bar of the 3D view."""
+import os
 import traceback
 
 import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, IntVectorProperty, PointerProperty, StringProperty
-from bpy.types import Object, Operator, Panel, PropertyGroup, UIList
+from bl_operators.presets import AddPresetBase
+from bl_ui.utils import PresetPanel
+from bpy.types import Menu, Object, Operator, Panel, PropertyGroup, UIList
 from mathutils import Vector
 
 from . import breaks, nodes, volume
@@ -154,6 +157,7 @@ class Volume(PropertyGroup):
     made: BoolProperty(name="Things built inside", default=True)
     mix: BoolProperty(name="Mixed styles", default=True)
     loose: FloatProperty(name="Loose ceiling tiles", default=.35, min=0, max=1, subtype="FACTOR", description="In how many rooms a few tiles of the ceiling are lifted, pushed up or turned a little. Each is an object of its own, so you can move or delete it. 0: none")
+    lifted: FloatProperty(name="How far lifted", default=1, min=0, soft_max=4, description="How far loose ceiling tiles stand out of their frame. 1: 4 to 19 mm, as in a real office. 0: they lie flat")
     keep: BoolProperty(name="Keep what I moved or deleted", default=True)
     objects: BoolProperty(name="Objects", default=True, description="Bring furniture and small things at all")
     # these act at once
@@ -166,6 +170,12 @@ class Volume(PropertyGroup):
     tint_on: ON("Tint", False)
     tint: C("Light colour")
     paper: F("Wallpaper print", 1, 0, 3, "How clearly the print on the yellow wallpaper shows. 0: plain yellow walls")
+    lines: F("Wallpaper lines", 1, 0, 3, "The fine lines from top to bottom in the yellow wallpaper, and the seams between its rolls. 0: none")
+    marks: F("Carpet marks", 1, 0, 3, "Strokes in the carpet where its pile was pushed over. 0: freshly laid")
+    relief: F("Surface relief", 1, 0, 3, "How strongly the texture of walls, floors and ceilings catches the light")
+    wall_color: C("Walls")
+    floor_color: C("Floors")
+    ceiling_color: C("Ceilings")
     stains: F("Stain strength", 1, 0, 2, "How strongly stains show on walls, floors and ceilings. 0: none. The stains themselves stay the same")
     dirt: F("Dirt", 0, -1, 1)
     forgotten: F("Faded", 0, -1, 1)
@@ -283,6 +293,8 @@ class LIMINAL_OT_generate(Op, Operator):
         context.window.cursor_set("WAIT") if context.window else None
         root, head = volume.generate(ob, context)
         volume.flicker(context.scene, ob.liminal.seed, ob.liminal.flicker)
+        from . import double
+        double.late(context.scene)
         context.window.cursor_set("DEFAULT") if context.window else None
         self.report({"INFO"}, "%d rooms on %d floors, %d objects, %d lights" % (len(ob.liminal.rooms), len(ob.liminal.floors), len(head["props"]), len(head["lights"])))
 
@@ -525,8 +537,19 @@ class LIMINAL_UL_plain(UIList):
         layout.prop(item, "name", text="", emboss=False)
 
 
+TABS = [("ROOMS", "Rooms", "Make the rooms and shape them: style, light, surfaces, floors, single rooms, holes"), ("CLIP", "Clip", "Your filmed clip: import it, cut people out, place it in the rooms"),
+        ("PEOPLE", "Stand-ins", "The shadow of whoever films, and a figure that walks through the rooms"), ("LIGHT", "Light & sound", "Exposure, flashlight and sound"),
+        ("RENDER", "Render", "The film, its look and how it was made")]
+
+
 class Side:
+    """A panel in the sidebar. tab: under which heading it is found."""
     bl_space_type, bl_region_type, bl_category = "VIEW_3D", "UI", "Liminal"
+    tab = ""
+
+    @classmethod
+    def poll(cls, context):
+        return not cls.tab or context.window_manager.liminal_tab == cls.tab
 
     def head(self):
         c = self.layout.column()
@@ -537,14 +560,39 @@ class Side:
 
 class NeedsVolume(Side):
     bl_options = {"DEFAULT_CLOSED"}
+    tab = "ROOMS"
 
     @classmethod
     def poll(cls, context):
-        return active_volume(context) is not None
+        return super().poll(context) and active_volume(context) is not None
+
+
+class LIMINAL_PT_top(Side, Panel):
+    """Always there: the five headings, and what is being worked on."""
+    bl_idname, bl_label = "LIMINAL_PT_top", "Liminal"
+    bl_options = {"HIDE_HEADER"}
+    bl_order = 0
+
+    def draw(self, context):
+        from . import film
+        c = self.layout.column(align=True)
+        c.scale_y = 1.3
+        w = context.window_manager
+        for row in (TABS[:3], TABS[3:]):
+            r = c.row(align=True)
+            for k, _, _ in row:
+                r.prop_enum(w, "liminal_tab", k)
+        if film.JOB:
+            r = self.layout.row(align=True)
+            r.progress(factor=film.JOB.get("share", 0), text=film.JOB["text"])
+            r.operator("liminal.halt", text="", icon="X")
+        elif film.JOB_LAST["text"]:
+            self.layout.label(text=film.JOB_LAST["text"], icon="INFO")
 
 
 class LIMINAL_PT_main(Side, Panel):
-    bl_idname, bl_label = "LIMINAL_PT_main", "Backrooms"
+    bl_idname, bl_label = "LIMINAL_PT_main", "Rooms"
+    tab = "ROOMS"
 
     def draw(self, context):
         c = self.head()
@@ -559,9 +607,8 @@ class LIMINAL_PT_main(Side, Panel):
             return
         p = v.liminal
         c.prop(v, "dimensions", text="Size")
+        c.prop(p, "theme")
         c.prop(p, "seed")
-        c.prop(p, "place")
-        c.prop(p, "depth")
         g = c.row(align=True)
         g.scale_y = 1.6
         g.operator("liminal.generate", icon="FILE_REFRESH")
@@ -588,8 +635,86 @@ def off_buttons(c, q):
     r.prop(q, "ceiling_off", toggle=True)
 
 
+SHORT = {"tall": "Tall rooms", "loose": "Loose tiles", "keep": "Keep my changes"}  # the sidebar is narrow
+
+
+class LIMINAL_PT_plan(NeedsVolume, Panel):
+    bl_label, bl_parent_id = "What gets generated", "LIMINAL_PT_main"
+
+    def draw(self, context):
+        c, p = self.head(), active_volume(context).liminal
+        c.label(text="These show after Generate", icon="INFO")
+        for name, ks in (("Where", ("place", "depth")), ("Shape", ("warp", "stairs", "tall", "low", "loops", "pits", "mix")), ("Inside", ("lamps", "objects", "more", "made", "loose", "lifted")), ("", ("keep",))):
+            k = c.column(heading=name) if name else c.column()
+            for q in ks:
+                k.prop(p, q, **({"text": SHORT[q]} if q in SHORT else {}))
+            c.separator()
+
+
+class LIMINAL_PT_whole(NeedsVolume, Panel):
+    bl_idname, bl_label = "LIMINAL_PT_whole", "Look"
+    bl_options = set()
+
+    def draw_header_preset(self, context):
+        r = self.layout.row(align=True)
+        r.emboss = "NONE"
+        r.popover("LIMINAL_PT_looks", text="", icon="PRESET")
+
+    def draw(self, context):
+        c, p = self.head(), active_volume(context).liminal
+        for k in ("stops", "dirt", "forgotten", "density"):
+            c.prop(p, k)
+
+
+class LIMINAL_PT_lamps(NeedsVolume, Panel):
+    bl_label, bl_parent_id = "Lamps", "LIMINAL_PT_whole"
+
+    def draw(self, context):
+        c, p = self.head(), active_volume(context).liminal
+        for k in ("lights_on", "beam", "tint_on", "tint"):
+            if k != "tint" or p.tint_on:
+                c.prop(p, k)
+        r = c.row(align=True)
+        r.prop(p, "flicker")
+        r.operator("liminal.flicker", text="", icon="KEYTYPE_KEYFRAME_VEC")
+
+
+class LIMINAL_PT_skin(NeedsVolume, Panel):
+    bl_label, bl_parent_id = "Walls, floors and ceilings", "LIMINAL_PT_whole"
+
+    def draw(self, context):
+        c, p = self.head(), active_volume(context).liminal
+        for k in ("wall_color", "floor_color", "ceiling_color"):
+            c.prop(p, k)
+        c.separator()
+        for k in ("paper", "lines", "marks", "relief", "stains"):
+            c.prop(p, k)
+
+
+class LIMINAL_PT_seen(NeedsVolume, Panel):
+    bl_label, bl_parent_id = "Objects and mirrors", "LIMINAL_PT_whole"
+
+    def draw(self, context):
+        c, p = self.head(), active_volume(context).liminal
+        c.prop(p, "show_objects")
+        c.prop(p, "mirrors")
+
+
+class LIMINAL_PT_open(NeedsVolume, Panel):
+    bl_label = "Look inside"
+
+    def draw(self, context):
+        c, p = self.head(), active_volume(context).liminal
+        c.prop(p, "open_top")
+        wall_buttons(c, p)
+        off_buttons(c, p)
+        k = c.column()
+        for q in ("wall_far", "wall_render", "roof_render", "frame"):
+            k.prop(p, q)
+
+
 class LIMINAL_PT_inside(NeedsVolume, Panel):
-    bl_label = "Behind the surfaces"
+    bl_idname, bl_label = "LIMINAL_PT_inside", "Break holes"
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
@@ -599,49 +724,29 @@ class LIMINAL_PT_inside(NeedsVolume, Panel):
         for k in ("tear_form", "tear_w", "tear_h", "tear_through"):
             c.prop(p, k)
         c.operator("liminal.shape", icon="MESH_CUBE")
-        o = context.object
-        if o and o.type == "MESH" and o.liminal_break.on:
-            b = c.box().column()
-            b.label(text=o.name, icon="MOD_BOOLEAN")
-            for k in ("rough", "grain", "wear", "flaps", "rubble", "seed", "wood", "things", "mute"):
-                b.prop(o.liminal_break, k)
         r = c.row(align=True)
         r.operator("liminal.mend", icon="X")
         r.operator("liminal.mend", text="Close all").all = True
-        off_buttons(c, p)
-        c.prop(p, "frame")
-        c.label(text="To hide walls: Floors or Rooms", icon="INFO")
 
 
-class LIMINAL_PT_whole(NeedsVolume, Panel):
-    bl_label = "Whole volume"
+class LIMINAL_PT_hole(NeedsVolume, Panel):
+    bl_label, bl_parent_id = "Selected hole", "LIMINAL_PT_inside"
+    bl_options = set()
 
-    def draw(self, context):
-        c, p = self.head(), active_volume(context).liminal
-        for k in ("stops", "beam", "lights_on", "tint_on", "tint", "paper", "stains", "dirt", "forgotten", "density", "show_objects", "mirrors", "open_top"):
-            if k != "tint" or p.tint_on:
-                c.prop(p, k)
-        wall_buttons(c, p)
-        for k in ("wall_far", "wall_render", "roof_render"):
-            c.prop(p, k)
-        r = c.row(align=True)
-        r.prop(p, "flicker")
-        r.operator("liminal.flicker", text="", icon="KEYTYPE_KEYFRAME_VEC")
-
-
-class LIMINAL_PT_plan(NeedsVolume, Panel):
-    bl_label = "What gets generated"
+    @classmethod
+    def poll(cls, context):
+        o = context.object
+        return super().poll(context) and o and o.type == "MESH" and o.liminal_break.on
 
     def draw(self, context):
-        c, p = self.head(), active_volume(context).liminal
-        for k in ("theme", "lamps", "stairs", "warp", "more", "objects", "made", "mix", "tall", "low", "loose", "pits", "loops", "keep"):
-            c.prop(p, k)
-        c.label(text="These show after Generate", icon="INFO")
+        c, o = self.head(), context.object
+        c.label(text=o.name, icon="MOD_BOOLEAN")
+        for k in ("rough", "grain", "wear", "flaps", "rubble", "seed", "wood", "things", "mute"):
+            c.prop(o.liminal_break, k)
 
 
 class LIMINAL_PT_floors(NeedsVolume, Panel):
     bl_label = "Floors"
-    bl_options = set()
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
@@ -664,7 +769,7 @@ class LIMINAL_PT_floors(NeedsVolume, Panel):
 
 
 class LIMINAL_PT_rooms(NeedsVolume, Panel):
-    bl_label = "Rooms"
+    bl_idname, bl_label = "LIMINAL_PT_rooms", "Single rooms"
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
@@ -679,15 +784,26 @@ class LIMINAL_PT_rooms(NeedsVolume, Panel):
             if k != "tint" or q.tint_on:
                 c.prop(q, k)
         wall_buttons(c, q)
-        b = c.box().column()
-        b.label(text="After Generate")
+
+
+class LIMINAL_PT_room_plan(NeedsVolume, Panel):
+    bl_label, bl_parent_id = "Build this room differently", "LIMINAL_PT_rooms"
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and active_volume(context).liminal.room < len(active_volume(context).liminal.rooms)
+
+    def draw(self, context):
+        c, p = self.head(), active_volume(context).liminal
+        q = p.rooms[p.room]
+        c.label(text="These show after Generate", icon="INFO")
         for k in ("theme", "wall", "floor", "ceiling", "lamps", "built", "more", "age", "dark", "use_height", "height"):
             if k != "height" or q.use_height:
-                b.prop(q, k)
+                c.prop(q, k)
 
 
 class LIMINAL_PT_extra(NeedsVolume, Panel):
-    bl_label = "Rooms of your own"
+    bl_label, bl_parent_id = "Rooms of your own", "LIMINAL_PT_rooms"
 
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
@@ -703,10 +819,11 @@ class LIMINAL_PT_extra(NeedsVolume, Panel):
 
 class LIMINAL_PT_thing(Side, Panel):
     bl_label = "Selected object"
+    tab = "ROOMS"
 
     @classmethod
     def poll(cls, context):
-        return context.object and (context.object.get("part_of") or context.object.get("model"))
+        return super().poll(context) and context.object and (context.object.get("part_of") or context.object.get("model"))
 
     def draw(self, context):
         c, o = self.head(), context.object
@@ -722,8 +839,27 @@ class LIMINAL_PT_thing(Side, Panel):
         r.operator("liminal.add", icon="ADD")
 
 
+class LIMINAL_MT_looks(Menu):
+    bl_label = "Looks"
+    preset_subdir, preset_operator = "liminal/looks", "script.execute_preset"
+    draw = Menu.draw_preset
+
+
+class LIMINAL_OT_keep_look(AddPresetBase, Operator):
+    """Keeps how the rooms look now under a name, for other projects too"""
+    bl_idname, bl_label = "liminal.keep_look", "Keep this look"
+    preset_menu, preset_subdir = "LIMINAL_MT_looks", "liminal/looks"
+    preset_defines = ["import sys", "p = sys.modules[bpy.types.LIMINAL_PT_main.__module__].active_volume(bpy.context).liminal"]
+    preset_values = ["p." + k for k in ("stops", "beam", "lights_on", "tint_on", "tint", "flicker", "dirt", "forgotten", "density", "show_objects", "mirrors", "paper", "lines", "marks", "relief", "stains", "wall_color", "floor_color", "ceiling_color")]
+
+
+class LIMINAL_PT_looks(PresetPanel, Panel):
+    bl_label = "Looks"
+    preset_subdir, preset_operator, preset_add_operator = "liminal/looks", "script.execute_preset", "liminal.keep_look"
+
+
 CLASSES = (Room, Floor, Extra, Break, Volume, Thing, LIMINAL_OT_volume, LIMINAL_OT_use, LIMINAL_OT_generate, LIMINAL_OT_clear, LIMINAL_OT_flicker, LIMINAL_OT_extra, LIMINAL_OT_tear, LIMINAL_OT_shape, LIMINAL_OT_mend, LIMINAL_OT_select, LIMINAL_OT_swap, LIMINAL_OT_add,
-           LIMINAL_UL_rooms, LIMINAL_UL_floors, LIMINAL_UL_plain, LIMINAL_PT_main, LIMINAL_PT_whole, LIMINAL_PT_inside, LIMINAL_PT_plan, LIMINAL_PT_floors, LIMINAL_PT_rooms, LIMINAL_PT_extra, LIMINAL_PT_thing)
+           LIMINAL_UL_rooms, LIMINAL_UL_floors, LIMINAL_UL_plain, LIMINAL_MT_looks, LIMINAL_OT_keep_look, LIMINAL_PT_looks, LIMINAL_PT_top, LIMINAL_PT_main, LIMINAL_PT_plan, LIMINAL_PT_whole, LIMINAL_PT_lamps, LIMINAL_PT_skin, LIMINAL_PT_seen, LIMINAL_PT_thing, LIMINAL_PT_floors, LIMINAL_PT_rooms, LIMINAL_PT_room_plan, LIMINAL_PT_extra, LIMINAL_PT_inside, LIMINAL_PT_hole, LIMINAL_PT_open)
 
 
 def register():
@@ -731,6 +867,8 @@ def register():
         fill_lists()
     for c in CLASSES:
         bpy.utils.register_class(c)
+    bpy.utils.register_preset_path(os.path.dirname(os.path.abspath(__file__)))
+    bpy.types.WindowManager.liminal_tab = EnumProperty(name="Part", items=TABS)
     Object.liminal = PointerProperty(type=Volume)
     Object.liminal_thing = PointerProperty(type=Thing)
     Object.liminal_break = PointerProperty(type=Break)
@@ -740,6 +878,8 @@ def register():
 def unregister():
     if breaks.follow in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(breaks.follow)
+    del bpy.types.WindowManager.liminal_tab
+    bpy.utils.unregister_preset_path(os.path.dirname(os.path.abspath(__file__)))
     del Object.liminal, Object.liminal_thing, Object.liminal_break
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)

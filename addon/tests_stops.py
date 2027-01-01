@@ -42,4 +42,33 @@ for seed,size,hi,rot in ((7,24,3,(1.5,.1,2.)),(12,30,3,(.3,0,-1.)),(5,24,7,(2.2,
     F.show(m);bpy.context.view_layer.update();ok(n+' the ceiling is off',all(q.g[m]>.99 for q in F.pieces if q.kind not in('wall','thing')),sum(q.kind=='wall' and q.g[m]>.99 for q in F.pieces),'of',sum(q.kind=='wall' for q in F.pieces),'wall panels too')
     F.show(F.N-1);bpy.context.view_layer.update();ok(n+' everything is back in its place',all((q.ob.matrix_world.translation-q.home.translation).length<1e-4 for q in F.pieces));F.stack(60);al=F.pieces+F.floor;F.put(0);n0=sum(not q.ob.hide_render for q in al);F.put(30);n1=sum(not q.ob.hide_render for q in al);F.put(59);bpy.context.view_layer.update();ok(n+' built up piece by piece',n0<len(al)*.15 and n0<n1 and all(not q.ob.hide_render and (q.ob.matrix_world.translation-q.home.translation).length<1e-4 for q in al),n0,n1,len(al));F.close()
     ok(n+' and nothing stays behind',sorted(o.name for o in bpy.data.objects)==names and {o.name:o.hide_render for o in bpy.data.objects}==hid and len(bpy.data.meshes)==nm and s.camera==c and all(abs(l.energy-en[l.name])<1e-4 for l in bpy.data.lights))
+# saved in the middle of it: opening the file again brings everything back
+import tempfile
+snap=lambda:({o.name:(o.hide_render,o.hide_viewport) for o in bpy.data.objects},{l.name:round(l.energy,4) for l in bpy.data.lights if l.users},bpy.context.scene.render.engine,bpy.context.scene.render.use_motion_blur,bpy.context.scene.render.use_compositing,round(bpy.context.scene.view_settings.exposure,4),bpy.context.scene.view_settings.view_transform,bpy.context.scene.camera.name,sum(m.users>0 for m in bpy.data.meshes))
+s.timeline_markers.clear();s.view_settings.exposure=1.5;m0=s.timeline_markers.new('cut',frame=3);m0.camera=c;v.select_set(True);bpy.context.view_layer.objects.active=v;f0=os.path.join(tempfile.mkdtemp(prefix='limpost'),'mid.blend')
+was=snap();K=vfx.Kept();K.set(s.render,use_compositing=False);vfx.png(K,s.render);vfx.clay(K,s);F=flight.Flight(s,v,1,8,60,K);F.stack(20);F.put(8);mid=snap();bpy.ops.wm.save_as_mainfile(filepath=f0)
+F.close();K.back();s.camera=c;now=snap();ok('closing brings all back',now==was and not any('liminal_kept' in q for q in (*bpy.data.objects,*bpy.data.scenes,*bpy.data.lights)),[a for a,b in zip(was,now) if a!=b][:2] if now!=was else '')
+bpy.ops.wm.open_mainfile(filepath=f0);s=bpy.context.scene;now=snap();ok('a file saved in the middle is whole again',mid!=was and now==was and s.timeline_markers[0].camera==s.camera and not any(o.get('liminal_flight') for o in bpy.data.objects),[(x,y) for x,y in zip(was[1:],now[1:]) if x!=y][:3],[(k,v,now[0].get(k)) for k,v in was[0].items() if now[0].get(k)!=v][:4],s.timeline_markers[0].camera,s.camera)
+# a render that never starts: it is tried again, and after a few times everything is put back
+import types
+calls=[];real=bpy.app;closed=[];gen=(lambda:(yield))
+def steps():
+    try:yield 1
+    finally:closed.append(1)
+g=steps();next(g);vfx.RUN.update(steps=g,scene=s.name,busy=True,kept=None);h=bpy.app.handlers;h.render_complete.append(vfx.done);h.render_cancel.append(vfx.cancelled);vfx.go(lambda:calls.append(1))
+for _ in range(30):
+    if vfx.watch() is None:break
+ok('a render that never starts is tried again, then given up cleanly',len(calls)==6 and closed==[1] and not vfx.RUN and vfx.done not in h.render_complete and 'stopped' in film.JOB_LAST['text'],len(calls));bpy.app.timers.is_registered(vfx.watch) and bpy.app.timers.unregister(vfx.watch)
+g=steps();next(g);vfx.RUN.update(steps=g,scene=s.name,busy=True,kept=None);h.render_complete.append(vfx.done);vfx.go(lambda:calls.append(1));[vfx.watch() for _ in range(7)];vfx.done();vfx.watch();ok('one that starts after all goes on',vfx.RUN.get('tries')==0 and vfx.RUN and vfx.RUN['idle']==0);vfx.RUN.clear()
+# an undo in the middle: all that was held on to is gone
+was=snap();c=s.camera;v=next(o for o in s.objects if o.type=='MESH' and o.liminal.is_volume);K=vfx.Kept()
+def steps():
+    F=None
+    try:
+        vfx.clay(K,s);F=flight.Flight(s,v,1,8,60,K);F.stack(20);F.put(8);yield 1
+    finally:
+        F.close();K.back()
+g=steps();next(g);bpy.ops.ed.undo_push(message='x') if not bpy.app.background else None
+g.gi_frame.f_locals['F'].mats.append(bpy.data.materials.new('gone'));bpy.data.materials.remove(bpy.data.materials['gone']);K.was=[];g.gi_frame.f_locals['F'].made.clear()
+vfx.RUN.update(steps=g,scene=s.name);vfx.halt();now=snap();ok('whole again when the notes here are lost',now==was and not vfx.RUN,[i for i,(x,y) in enumerate(zip(was,now)) if x!=y])
 liminal.unregister();print('TEST done,',bad,'bad')

@@ -10,11 +10,11 @@ import hashlib, io, json, os, re, shutil, subprocess, sys, time, urllib.parse, u
 HF = "https://huggingface.co/%s/resolve/%s/%s"
 MODELS = {  # name: (repository, version, {file: sha256 of the large ones or None}, licence)
     "matanyone2": ("PeiqingYang/MatAnyone2", "40c894a6f68d1f55c86ab0de838d89dc61587930", ["config.json", "model.safetensors"], "NTU S-Lab License 1.0, not for commercial use"),
-    "sam2matting": ("FudanCVL/SAM2Matting", "4315db9c60d27fde396b09765748a0ca6c97bed5", ["checkpoints/SAM2Matting-SAM2.1Base+.pt"], "CC BY-NC 4.0, not for commercial use"),
+    "sam2matting": ("FudanCVL/SAM2Matting", "4315db9c60d27fde396b09765748a0ca6c97bed5", ["checkpoints/SAM2Matting-SAM2.1Base+.pt"], "CC BY-NC-SA 4.0, not for commercial use"),
     "finder": ("IDEA-Research/grounding-dino-tiny", "a2bb814dd30d776dcf7e30523b00659f4f141c71", ["config.json", "model.safetensors", "preprocessor_config.json", "added_tokens.json", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json", "vocab.txt"], "Apache 2.0"),
     "outline": ("facebook/sam2.1-hiera-base-plus", "b7320756a13354e7530a63935656d35b2f91a290", ["config.json", "model.safetensors", "preprocessor_config.json", "processor_config.json", "video_preprocessor_config.json"], "Apache 2.0"),
     "people": ("tue-mps/eomt-dinov3-coco-panoptic-large-640", "e8c0564219d89c9000add20d89d052d9f7464236", ["config.json", "model.safetensors", "preprocessor_config.json"], "MIT"),
-    "depth": ("depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf", "d2fc6a93601aabb1139a3bf0ebfcb4e89c67817f", ["config.json", "model.safetensors", "preprocessor_config.json"], "see its page"),
+    "depth": ("depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf", "d2fc6a93601aabb1139a3bf0ebfcb4e89c67817f", ["config.json", "model.safetensors", "preprocessor_config.json"], "CC BY-NC 4.0, not for commercial use"),
     "hand": ("opencv/handpose_estimation_mediapipe", "4b2a0b446e5cf2f11fb6b2c7251091c035d2c1f7", ["handpose_estimation_mediapipe_2023feb.onnx"], "Apache 2.0"),
     "body": ("gok11/sam-3d-body-onnx", "d7a99c031fb335b86c0b29e1a44906ccc233c225", ["sam-3d-body-vith-body.onnx", "LICENSE"], "SAM License (Meta), a copy lies beside it"),
 }

@@ -24,7 +24,9 @@ def who(k):
     s.frame_set(k);V.update();dg=bpy.context.evaluated_depsgraph_get();out=[]
     for i,q in enumerate(f.shots):
         for o in film.cast(q):
-            z=o.evaluated_get(dg).matrix_world.translation.z
+            e=o.evaluated_get(dg);z=e.matrix_world.translation.z
+            if 'limbs' in o.name:  # its shape moves, not the object
+                m=e.to_mesh();z=max(((e.matrix_world@q.co).z for q in m.vertices),default=-99);e.to_mesh_clear()
             if z>-20:out.append((i,o.name))
     return out
 for k in (1,n1//2,n1,n1+1,n1+2,n1+n2//2,n1+n2):

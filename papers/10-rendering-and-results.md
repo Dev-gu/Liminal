@@ -127,4 +127,4 @@ Whoever wants to improve the add-on should begin with these.
 - <a id="ref-oidn"></a>Intel. *Open Image Denoise.* Software. <https://www.openimagedenoise.org/>
 
 ---
-[All papers](README.md) · [Before: 09](09-breakdown.md)
+[All papers](README.md) · [Before: 09](09-breakdown.md) · [Next: 11](11-walking.md)

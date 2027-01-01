@@ -83,16 +83,15 @@ def hollow():
     return me
 
 
-def pose(rng):
-    """How a tile lies: its place in the opening, how it is turned, how it leans."""
+def pose(rng, much=1.):
+    """How a tile lies: always in its own opening. One edge or one corner sits on something and did not go all the way down, by the thickness of the tile at most; that also lets it turn a little. much: how far, 1 is how it is in a real office."""
     k = rng.random()
-    if k < .45:  # one edge or corner sits on something and does not go all the way down
-        lift, turn, at, z = rng.uniform(.006, .020), rng.normal(0, .3), (0., 0.), .0015
-    elif k < .75:  # clearly lifted on one side
-        lift, turn, at, z = rng.uniform(.022, .060), rng.normal(0, .8), (0., 0.), .0015
-    else:  # it was pushed up and put down again on top of the rails
-        w, r = rng.uniform(0, 2 * math.pi), rng.uniform(.030, .085)
-        lift, turn, at, z = rng.uniform(0, .012), rng.choice((-1, 1)) * rng.uniform(2, 8.5), (math.cos(w) * r, math.sin(w) * r), .0355
+    if k < .68:  # one has to look twice
+        lift, turn = rng.uniform(.0035, .009), rng.normal(0, .18)
+    else:  # one side lies on the lip of a rail or on a wire
+        lift, turn = rng.uniform(.010, .019), rng.normal(0, .45)
+    lift, turn, z = lift * much, max(-1.1, min(1.1, turn)) * min(much, 2), .0015
+    at = rng.uniform(-.0035, .0035), rng.uniform(-.0035, .0035)
     way = rng.integers(4) * math.pi / 2 + (rng.normal(0, .12) if rng.random() < .6 else math.pi / 4)
     R = Matrix.Rotation(math.asin(min(.5, lift / (2 * BOARD))), 4, Vector((math.cos(way), math.sin(way), 0))) @ Matrix.Rotation(math.radians(turn), 4, "Z")
     low = min((R @ Vector((x * BOARD, y * BOARD, 0))).z for x in (-1, 1) for y in (-1, 1))
@@ -110,7 +109,7 @@ def covered(tri, pts):
 GRID = np.stack(np.meshgrid(*[(np.arange(12) + .5) / 12 * 3 - 1.5] * 2), -1).reshape(-1, 2) * SIDE  # places all over a square and the eight round it
 
 
-def lay(root, head, amount, edits, seed=0):
+def lay(root, head, amount, edits, seed=0, much=1.):
     """Goes through all rooms that were just made. amount: in how many of them some tiles are loose, 0 to 1."""
     from . import volume
     loose, keys = [], json.loads(root.get("keys", "") or "[]")
@@ -171,7 +170,7 @@ def lay(root, head, amount, edits, seed=0):
             A, mat = np.concatenate([A[~hit], *out]), np.concatenate([mat[~hit], *om])
             ok = np.concatenate([ok[~hit], np.ones(sum(map(len, out)), bool)])
             key = "tile|%d|%d|%d" % (o["room"], i, j)
-            M = Matrix.Translation(at) @ pose(rng)
+            M = Matrix.Translation(at) @ pose(rng, much)
             keys.append(key)
             loose.append([round(v, 4) for v in at])
             things = [(hollow(), "tile frame", Matrix.Translation(at))]

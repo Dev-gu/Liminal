@@ -1179,7 +1179,20 @@ def face(ask, f, b):
     c = cv2.resize(c, None, fx=320 / max(c.shape[:2]), fy=320 / max(c.shape[:2]))
     sure = lambda what: max((float(v) for v, _ in ask(c, what, .05)), default=0)
     seen = sure("a face.")
-    return seen > .5 and seen - sure("a foot. a leg.") > .2
+    if seen > .5 and seen - sure("a foot. a leg.") > .2:
+        return True
+    if not p.size or np.median(p.max(-1)) < 60:  # as dark as a sock
+        return False
+    # whoever bends over or lies down has their face sideways or upside down, which the model does not know well: turn it. Feet do not become faces by that, but ask for more all the same
+    mid, z = ((x0 + x1) / 2, (y0 + y1) / 2), 320 / (1.7 * max(x1 - x0, y1 - y0))
+    for turn in (90, -90, 45, -45, 180):
+        t = cv2.getRotationMatrix2D(mid, turn, z)
+        t[:, 2] += 160 - mid[0], 160 - mid[1]
+        c = cv2.warpAffine(f, t, (320, 320), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
+        seen = sure("a face.")
+        if seen > .58 and seen - sure("a foot. a leg.") > .3:
+            return True
+    return False
 
 
 def is_leg(votes, down):
@@ -1226,7 +1239,7 @@ def limbs(fr, people):
 def true_scale(b, d):
     """The measured distances are right in shape, not always in size. A head is about 25 cm high, which gives the size away."""
     x, y, k = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2, max(1, (b[3] - b[1]) // 6)
-    return .25 * ZOOM * d.shape[1] / (b[3] - b[1]) / float(np.median(d[y - k:y + k, x - k:x + k]))
+    return .25 * ZOOM * d.shape[1] / max(b[3] - b[1], b[2] - b[0]) / float(np.median(d[y - k:y + k, x - k:x + k]))
 
 
 def fill(v, a, r=41):

@@ -690,16 +690,69 @@ class Flight:
                 bpy.data.meshes.remove(m)
             except ReferenceError:
                 pass
-        for m in self.mats:
-            bpy.data.materials.remove(m)
-        self.mats = []
-        if getattr(self, "glow", None):
-            bpy.data.materials.remove(self.glow)
-            self.glow = None
+        for m in (*self.mats, getattr(self, "glow", None)):
+            try:
+                if m:
+                    bpy.data.materials.remove(m)
+            except ReferenceError:  # an undo in the meantime made everything anew
+                pass
+        self.mats, self.glow = [], None
         self.made, self.meshes, self.pieces, self.floor = [], [], [], []
 
 
+NOTE = "liminal_kept"
+
+
+def remember(o, name, was):
+    """Writes into the scene, object or lamp itself what a pass changes, so it comes back even when the file was saved in the middle."""
+    if was is None or isinstance(was, bpy.types.Object):
+        was = "object:" + (was.name if was else "")
+    elif not isinstance(was, (bool, int, float, str)):
+        return
+    own = o.id_data
+    try:
+        at = 'timeline_markers["%s"]' % bpy.utils.escape_identifier(o.name) if isinstance(o, bpy.types.TimelineMarker) else "" if o == own else o.path_from_id()
+        key = at + "|" + name if at else name
+        if NOTE not in own:
+            own[NOTE] = {}
+        if len(key) < 63 and key not in own[NOTE]:
+            own[NOTE][key] = was
+    except (AttributeError, ValueError, TypeError, RuntimeError):
+        pass
+
+
+def forget(o):
+    try:
+        if NOTE in o.id_data:
+            del o.id_data[NOTE]
+    except (ReferenceError, AttributeError):
+        pass
+
+
+def mend():
+    """Puts back what a pass had changed that never got to its end."""
+    n = 0
+    for own in [q for many in (bpy.data.objects, bpy.data.lights, bpy.data.worlds, bpy.data.scenes) for q in many if NOTE in q]:
+        was = own[NOTE].to_dict()
+        for _ in range(2):  # some choices are only there once another one is back
+            for key, v in reversed(was.items()):
+                path, _, name = key.rpartition("|")
+                try:
+                    o = own.path_resolve(path) if path else own
+                    if isinstance(v, str) and v.startswith("object:"):
+                        v = bpy.data.objects.get(v[7:])
+                    setattr(o, name, v if not isinstance(getattr(o, name), bool) else bool(v))
+                except (AttributeError, TypeError, ValueError):
+                    pass
+        del own[NOTE]
+        n += 1
+    return n
+
+
 def tidy():
-    """Copies that stayed behind, because Blender was closed or the file was saved in the middle of a flight."""
-    for o in [o for o in bpy.data.objects if o.get("liminal_flight")]:
-        bpy.data.objects.remove(o)
+    """Copies that stayed behind, because Blender was closed or the file was saved in the middle of a flight, and what was hidden for them."""
+    left = [o for o in bpy.data.objects if o.get("liminal_flight")]
+    data = {o.data for o in left if o.data}
+    bpy.data.batch_remove(left)
+    bpy.data.batch_remove([d for d in data if not d.users])
+    return len(left), mend()

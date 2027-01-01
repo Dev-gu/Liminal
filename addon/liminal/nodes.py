@@ -7,6 +7,7 @@ Rooms carry two numbers at every corner, "wear": how dirty and how forgotten the
 custom properties "dirt" and "forgotten", and every lamp has "stops": how many stops brighter or darker it is.
 """
 import json
+import math
 import os
 
 import bpy
@@ -200,6 +201,7 @@ def uv(b):
 
 # ---- a painted surface: colour, normal and roughness from its pictures ----
 FAINT = {"yellowA": .7177, "yellowB": .7412}  # wallpapers whose print all but vanishes in the light of a room, and how bright they are on average
+PILE = {"carpet": 1., "officecarpet": .55, "hallcarpet": .7, "shopcarpet": .45, "redcarpet": .8, "browncarpet": .8}  # carpets, and how clearly strokes show in their pile
 
 
 def surface(tex, vary, turn):
@@ -216,15 +218,42 @@ def surface(tex, vary, turn):
             v = b.xyz(s[1], b.mul(s[0], -1), 0)
         q = b.vec("DIVIDE", v, b.xyz(i["Size"], i["Size"], 1))
         col = b.tex(tex + "_c", q).outputs[0]
-        if tex in FAINT:  # the print comes out as clearly as on a real wall; the slider in the menu takes it further or away
+        ply = None
+        if tex in FAINT:  # paper with its print tone on tone: clear in one place, nearly gone in the next, as it is on a wall that hung in this light for years. The slider in the menu takes it further or away
+            s = b.sep(plain)
             off = b.sub(b.mul(b.vec("DOT_PRODUCT", col, (.2126, .7152, .0722), out=1), 1 / FAINT[tex]), 1)
-            off = b.mul(off, b.sub(b.mul(b.add(1, b.attr("print", "OBJECT").outputs["Fac"]), 4.6), 1))
-            off = b.math("MAXIMUM", b.math("MINIMUM", off, .15), -.6)
+            much = b.range(b.noise(b.xyz(b.mul(s[0], .9), b.mul(s[1], .55), 5.1), 1, 2), .3, .7, .55, 1.25)
+            off = b.mul(off, b.mul(b.mul(b.add(1, b.attr("print", "OBJECT").outputs["Fac"]), 2.1), much))
+            off = b.math("MAXIMUM", b.math("MINIMUM", off, .10), -.34)
+            lines = b.add(1, b.attr("lines", "OBJECT").outputs["Fac"])
+            thread = b.sub(b.noise(b.xyz(b.mul(s[0], 210), b.mul(s[1], .9), 1.7), 1, 2, .6), .5)  # fine lines from top to bottom, never quite straight or equally strong
+            band = b.sub(b.noise(b.xyz(b.mul(s[0], 15), b.mul(s[1], .12), 8.3), 1, 3, .6), .5)
+            strip = b.mul(b.add(s[0], .17), 1 / .53)  # rolls are 53 cm wide and no two of them are quite the same
+            roll = b.sub(b.sep(b.white(b.xyz(b.math("FLOOR", strip), .5, 23.5)))[0], .5)
+            seam = b.smooth(.0000, .0011, b.mul(b.math("ABSOLUTE", b.sub(b.math("FRACT", b.add(strip, .5)), .5)), .53), 1, 0)
+            ply = b.add(b.mul(b.add(b.mul(thread, .16), b.mul(seam, -.20)), lines), b.mul(off, .22))
+            off = b.add(off, b.mul(lines, b.add(b.add(b.mul(thread, .085), b.mul(band, .10)), b.sub(b.mul(roll, .030), b.mul(seam, .10)))))
             col = b.mix(1, col, b.xyz(b.add(1, b.mul(off, 1.04)), b.add(1, off), b.add(1, b.mul(off, .72))), "MULTIPLY")
-        if tex == "carpet":  # trodden and hoovered: some of it lies one way, some the other
+            hsv = b.new("ShaderNodeHueSaturation")  # as pale as the paper of the film, not as yellow as paint
+            hsv.inputs["Saturation"].default_value = .84
+            b.put(hsv.inputs["Color"], col)
+            col = hsv.outputs[0]
+        if tex in PILE:  # trodden and hoovered: some of it lies one way, some the other
             at = b.new("ShaderNodeNewGeometry").outputs["Position"]
             lie = b.add(b.mul(b.noise(b.vec("SCALE", at, scale=.5), 1, 3, .55, .6), .65), b.mul(b.noise(b.vec("ADD", b.vec("MULTIPLY", at, (2.6, .8, 1)), (3, 7, 0)), 1, 3, .6), .35))
-            col = b.mix(1, col, b.range(b.smooth(.36, .64, lie), 0, 1, .87, 1.05), "MULTIPLY")
+            col = b.mix(1, col, b.range(b.smooth(.36, .64, lie), 0, 1, .92, 1.07), "MULTIPLY")
+            s = b.sep(at)
+            busy = b.smooth(.38, .60, b.noise(b.vec("ADD", b.vec("SCALE", at, scale=.45), (9, 2, 0)), 1, 2))  # where somebody walked the pile was pushed over, this way and that: short strokes, a hand to a foot long
+            dark, lean = 0., (0, 0, 0)
+            for w, z in ((.45, 4.4), (1.75, 11.9), (2.6, 19.3)):
+                c_, s_ = math.cos(w), math.sin(w)
+                us, vs = b.add(b.mul(s[0], c_), b.mul(s[1], s_)), b.sub(b.mul(s[1], c_), b.mul(s[0], s_))
+                k = b.mul(b.smooth(.57, .67, b.noise(b.xyz(b.mul(us, 2.6), b.mul(vs, 6.2), z), 1, 4, .58, .25)), b.add(.3, b.mul(busy, .7)))
+                dark = b.math("MAXIMUM", dark, k)
+                lean = b.vec("ADD", lean, b.vec("SCALE", (-s_, c_, 0), scale=b.mul(k, .15)))
+            marks = b.mul(b.add(1, b.attr("marks", "OBJECT").outputs["Fac"]), PILE[tex])
+            col = b.mix(1, col, b.sub(1.02, b.mul(b.mul(dark, marks), .115)), "MULTIPLY")
+            ply = b.vec("SCALE", lean, scale=marks)
         if not has_n:
             return col, b.new("ShaderNodeNewGeometry").outputs["Normal"], .6
         ns = b.sep(b.tex(tex + "_n", q, True).outputs[0])
@@ -244,7 +273,7 @@ def surface(tex, vary, turn):
         c = b.xyz(b.add(b.mul(ux, .5), .5), b.add(b.mul(uy, .5), .5), b.add(b.mul(uz, .5), .5))
         nm = b.new("ShaderNodeNormalMap", uv_map="UVMap")
         b.put(nm.inputs["Color"], c)
-        b.put(nm.inputs["Strength"], i["Relief"])
+        b.put(nm.inputs["Strength"], b.mul(i["Relief"], b.add(1, b.attr("relief", "OBJECT").outputs["Fac"])))
         n = nm.outputs[0]
         geo = b.new("ShaderNodeNewGeometry")
         if vary == 0:  # plaster under the paper is never quite flat, which shows where light grazes it
@@ -255,6 +284,15 @@ def surface(tex, vary, turn):
             b.put(bu.inputs["Height"], b.noise(b.vec("ADD", b.vec("SCALE", plain, scale=1.15), (0, 0, 2)), 1, 0))
             b.put(bu.inputs["Normal"], n)
             n = bu.outputs[0]
+            if tex in FAINT:  # the print and the lines stand a hair's breadth out of the paper and shine a little more
+                b2 = b.new("ShaderNodeBump")
+                b.put(b2.inputs["Strength"], .55)
+                b.put(b2.inputs["Distance"], .0011)
+                b.put(b2.inputs["Height"], ply)
+                b.put(b2.inputs["Normal"], n)
+                n, ro = b2.outputs[0], b.lim(b.add(b.sub(ro, .05), b.mul(ply, 1.1)))
+        if tex in PILE:  # the pile leans the way it was pushed
+            n = b.vec("NORMALIZE", b.vec("ADD", n, ply))
         if vary == 2:  # ceiling boards: each hangs a little differently, in a painted metal grid with a dark joint on both sides
             cell = b.vec("SCALE", b.vec("ADD", plain, b.xyz(i["Shift"], i["Shift"], 0)), scale=1 / .61)
             r = b.white(b.vec("ADD", b.vec("FLOOR", cell), (.5, .5, 19)))
@@ -266,8 +304,10 @@ def surface(tex, vary, turn):
             fs = b.sep(f)
             d = b.mul(b.math("MINIMUM", fs[0], fs[1]), .61)
             joint, bar = b.smooth(.0170, .0160, d), b.smooth(.0122, .0114, d)
-            col = b.mix(joint, col, b.mix(1, col, (.30, .30, .30), "MULTIPLY"))
-            col = b.mix(bar, col, (.70, .665, .55))
+            side = b.vec("ADD", b.vec("FLOOR", b.vec("ADD", b.vec("SCALE", cell, scale=2), (.5, .5, 0))), (.25, .25, 41))  # not every board lies equally close to its rail
+            deep = b.range(b.sep(b.white(side))[1], 0, 1, .62, .34)
+            rail = b.mix(.6, (.70, .665, .55), col)
+            col = b.mix(bar, b.mix(joint, col, b.mix(1, col, deep, "MULTIPLY")), rail)
             ro = b.mixf(bar, ro, .42)
             n = b.vec("NORMALIZE", b.mixv(bar, n, geo.outputs["Normal"]))
         return col, n, ro
@@ -338,7 +378,7 @@ def aged(kind):
             ring = b.add(tide(d, sp), b.mul(tide(b.sub(d, b.add(.045, b.mul(sp, .03))), b.sub(1, sp)), .5))
             times(a, (.80, .69, .49))
             times(b.mul(b.mul(b.lim(ring), .6), seen), (.58, .43, .24))
-        return col, ro
+        return b.mix(1, col, b.vec("ADD", b.attr("shade", "OBJECT").outputs["Vector"], (1, 1, 1)), "MULTIPLY"), ro  # the color chosen in the menu
     return make_group("Age of " + ("walls", "floors", "ceilings")[kind], [("Color", "c", (.8, .8, .8)), ("Pale", "c", (.6, .57, .43)), ("Roughness", "f", .6)], [("Color", "c"), ("Roughness", "f")], build)
 
 

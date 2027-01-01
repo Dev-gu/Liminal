@@ -248,7 +248,8 @@ class LIMINAL_OT_flashlight(Op, Operator):
 
 
 class LIMINAL_PT_flashlight(Side, Panel):
-    bl_label = "Flashlight"
+    bl_label, tab = "Flashlight", "LIGHT"
+    bl_order = 2
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, context):
