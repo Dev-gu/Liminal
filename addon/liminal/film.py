@@ -83,6 +83,8 @@ class Film(PropertyGroup):
     length: IntProperty()
     uid: IntProperty()
     shutter: FloatProperty()
+    follow: BoolProperty(name="Play onto a stand-in", default=False, update=lambda s, c: followed(s.id_data), description="Nobody is cut out of the film any more. Whoever is seen in it is followed, and a stand-in does in the rooms what they did: every step, every hand")
+    follow_as: EnumProperty(name="Stand-in", items=[("ME", "Whoever films", "The one that holds the camera and is seen in mirrors. For films of yourself"), ("THEM", "Walking figure", "")], default="ME", update=lambda s, c: followed(s.id_data))
     only: BoolProperty(name="Camera only, no people", default=False, update=lambda s, c: shown(s.id_data), description="Takes only the camera movement from the clip. Nobody is cut out or shown. The sound of the clip stays")
     clip: StringProperty(name="Clip", subtype="FILE_PATH")
     folder: StringProperty(name="Folder", subtype="DIR_PATH", description="Where the cutout, the sound and the video go")
@@ -435,13 +437,19 @@ def shift(q, start):
         q.start = start
 
 
+def followed(scene):
+    from . import double
+    shown(scene)
+    double.late(scene)
+
+
 def shown(scene):
     """Nobody is in the film when only the camera counts, or when somebody was hidden by hand."""
     f = scene.liminal_film
     for q in reel(f):
         who, rest = person.everyone(q.place)
         for o in who:
-            o.hide_render = o.hide_viewport = f.only or bool(o.get("left_out"))
+            o.hide_render = o.hide_viewport = f.only or f.follow or bool(o.get("left_out"))
         for b in rest:
             b.hide_render = b.hide_viewport = b["liminal_body"].hide_render
 
@@ -1322,7 +1330,7 @@ def shoot(context, fresh=True):
     if fresh and moved(s.liminal_film):
         bake(s)
     unhook()
-    if fresh or s.liminal_double.figure or double.shadows(s):  # going on with a film that was begun without it, it stays without
+    if fresh or s.liminal_film.follow or s.liminal_double.figure or double.shadows(s):  # going on with a film that was begun without it, it stays without
         try:
             double.refresh(s)
         except (RuntimeError, ValueError, OSError) as e:
@@ -2049,6 +2057,11 @@ class LIMINAL_PT_cut(Side, Panel):
         c, f = self.head(), context.scene.liminal_film
         if not person.everyone(f.place)[0]:
             c.label(text="Nobody is cut out yet", icon="INFO")
+            c.prop(f, "follow")
+            return
+        c.prop(f, "follow")
+        if f.follow:
+            c.prop(f, "follow_as")
             return
         r = c.row(align=True)
         r.scale_y = 1.4

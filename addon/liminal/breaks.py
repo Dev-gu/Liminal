@@ -27,7 +27,7 @@ P, N, T, W = slice(0, 3), slice(3, 6), slice(6, 8), slice(8, 10)  # what is kept
 
 
 # ---- many points at once: the work is shared between the processor's cores, the values stay the same ----
-BLOCK, HERE, LOCK = 80000, threading.local(), threading.Lock()
+BLOCK, BITE, HERE, LOCK = 80000, 32768, threading.local(), threading.Lock()
 CORES = ThreadPoolExecutor(max(1, min(6, (os.cpu_count() or 2) - 1)), "liminal points")  # points
 SHEETS = ThreadPoolExecutor(6, "liminal surfaces")  # whole surfaces, which hand their points to the other pool
 
@@ -52,6 +52,38 @@ def shared(at):
     return wrap
 
 
+def bites(f):
+    """For functions of points whose lists do not fit into the processor's fast memory: some of the points at a time. The values stay the same."""
+    @wraps(f)
+    def g(p, *a):
+        if len(p) <= BITE:
+            return f(p, *a)
+        return np.concatenate([f(p[i:i + BITE], *a) for i in range(0, len(p), BITE)])
+    return g
+
+
+def single(*q):
+    """Corners and middles of edges come once for every triangle they belong to. q: lists with an entry for each point. Gives one point for each that is different, and for every point which of those it is, or None if that is not worth it."""
+    if len(q[0]) < 256:
+        return None
+    v = np.concatenate([k.reshape(len(k), -1) for k in q], 1)
+    bits, h = np.ascontiguousarray(v).view(np.uint64), np.uint64(0)
+    for k, m in zip(range(bits.shape[1]), (0x9E3779B97F4A7C15, 0xC2B2AE3D27D4EB4F, 0x165667B19E3779F9, 0xD6E8FEB86659FD93)):
+        h = (h ^ bits[:, k]) * np.uint64(m)
+        h ^= h >> np.uint64(29)
+    o = np.argsort(h)
+    s = h[o]
+    new = np.empty(len(s), bool)
+    new[0] = True
+    np.not_equal(s[1:], s[:-1], out=new[1:])
+    first = o[new]
+    if len(first) > .8 * len(s):
+        return None
+    which = np.empty(len(s), np.int64)
+    which[o] = np.cumsum(new) - 1
+    return (first, which) if (bits[first[which]] == bits).all() else None
+
+
 # ---- noise: the same place always gives the same value, so what belongs together breaks together ----
 DICE = np.random.default_rng(1906).random(1 << 16)
 
@@ -62,6 +94,7 @@ def h3(i, seed):
 
 
 @shared((0,))
+@bites
 def noise(p, size, seed):
     """Soft noise from -1 to 1."""
     q = p / size + 1000.
@@ -108,14 +141,24 @@ def pieces(p, size, seed, gone):
     stay = gone(c * size) > 0
     slot = np.zeros(len(used), np.int32)
     slot[cells] = np.arange(len(cells))
-    a, b = np.full(len(p), 81.), np.full(len(p), 81.)
-    for x, y, z in offs:
-        k = slot[flat + (x * n[1] + y) * n[2] + z]
-        d = (c[k, 0] - q[:, 0]) ** 2 + (c[k, 1] - q[:, 1]) ** 2 + (c[k, 2] - q[:, 2]) ** 2
-        s = stay[k]
-        a = np.where(s, a, np.minimum(a, d))
-        b = np.where(s, np.minimum(b, d), b)
-    return np.clip(np.sqrt(a) - np.sqrt(b), -1.5, 1.5) * .5 * size
+    C = [np.ascontiguousarray(c[:, k]) for k in range(3)]
+    offs, out = [int((x * n[1] + y) * n[2] + z) for x, y, z in offs], np.empty(len(p))
+    for i in range(0, len(p), BITE):
+        Q, at = [q[i:i + BITE, k] for k in range(3)], flat[i:i + BITE]
+        a, b = np.full(len(at), 81.), np.full(len(at), 81.)
+        for w in offs:
+            k = slot[at + w]
+            d = C[0][k] - Q[0]
+            d *= d
+            for j in (1, 2):
+                e = C[j][k] - Q[j]
+                e *= e
+                d += e
+            s = stay[k]
+            np.minimum(a, d, out=a, where=~s)
+            np.minimum(b, d, out=b, where=s)
+        out[i:i + BITE] = np.clip(np.sqrt(a) - np.sqrt(b), -1.5, 1.5) * .5 * size
+    return out
 
 
 def smooth(a, b, x):
@@ -199,7 +242,8 @@ class Shape:
 
     def board(self, p, kind="wall", n=None):
         """Where the board itself breaks."""
-        return self.snap(p, kind, p[:, 2].mean() if kind == "wood" and len(p) else 0.)
+        at, one = p[:, 2].mean() if kind == "wood" and len(p) else 0., single(p)
+        return self.snap(p[one[0]], kind, at)[one[1]] if one else self.snap(p, kind, at)
 
     @shared((1,))
     def snap(self, p, kind, at):
@@ -237,9 +281,13 @@ class Shape:
             return self.bent(c) - self.wear * np.clip(far, 0, 2.1)
         return q * TALL, size, gone
 
-    @shared((1, 2))
     def cover(self, p, f, kind, n):
         """Where the paper or the covering on it ends, which is further out."""
+        one = single(p, f)
+        return self.ends(p[one[0]], f[one[0]], kind)[one[1]] if one else self.ends(p, f, kind)
+
+    @shared((1, 2))
+    def ends(self, p, f, kind):
         if kind == "wall":
             low = f - .0030 - .0022 * np.maximum(0, noise(p, .022, self.seed + 56))
             if self.wear <= 0:
@@ -564,10 +612,11 @@ def forget():
 
 def ready(A, mat, names, facing, rip, brk):
     """Everything about a mesh that can be worked out before Blender makes it."""
-    good = world.sound(A[..., P].astype(np.float32).reshape(-1, 3))[2]
+    was = world.sound(A[..., P].astype(np.float32).reshape(-1, 3))
+    good = was[2]
     f4 = lambda a: a[good].astype(np.float32).ravel()
     pos = f4(A[..., P])
-    return pos, f4(A[..., N]), f4(A[..., T]), mat[good].astype(np.uint32), dict(enumerate(names)), f4(A[..., W]), world.sound(pos.reshape(-1, 3)), f4(facing), f4(rip), f4(brk)
+    return pos, f4(A[..., N]), f4(A[..., T]), mat[good].astype(np.uint32), dict(enumerate(names)), f4(A[..., W]), world.only(was), f4(facing), f4(rip), f4(brk)
 
 
 def finish(title, r):

@@ -711,8 +711,13 @@ def unlike(c, mine, D):
     iy, ix = iy[some], ix[some]
     for i in range(0, len(oy), 4000):
         y, x = oy[i:i + 4000], ox[i:i + 4000]
-        d = np.linalg.norm(c[y, x][:, None] - c[iy, ix][None], axis=-1)
-        d[np.hypot(y[:, None] - iy, x[:, None] - ix) > w * .16] = 99
+        one, two = c[y, x], c[iy, ix]
+        d = np.subtract.outer(one[:, 0], two[:, 0]) ** 2
+        for n in (1, 2):
+            e = np.subtract.outer(one[:, n], two[:, n])
+            d += e * e
+        d = np.sqrt(d, out=d)
+        d[np.subtract.outer(y, iy) ** 2 + np.subtract.outer(x, ix) ** 2 > (w * .16) ** 2] = 99
         out[y, x] = np.minimum(out[y, x], np.sort(np.partition(d, 5, 1)[:, :6], 1)[:, 1:].mean(1))
     return out
 

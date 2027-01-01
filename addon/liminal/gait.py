@@ -314,6 +314,11 @@ def rot(yaw):
     return np.stack([np.stack([c, s, z], -1), np.stack([-s, c, z], -1), np.stack([z, z, o], -1)], -2)  # rows: ahead, left, up
 
 
+def smooth(a, b, x):
+    t = np.clip((np.asarray(x, float) - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
 def unit(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 
@@ -330,9 +335,9 @@ def bend(a, c, l1, l2, pole):
     return a + u * x + p * y, a + u * far
 
 
-def points(W, chest, look, arms="swing", hold=None):
+def points(W, chest, look, arms="swing", hold=None, own=None):
     """All points of the body for every picture of a walk, (n, 74, 3). chest: which way the shoulders face, look: (turn, tilt) of the head.
-    arms: "swing", "hold" (hold: where the camera is, and its directions ahead, left, up) or "none"."""
+    arms: "swing", "hold" (hold: where the camera is, and its directions ahead, left, up) or "none". own: how far the camera is turned to whoever holds it, 0 to 1: one hand holds it out then, the other one is free."""
     n, H, fps = W.n, W.H, W.fps
     P = np.zeros((n, JOINTS, 3))
     M = rot(W.yaw + W.twist)
@@ -370,6 +375,20 @@ def points(W, chest, look, arms="swing", hold=None):
         fore = unit(arm * np.cos(flex)[:, None] + fwd * np.sin(flex)[:, None] - C[:, 1] * (k * .10))
         wrist = elbow + fore * (W.b.FORE * H)
         finger, palm = unit(fore + fwd * .12), unit(-C[:, 1] * k)
+        loose = wrist, finger, palm
+        out_ = np.zeros((n, 1)) if own is None or hold is None else own[:, None]
+
+        def turned(want, finger, palm, pole):
+            """The same arm while the camera looks at its owner. The right hand is at its side and round its back, the left one hangs."""
+            if own is None or not own.any():
+                return want, finger, palm, pole
+            at, K = hold
+            if s == 1:
+                w_, f2, p2 = at + K[:, 1] * .050 - K[:, 2] * .070 - K[:, 0] * .060, unit(K[:, 2] * .60 - K[:, 0] * .75), unit(-K[:, 1] + K[:, 2] * .15)
+            else:
+                w_, f2, p2 = loose
+            over = np.sin(np.pi * out_) * (.10 if s == 0 else .04)  # not through the body on its way
+            return want + (w_ - want) * out_ + C[:, 0] * over, unit(finger + (f2 - finger) * out_), unit(palm + (p2 - palm) * out_), unit(pole + (unit(-up + C[:, 1] * (k * .25) - C[:, 0] * (.35 if s == 0 else .05)) - pole) * out_)
         if arms == "CAMCORDER":  # the right hand in the strap, the left one carries it from below
             at, K = hold
             f_, l_, u_ = K[:, 0], K[:, 1], K[:, 2]
@@ -377,12 +396,13 @@ def points(W, chest, look, arms="swing", hold=None):
                 want, finger, palm = at - f_ * .165 - l_ * .062 - u_ * .030, unit(f_ * .9 + u_ * .30 + l_ * .12), unit(l_ - u_ * .15)
             else:
                 want, finger, palm = at - f_ * .150 + l_ * .045 - u_ * .092, unit(f_ * .85 - l_ * .40 + u_ * .12), unit(u_ - f_ * .1)
-            elbow, wrist = bend(b, want, W.b.UPPER * H, W.b.FORE * H, unit(-up + C[:, 1] * (k * .40) - C[:, 0] * .25))
+            want, finger, palm, pole = turned(want, finger, palm, unit(-up + C[:, 1] * (k * .40) - C[:, 0] * .25))
+            elbow, wrist = bend(b, want, W.b.UPPER * H, W.b.FORE * H, pole)
         elif arms in ("hold", "PHONE"):
             at, K = hold
             want = at - K[:, 0] * .055 - K[:, 2] * .075 + K[:, 1] * (k * .085)
-            elbow, wrist = bend(b, want, W.b.UPPER * H, W.b.FORE * H, unit(-up + C[:, 1] * (k * .45) - C[:, 0] * .25))
-            finger, palm = unit(K[:, 2] * .8 + K[:, 0] * .35 - K[:, 1] * (k * .35)), unit(-K[:, 1] * k + K[:, 0] * .2)
+            want, finger, palm, pole = turned(want, unit(K[:, 2] * .8 + K[:, 0] * .35 - K[:, 1] * (k * .35)), unit(-K[:, 1] * k + K[:, 0] * .2), unit(-up + C[:, 1] * (k * .45) - C[:, 0] * .25))
+            elbow, wrist = bend(b, want, W.b.UPPER * H, W.b.FORE * H, pole)
         P[:, ids[1]], P[:, ids[2]] = elbow, wrist
         hand(P, ids[9], wrist, finger, palm, k, H / 1.75, {"hold": 1.1, "PHONE": .75, "CAMCORDER": .95 if s else .80}.get(arms, .42))
     ear = Hd[:, 1] * .04 * H
@@ -414,7 +434,54 @@ def heading(ahead, up):
     return np.unwrap(np.arctan2(h[:, 1], h[:, 0]))
 
 
-def holder(at, ahead, left, up, fps, ground, wall=None, tall=1.75, arms="hold", seed=1, back=.34, body=None, walks=None):
+OUT = .30  # how far an arm reaches ahead of the chest that holds a camera at its owner, as a share of the height
+
+
+def to_self(p, yaw, fps, back, tall, high=None):
+    """When somebody turns the camera to themself. A camera that is carried round when its owner turns swings back past them by twice its distance; one that
+    only turns in the hand stays ahead of them. Returns how far it is turned, 0 to 1, and which way the body faces meanwhile. high: how far over the floor the camera is; one that was put down is in nobody's hand."""
+    n, t = len(p), np.arange(len(p)) / fps
+    own = np.zeros(n)
+    y = soft(yaw, .06 * fps)
+    rate = np.abs(np.gradient(y) * fps) if n > 2 else np.zeros(n)
+    i, state, shift, turns = 0, 0., 0., []
+    while i < n:  # every quick turn from where it begins to where it ends
+        if rate[i] < .9:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and (rate[j + 1] > .5 or rate[j + 1:j + 1 + max(1, int(.15 * fps))].max() > .9):
+            j += 1
+        turns.append((i, j))
+        i = j + 1
+    for i, j in turns:
+        by = y[j] - y[i]
+        if high is not None and min(high[i:j + 1].min(), np.median(high[j:j + int(fps) + 1])) < .42 * tall and not state:
+            continue
+        if not 1.9 < abs(by) < 4.4 or t[j] - t[i] > 3.2:
+            continue
+        a = max(0, i - int(.5 * fps))
+        v = (p[i, :2] - p[a, :2]) / max(t[i] - t[a], 1e-3) if i > a else np.zeros(2)  # how they were walking goes on for a moment
+        v = v * min(1, 1.6 / max(np.linalg.norm(v), 1e-6))
+        d = np.array([math.cos(y[i]), math.sin(y[i])])
+        went = p[j, :2] - p[i, :2]
+        gone = min(float(went @ d), float((went - v * (t[j] - t[i]) * .8) @ d))
+        reach = OUT * tall
+        inhand = gone > -back * .95 if not state else went @ d < reach * 1.15 + back * .3
+        if not inhand:
+            continue
+        new, turn = 1. - state, math.copysign(math.pi, by)
+        u = ease((t - t[i]) / max(t[j] - t[i], 1e-3))
+        own += (new - state) * u
+        shift = shift - turn * u
+        state = new
+    if high is not None and np.any(own):
+        low = soft((soft(high, .1 * fps) < .36 * tall).astype(float), .12 * fps)
+        own = own * (1 - np.clip(low, 0, 1))
+    return own, soft(yaw + shift, .10 * fps) if turns and np.any(own) else yaw
+
+
+def holder(at, ahead, left, up, fps, ground, wall=None, tall=1.75, arms="hold", seed=1, back=.34, body=None, walks=None, own="OFF"):
     """Whoever holds the camera. at, ahead, left, up: (n, 3) of the camera in every picture. wall(x, y, z, dx, dy): how much room there is that way, in metres.
     Returns the points of the body, (n, 74, 3)."""
     at = np.asarray(at, float)
@@ -423,14 +490,23 @@ def holder(at, ahead, left, up, fps, ground, wall=None, tall=1.75, arms="hold", 
         p, f, l, u = at[a:b], ahead[a:b], left[a:b], up[a:b]
         yaw = heading(f, u)
         n = b - a
+        mine = None
+        if own == "ON":
+            mine, yaw = np.ones(n), yaw + math.pi
+        elif own == "AUTO" and arms != "none":
+            mine, yaw = to_self(p, yaw, fps, back, tall, p[:, 2] - heights(p, ground, fps))
+            mine = mine if mine.any() else None
         calm = soft(np.stack([np.cos(yaw), np.sin(yaw)], 1), .22 * fps)
         face = np.unwrap(np.arctan2(calm[:, 1], calm[:, 0]))
         d = np.stack([np.cos(face), np.sin(face)], 1)
         hold = np.full(n, back)
+        if mine is not None:  # held out with one arm
+            hold = back + (max(back, OUT * tall) - back) * mine
+        far = hold.copy()
         if wall:
             every = max(1, int(fps / 6))
             ks = np.unique(np.r_[np.arange(0, n, every), n - 1])
-            hold = np.interp(np.arange(n), ks, [min(back, max(.06, wall(*p[k], -d[k, 0], -d[k, 1]) - .2)) for k in ks])
+            hold = np.interp(np.arange(n), ks, [min(far[k], max(.06, wall(*p[k], -d[k, 0], -d[k, 1]) - .2)) for k in ks])
             hold = soft(hold, .2 * fps)
         g = heights(p, ground, fps)
         over = soft(p[:, 2] - g, .25 * fps) / tall
@@ -448,10 +524,68 @@ def holder(at, ahead, left, up, fps, ground, wall=None, tall=1.75, arms="hold", 
         W = Walk(root, hips, fps, ground, p[:, 2], tall, seed + a, low, body)
         tilt = soft(np.arcsin(np.clip(f[:, 2], -1, 1)), .1 * fps)
         K = np.stack([f, l, u], 1)
-        out[a:b] = points(W, hips + .75 * np.angle(np.exp(1j * (face - hips))), (face, tilt), arms, (p, K))
+        if mine is not None:  # one looks into the lens
+            tilt = tilt + (np.arctan2(p[:, 2] - g - .93 * tall, hold) * .8 - tilt) * mine
+        out[a:b] = points(W, hips + .75 * np.angle(np.exp(1j * (face - hips))), (face, tilt), arms, (p, K), mine)
+        W.own = mine
         if walks is not None:
             walks.append((W, out[a:b]))
     return out
+
+
+class Filmed:
+    """A walk that was not made up but followed in a film: the same things a figure wants to know of a Walk."""
+
+    def __init__(self, P, b, tall, fps):
+        """P: (n, 74, 3) in the room, b: how long everything is on the figure, tall: its height."""
+        P = soft(P, .035 * fps)
+        self.n, self.H, self.b, self.own = len(P), tall, b, None
+        up = np.array([0, 0, 1.])
+        side = lambda ids: (ids[3], ids[4], ids[5])
+        ln = lambda a, c: np.linalg.norm(P[:, a] - P[:, c], axis=1)
+        # as long as the legs of the figure are, so that its feet are where the real ones were
+        legs = [float(np.median(ln(h, k) + ln(k, a))) for h, k, a in (side(L_), side(R_))]
+        k = (b.THIGH + b.SHANK) * tall / max(.3, sum(legs) / 2)
+        low = np.minimum(P[:, 13, 2], P[:, 14, 2])
+        lift = b.ANKLE * tall - float(np.percentile(low - np.minimum(np.minimum(P[:, 17, 2], P[:, 20, 2]), low), 50)) - .018
+        hip = P[:, 70].copy()
+        hip[:, 2] = low + (hip[:, 2] - low) * k + lift
+        move = hip - P[:, 70]
+        legs_ = set(range(11, 21))
+        for i in range(P.shape[1]):
+            if i not in legs_:
+                P[:, i] += move
+        wide = unit(P[:, 9] - P[:, 10])
+        self.ankle, self.ball, self.toe, self.turn = np.zeros((2, self.n, 3)), np.zeros((2, self.n, 3)), np.zeros((2, self.n, 3)), np.zeros((2, self.n))
+        for s, ids in ((0, L_), (1, R_)):
+            h, kn, an, big, small, heel = ids[3:9]
+            knee, foot = P[:, kn].copy(), P[:, an] + up * lift
+            P[:, h] = hip + wide * (b.HIPW * tall * (1 if s == 0 else -1))
+            way = (P[:, big] + P[:, small]) / 2 - P[:, heel]
+            P[:, kn], P[:, an] = bend(P[:, h], foot, b.THIGH * tall, b.SHANK * tall, knee - (P[:, h] + foot) / 2)
+            f = unit(way)
+            rise = np.arcsin(np.clip(f[:, 2], -.99, .99))  # toes up for longer than a step takes, with the heel on the floor: the foot was not seen, it stands
+            w = max(1, int(.3 * fps))
+            over = np.lib.stride_tricks.sliding_window_view
+            base = over(np.pad(over(np.pad(rise, w, "edge"), 2 * w + 1).min(1), w, "edge"), 2 * w + 1).max(1)
+            rise = rise - soft(np.maximum(base, 0) * smooth(.24, .15, P[:, heel, 2]), .1 * fps)
+            f = unit(f * (1, 1, 0)) * np.cos(rise)[:, None] + up * np.sin(rise)[:, None]
+            flat = f * (1, 1, 0)
+            self.turn[s] = np.unwrap(np.arctan2(soft(flat[:, 1], .05 * fps), soft(flat[:, 0], .05 * fps)))
+            self.ankle[s] = P[:, an]
+            # from the ankle down to the sole, then ahead along it
+            down = unit(-up + f * (f @ up)[:, None])
+            sole = P[:, an] + down * (b.ANKLE * tall - .004)
+            self.ball[s], self.toe[s] = sole + f * b.BALL * tall, sole + f * (b.BALL + .040) * tall
+            P[:, big], P[:, small], P[:, heel] = self.toe[s], self.toe[s], sole - f * b.HEEL * tall
+        self.P = P
+
+
+def size_of(P, b):
+    """How tall a figure of these proportions has to be to be as large as somebody who was filmed."""
+    ln = lambda a, c: np.linalg.norm(P[:, a] - P[:, c], axis=1)
+    got = [float(np.median(ln(x[0], x[1]) + ln(x[1], x[2]) + ln(x[3], x[4]) + ln(x[4], x[5]))) for x in (L_, R_)]
+    return float(np.clip(sum(got) / 2 / (b.UPPER + b.FORE + b.THIGH + b.SHANK), 1.2, 2.3))
 
 
 def heights(p, ground, fps):

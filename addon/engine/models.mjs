@@ -2,7 +2,7 @@
 // The request is a list of names. A name with ~ behind it is a bent copy, one with > a copy that is melting into something else.
 import { readFileSync, writeFileSync } from 'node:fs'; import { WARPED, warp, MELT, INTO, melt } from './src/game/stuff.js'; import { MAT, MODEL_MATS, propMeshes } from './src/game/worldgen.js';
 const [, , bin, req, res] = process.argv, want = JSON.parse(readFileSync(req, 'utf8')), file = readFileSync(bin), b = file.buffer.slice(file.byteOffset, file.byteOffset + file.length), n = new DataView(b).getUint32(4, true), h = JSON.parse(Buffer.from(b, 8, n).toString().trim()), o = 8 + n;
-const NAME = []; for (const k in MAT) NAME[MAT[k]] = k; const ids = h.mats.map(m => MAT[MODEL_MATS[m] ?? m] ?? 0), made = propMeshes(), memo = {}, alias = { oaktree: 'tree', shrub: 'bush' };
+const NAME = []; for (const k in MAT) NAME[MAT[k]] = k; const ids = h.mats.map(m => MAT[MODEL_MATS[m] ?? m] ?? 0), made = propMeshes(), memo = {}, alias = {};
 const base = k => { if (memo[k]) return memo[k]; const q = h.models[k]; if (!q) { const t = made[k]; return t ? memo[k] = { ...t, wr: null } : null; }
   const N = q.n, P = new Uint16Array(b.slice(o + q.pos, o + q.pos + N * 18)), D = new Int8Array(b, o + q.nrm, N * 9), pos = new Float32Array(N * 9), nrm = new Float32Array(N * 9), mat = new Uint32Array(N), M8 = new Uint8Array(b, o + q.mat, N), lamp = /^(sconce|floorlamp|tablelamp)$/.test(k), sh = h.mats.indexOf('shade');
   for (let i = 0; i < N * 9; i++) { const a = i % 3; pos[i] = q.lo[a] + P[i] / 65535 * q.span[a]; nrm[i] = D[i] / 127; } for (let i = 0; i < N; i++) mat[i] = lamp && M8[i] === sh ? MAT.linN : ids[M8[i]];

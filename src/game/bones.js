@@ -16,7 +16,7 @@ const without=(R,cuts)=>{for(const[a,b]of cuts)R=R.flatMap(([x,y])=>b<=x||a>=y?[
 
 // m: the finished mesh of the rooms. walls: every length of wall that was built {p,q,d,z0,z1,A,B,a0,a1 (does it end free there)}. holes: openings for lamps. above(x,y,n): the room n storeys further up (or down) that brings its own floor and ceiling, or nothing
 // t.mark says for every triangle which other room it belongs to and whether it is part of a covering, which goes when that is taken away
-export function bones({m,walls,holes,ox,oy,base,fl,cx,cy,roomAt,roomNo,above,want=()=>true,pipes=1}){
+export function bones({m,walls,holes,ox,oy,base,fl,cx,cy,roomAt,roomNo,above,want=()=>true,pipes=1,board=()=>null}){
   const g=new Mesh(),seed=hash(base,fl,7301); let tag=0; const on=(cls,A)=>{tag=(cls<<11|roomNo(A)<<14)>>>0};
   const marks=[];let mark=0;{const add=g.face.bind(g);g.face=(...a)=>{marks.push(mark);return add(...a)}} // (the other room + 1) * 4, + 1 for coverings, + 2 for insulation in walls
   const wood=new Set([MAT.stud,MAT.plywood,MAT.deck]),f=(P,mt,uv,s=false)=>g.face(P.map(p=>g.vert(...p)),wood.has(mt)?uv.map(q=>[q[1],q[0]]):uv,(tag|mt)>>>0,s);
@@ -70,7 +70,7 @@ export function bones({m,walls,holes,ox,oy,base,fl,cx,cy,roomAt,roomNo,above,wan
   const sheets=(L,w,l,gap,go,turn=0)=>{for(const P of L){const[x0,y0,x1,y1]=P.box;for(let j=Math.floor((y0+oy)/w);j*w<y1+oy;j++)for(let i=Math.floor((x0+ox)/l-(j&1?.5:0));(i+(j&1?.5:0))*l<x1+ox;i++){const X=(i+(j&1?.5:0))*l-ox,Y=j*w-oy,r=inRect(P,X+gap,Y+gap,X+l-gap,Y+w-gap);if(r.length>2&&Math.abs(size(r))>1e-4)go(r,i,j)}}};
   const lay=(P,z,mt,up,du=0,dv=0,turn=false)=>{const V=up?P:[...P].reverse();f(V.map(p=>[p[0],p[1],z]),mt,V.map(p=>turn?[p[1]+oy+dv,p[0]+ox+du]:[p[0]+ox+du,p[1]+oy+dv]))};
   // the backs of ceiling tiles: one for every square of the grid that is seen from below
-  const squares=(L,gap,go)=>{const s=.61;for(const P of L){const[x0,y0,x1,y1]=P.box;for(let j=Math.floor((y0+oy-.305)/s);j*s+.305<y1+oy;j++)for(let i=Math.floor((x0+ox-.305)/s);i*s+.305<x1+ox;i++){const X=i*s+.305-ox,Y=j*s+.305-oy,r=inRect(P,X+gap,Y+gap,X+s-gap,Y+s-gap);if(r.length>2&&Math.abs(size(r))>1e-4)go(r,i,j)}}};
+  const squares=(L,gap,go,[w,d,sx,sy]=[.61,.61,.305,.305])=>{for(const P of L){const[x0,y0,x1,y1]=P.box;for(let j=Math.floor((y0+oy-sy)/d);j*d+sy<y1+oy;j++)for(let i=Math.floor((x0+ox-sx)/w);i*w+sx<x1+ox;i++){const X=i*w+sx-ox,Y=j*d+sy-oy,r=inRect(P,X+gap,Y+gap,X+w-gap,Y+d-gap);if(r.length>2&&Math.abs(size(r))>1e-4)go(r,i,j)}}};
   const lines=(L,a,step,o,go,shift=0)=>{const b=ends(L.flat()),k0=Math.ceil((b[a]+(a?oy:ox)-shift)/step);for(let k=k0;k*step+shift-(a?oy:ox)<b[a+2];k++){const v=k*step+shift-(a?oy:ox);for(const r of runs(L,a,v,o))go(v,r[0],r[1],k)}};
 
   const box=h=>{const P=[[h[0],h[1]],[h[2],h[1]],[h[2],h[3]],[h[0],h[3]]];P.box=ends(P);return P};
@@ -94,7 +94,12 @@ export function bones({m,walls,holes,ox,oy,base,fl,cx,cy,roomAt,roomNo,above,wan
   for(const[R,L]of ceils){ if(!want(INCEIL,R))continue; on(INCEIL,R);const z=R.H,tile=kindOf(L.mt)==='tile',up=(R.lv||0)+1,mid=L.flatMap(P=>four(P).map(p=>above(p[0],p[1],up))),roof=!mid.some(Boolean),top=up*FH+(roof?LIFT:Math.min(0,...mid.map(q=>q?q.fz:0))),free=top-DEEP; if(free-z<.05)continue;
     const hs=holes.filter(h=>Math.abs(h[4]-z)<.05&&L.some(P=>inside(P,(h[0]+h[2])/2-.3,(h[1]+h[3])/2-.02)||inside(P,h[0]-.02,(h[1]+h[3])/2)||inside(P,(h[0]+h[2])/2,h[1]-.02))),inHole=(x,y,p)=>hs.some(h=>x>h[0]-p&&x<h[2]+p&&y>h[1]-p&&y<h[3]+p);
     const B=[...L,...hs.map(box)];
-    if(tile){ mark=1;squares(L,.0015,(P,i,j)=>lay(P,z+FOIL,MAT.tileCore,true,U(seed,i,j,31)*2,U(seed,i,j,32)*2));mark=0;
+    const bd=tile&&board(R); if(bd){ // larger tiles: a main rail along every long side, a thin one across, and a wire at every crossing
+    const[w,d,sx,sy]=bd,long=w>=d?0:1,rail=(ax,v,a,b,main)=>{const A=ax?[a,v]:[v,a],E=ax?[b,v]:[v,b];beam(A,E,.0016,z+.002,z+(main?.034:.028),MAT.steelW,{nob:1});if(main)beam(A,E,.007,z+.030,z+.038,MAT.steelW)};
+    mark=1;squares(L,.0015,(P,i,j)=>lay(P,z+FOIL,MAT.tileCore,true,U(seed,i,j,31)*2,U(seed,i,j,32)*2),bd);mark=0;
+    lines(L,1,d,.1,(y,a,b)=>rail(1,y,a,b,long===0),sy);lines(L,0,w,.1,(x,a,b)=>rail(0,x,a,b,long===1),sx);
+    lines(B,1,d,.1,(y,a,b,j)=>{for(let k=Math.ceil((a+ox-sx)/w);k*w+sx-ox<b;k++){const x=k*w+sx-ox;if(inHole(x,y,.01)||(j&1)!==0&&d<.9)continue;const s=.012*(U(seed,k,j,33)-.5);tube([[x,y,z+.030],[x+s*.2,y,z+.075],[x+s,y+s,free+.05]],.0014,MAT.steelW,4);tube([[x+.003,y,z+.034],[x-.003,y+.002,z+.075]],.0024,MAT.steelW,5)}},sy) }
+    else if(tile){ mark=1;squares(L,.0015,(P,i,j)=>lay(P,z+FOIL,MAT.tileCore,true,U(seed,i,j,31)*2,U(seed,i,j,32)*2));mark=0;
     lines(L,1,1.22,.1,(y,a,b)=>{beam([a,y],[b,y],.0016,z+.002,z+.034,MAT.steelW,{nob:1});beam([a,y],[b,y],.007,z+.030,z+.038,MAT.steelW)},.305);lines(L,1,1.22,.1,(y,a,b)=>beam([a,y],[b,y],.0016,z+.002,z+.028,MAT.steelW,{nob:1}),.915);
     lines(L,0,.61,.1,(x,a,b)=>beam([x,a],[x,b],.0016,z+.002,z+.028,MAT.steelW,{nob:1}),.305);
     // a wire at every crossing of the main rails, twisted round itself at its foot

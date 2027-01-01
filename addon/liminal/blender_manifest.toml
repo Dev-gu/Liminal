@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "liminal"
-version = "1.8.0"
+version = "1.9.0"
 name = "Liminal"
 tagline = "Endless back rooms inside a box you shape"
 maintainer = "Liminal"

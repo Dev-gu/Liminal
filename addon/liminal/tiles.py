@@ -12,9 +12,8 @@ from mathutils import Matrix, Vector
 
 from . import breaks, nodes, world
 
-SIDE, OFF = .61, .305  # the squares of every tiled ceiling, and where their lines run
-OPEN = .2928  # from the middle of a square to the edge of its rail
-BOARD, THICK = .2985, .016
+SIDE, OFF = .61, .305  # the squares of a tiled ceiling, and where their lines run. A room can have larger tiles: its "board" says how wide and deep they are and where a line runs each way
+RAIL, GAP, THICK = .0122, .0065, .016  # the opening is this much smaller than the place of a tile on every side, and the tile itself this much
 P, N, T, W = breaks.P, breaks.N, breaks.T, breaks.W
 TILED = {}
 
@@ -48,42 +47,47 @@ def solid(name, parts):
     return world.mesh(name, f(P), f(N), f(T), mat, dict(enumerate(names)), f(W))
 
 
-def board(at, skin, wear):
+def board(at, skin, wear, size=(SIDE, SIDE)):
     """One tile, round its own middle: its face with the pattern of the ceiling it belongs to, its cut edges and its back."""
-    s, h = BOARD, THICK
-    face = quad((-s, -s, 0), (s, -s, 0), (s, s, 0), (-s, s, 0), (0, 0, -1), lambda p: np.array(at[:2]) + p[..., :2] * (.2870 / s))  # so the painted joint of the flat ceiling stays off it
+    g, h = np.array(size) / 2, THICK
+    s, t = g - GAP
+    face = quad((-s, -t, 0), (s, -t, 0), (s, t, 0), (-s, t, 0), (0, 0, -1), lambda p: np.array(at[:2]) + p[..., :2] * ((g - .018) / (g - GAP)))  # so the painted joint of the flat ceiling stays off it
     face[..., W] = wear
-    rest = [quad((-s, -s, h), (s, -s, h), (s, s, h), (-s, s, h), (0, 0, 1))]
+    rest = [quad((-s, -t, h), (s, -t, h), (s, t, h), (-s, t, h), (0, 0, 1))]
     for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        a, b = np.array((x * s - y * s, y * s - x * s, 0.)), np.array((x * s + y * s, y * s + x * s, 0.))
+        a, b = np.array((x * s - y * s, y * t - x * t, 0.)), np.array((x * s + y * s, y * t + x * t, 0.))
         up = np.array((0, 0, h))
         rest.append(quad(a, b, b + up, a + up, (x, y, 0)))
     return solid("Ceiling tile", [(face, skin), (np.concatenate(rest), "tileCore")])
 
 
-def hollow():
+def hollow(size=(SIDE, SIDE)):
     """What is round and above an open square: the rails it lay on, the backs of the tiles beside it, and the dark."""
-    me = bpy.data.meshes.get("Ceiling opening")
+    name = "Ceiling opening" + ("" if max(size) < .62 else " %d x %d" % (round(size[0] * 100), round(size[1] * 100)))
+    me = bpy.data.meshes.get(name)
     if me is not None and me.get("made") == 1 and me.library is None:
         return me
     rail, back, dark = [], [], []
-    a, b, c, up, top = OPEN, SIDE / 2 - .0008, .45, .034, .20
+    up, top = .034, .20
+    A, B, C = (np.array(size) / 2 + d for d in (-RAIL, -.0008, .145))
     for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1)):
         o, l = np.array((x, y, 0.)), np.array((-y, x, 0.))
         at = lambda d, e, z: o * d + l * e + np.array((0, 0, z))
-        rail.append(quad(at(a, -a, 0), at(a, a, 0), at(a, a, .0012), at(a, -a, .0012), -o))
-        rail.append(quad(at(a, -b, .0012), at(a, b, .0012), at(b, b, .0012), at(b, -b, .0012), (0, 0, 1)))
-        rail.append(quad(at(b, -b, .0012), at(b, b, .0012), at(b, b, up), at(b, -b, up), -o))
-        rail.append(quad(at(b - .006, -b, up), at(b - .006, b, up), at(b + .0076, b, up), at(b + .0076, -b, up), (0, 0, 1)))
-        back.append(quad(at(b + .002, -c, .0165), at(b + .002, c, .0165), at(c, c, .0165), at(c, -c, .0165), (0, 0, 1)))
-        dark.append(quad(at(c, -c, .001), at(c, c, .001), at(c, c, top), at(c, -c, top), -o))
-    dark.append(quad((-c, -c, top), (c, -c, top), (c, c, top), (-c, c, top), (0, 0, -1)))
-    me = solid("Ceiling opening", [(np.concatenate(rail), "steelW"), (np.concatenate(back), "tileCore"), (np.concatenate(dark), "dark")])
+        k = 0 if x else 1  # a, b, c: how far it is this way, and a_, b_, c_ along it
+        a, b, c, a_, b_, c_ = A[k], B[k], C[k], A[1 - k], B[1 - k], C[1 - k]
+        rail.append(quad(at(a, -a_, 0), at(a, a_, 0), at(a, a_, .0012), at(a, -a_, .0012), -o))
+        rail.append(quad(at(a, -b_, .0012), at(a, b_, .0012), at(b, b_, .0012), at(b, -b_, .0012), (0, 0, 1)))
+        rail.append(quad(at(b, -b_, .0012), at(b, b_, .0012), at(b, b_, up), at(b, -b_, up), -o))
+        rail.append(quad(at(b - .006, -b_, up), at(b - .006, b_, up), at(b + .0076, b_, up), at(b + .0076, -b_, up), (0, 0, 1)))
+        back.append(quad(at(b + .002, -c_, .0165), at(b + .002, c_, .0165), at(c, c_, .0165), at(c, -c_, .0165), (0, 0, 1)))
+        dark.append(quad(at(c, -c_, .001), at(c, c_, .001), at(c, c_, top), at(c, -c_, top), -o))
+    dark.append(quad((-C[0], -C[1], top), (C[0], -C[1], top), (C[0], C[1], top), (-C[0], C[1], top), (0, 0, -1)))
+    me = solid(name, [(np.concatenate(rail), "steelW"), (np.concatenate(back), "tileCore"), (np.concatenate(dark), "dark")])
     me["made"] = 1
     return me
 
 
-def pose(rng, much=1.):
+def pose(rng, much=1., size=(SIDE, SIDE)):
     """How a tile lies: always in its own opening. One edge or one corner sits on something and did not go all the way down, by the thickness of the tile at most; that also lets it turn a little. much: how far, 1 is how it is in a real office."""
     k = rng.random()
     if k < .68:  # one has to look twice
@@ -93,8 +97,10 @@ def pose(rng, much=1.):
     lift, turn, z = lift * much, max(-1.1, min(1.1, turn)) * min(much, 2), .0015
     at = rng.uniform(-.0035, .0035), rng.uniform(-.0035, .0035)
     way = rng.integers(4) * math.pi / 2 + (rng.normal(0, .12) if rng.random() < .6 else math.pi / 4)
-    R = Matrix.Rotation(math.asin(min(.5, lift / (2 * BOARD))), 4, Vector((math.cos(way), math.sin(way), 0))) @ Matrix.Rotation(math.radians(turn), 4, "Z")
-    low = min((R @ Vector((x * BOARD, y * BOARD, 0))).z for x in (-1, 1) for y in (-1, 1))
+    s, t = size[0] / 2 - GAP, size[1] / 2 - GAP
+    turn *= min(1, SIDE / max(size))  # a long tile has less room to turn
+    R = Matrix.Rotation(math.asin(min(.5, lift / (2 * min(s, t)))), 4, Vector((math.cos(way), math.sin(way), 0))) @ Matrix.Rotation(math.radians(turn), 4, "Z")
+    low = min((R @ Vector((x * s, y * t, 0))).z for x in (-1, 1) for y in (-1, 1))
     return Matrix.Translation((at[0], at[1], z - low)) @ R
 
 
@@ -106,7 +112,7 @@ def covered(tri, pts):
     return ((s > -1e-6).all(0) | (s < 1e-6).all(0)).any(1)
 
 
-GRID = np.stack(np.meshgrid(*[(np.arange(12) + .5) / 12 * 3 - 1.5] * 2), -1).reshape(-1, 2) * SIDE  # places all over a square and the eight round it
+GRID = np.stack(np.meshgrid(*[(np.arange(12) + .5) / 12 * 3 - 1.5] * 2), -1).reshape(-1, 2)  # places all over a tile and the eight round it, in tiles
 
 
 def lay(root, head, amount, edits, seed=0, much=1.):
@@ -127,6 +133,9 @@ def lay(root, head, amount, edits, seed=0, much=1.):
         if o.get("part_of") != "ceiling" or not 0 <= o.get("room", -1) < len(head["rooms"]) or not len(o.data.polygons):
             continue
         r = head["rooms"][o["room"]]
+        g = np.array(r.get("board") or (SIDE, SIDE, OFF, OFF), float)
+        size_, first = g[:2], g[2:] - g[:2] / 2  # how large a tile is and where the middle of one lies
+        half = size_ / 2
         rng = np.random.default_rng(zlib.crc32(("%s %d tiles" % (r["id"], seed)).encode()))
         if rng.random() >= amount * (1 + .12 * min(4, r.get("forgotten") or 0)) or r.get("kind") == "void":
             continue
@@ -138,8 +147,8 @@ def lay(root, head, amount, edits, seed=0, much=1.):
         ok &= np.abs(A[..., 2].mean(1) - z) < 1e-3
         flat = A[ok][..., :2]
         size = np.abs((flat[:, 1, 0] - flat[:, 0, 0]) * (flat[:, 2, 1] - flat[:, 0, 1]) - (flat[:, 1, 1] - flat[:, 0, 1]) * (flat[:, 2, 0] - flat[:, 0, 0])).sum() / 2
-        want = min(10, 1 + int(rng.random() ** 1.5 * size / SIDE ** 2 * .05))
-        lo, hi = np.ceil(flat.reshape(-1, 2).min(0) / SIDE).astype(int), np.floor(flat.reshape(-1, 2).max(0) / SIDE).astype(int)
+        want = min(10, 1 + int(rng.random() ** 1.5 * size / size_.prod() * .05))
+        lo, hi = np.ceil((flat.reshape(-1, 2).min(0) - first) / size_).astype(int), np.floor((flat.reshape(-1, 2).max(0) - first) / size_).astype(int)
         cells = [(i, j) for i in range(lo[0], hi[0] + 1) for j in range(lo[1], hi[1] + 1)]
         rng.shuffle(cells)
         got = []
@@ -147,22 +156,22 @@ def lay(root, head, amount, edits, seed=0, much=1.):
             if len(got) == want:
                 break
             i, j = int(i), int(j)
-            at = np.array((i, j)) * SIDE
-            if any(abs(i - a) < 2 and abs(j - b) < 2 for a, b in got) or any((q[0][:2] < at + .47).all() and (q[1][:2] > at - .47).all() and q[1][2] > z - .06 for q in near.get(o["room"], ())):
+            at = np.array((i, j)) * size_ + first
+            if any(abs(i - a) < 2 and abs(j - b) < 2 for a, b in got) or any((q[0][:2] < at + half + .165).all() and (q[1][:2] > at - half - .165).all() and q[1][2] > z - .06 for q in near.get(o["room"], ())):
                 continue
-            if covered(flat, GRID + at).all():
+            if covered(flat, GRID * size_ + at).all():
                 got.append((i, j))
         if not got:
             continue
         k_ = int(np.argmax(np.bincount(mat[ok], minlength=len(names))))
         for i, j in got:
-            at = (i * SIDE, j * SIDE, z)
+            at, o_ = (*(np.array((i, j)) * size_ + first).tolist(), z), half - RAIL
             q = A[..., P]
-            hit = ok & (q[..., 0].min(1) < at[0] + OPEN) & (q[..., 0].max(1) > at[0] - OPEN) & (q[..., 1].min(1) < at[1] + OPEN) & (q[..., 1].max(1) > at[1] - OPEN)
+            hit = ok & (q[..., 0].min(1) < at[0] + o_[0]) & (q[..., 0].max(1) > at[0] - o_[0]) & (q[..., 1].min(1) < at[1] + o_[1]) & (q[..., 1].max(1) > at[1] - o_[1])
             B, bm, out, om = A[hit], mat[hit], [], []
             wear = B[..., W].mean((0, 1))
             for ax, sg in ((0, 1), (0, -1), (1, 1), (1, -1)):  # what lies beyond each side stays
-                f = sg * (B[..., ax] - at[ax]) - OPEN
+                f = sg * (B[..., ax] - at[ax]) - o_[ax]
                 x, xm, _ = breaks.clip(B, bm, f)
                 out.append(x)
                 om.append(xm)
@@ -170,12 +179,12 @@ def lay(root, head, amount, edits, seed=0, much=1.):
             A, mat = np.concatenate([A[~hit], *out]), np.concatenate([mat[~hit], *om])
             ok = np.concatenate([ok[~hit], np.ones(sum(map(len, out)), bool)])
             key = "tile|%d|%d|%d" % (o["room"], i, j)
-            M = Matrix.Translation(at) @ pose(rng, much)
+            M = Matrix.Translation(at) @ pose(rng, much, size_)
             keys.append(key)
-            loose.append([round(v, 4) for v in at])
-            things = [(hollow(), "tile frame", Matrix.Translation(at))]
+            loose.append([round(v, 4) for v in (*at, *size_)])
+            things = [(hollow(size_), "tile frame", Matrix.Translation(at))]
             if not (key in edits and edits[key] is None):
-                things.append((board(at, names[k_], wear), "tile", M))
+                things.append((board(at, names[k_], wear, size_), "tile", M))
             for me, part, m in things:
                 t = bpy.data.objects.new(me.name.split(".")[0], me)
                 o.users_collection[0].objects.link(t)
@@ -194,14 +203,14 @@ def lay(root, head, amount, edits, seed=0, much=1.):
 
 def without_core(root, five, names):
     """What lies above the ceilings, without the backs of the tiles that are loose: those have their own."""
-    loose = np.array(json.loads(root.get("loose", "[]")))
+    loose = np.array([(*q, SIDE, SIDE)[:5] for q in json.loads(root.get("loose", "[]"))])  # older files only have the place
     core = [k for k, v in names.items() if v == "tileCore"]
     if not len(loose) or not np.isin(five[3], core).any():
         return five
     c = five[0].reshape(-1, 3, 3).mean(1)
     w = np.flatnonzero(np.isin(five[3], core))
-    d = np.abs(c[w][:, None] - loose[None])
-    gone = w[((d[..., :2] < SIDE / 2).all(2) & (d[..., 2] < .06)).any(1)]
+    d = np.abs(c[w][:, None] - loose[None, :, :3])
+    gone = w[((d[..., :2] < loose[None, :, 3:] / 2).all(2) & (d[..., 2] < .06)).any(1)]
     if not len(gone):
         return five
     stay = np.setdiff1d(np.arange(len(c)), gone)

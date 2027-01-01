@@ -68,7 +68,7 @@ q=next(o for o in bpy.data.objects if o.type=='MESH' and o.liminal_break.on);k=q
 much=through();ok('no timber level with a surface',much<.05,round(much,3))
 import json
 z=json.loads(volume.root_of(v)['inside'])[1];n=sum(len(o.data.polygons) for o in parts('in ceiling'));ok('only what is near is made',len(z)==1,z)
-old=a.location.copy();a.location.x-=11;step();y=json.loads(volume.root_of(v)['inside'])[1];ok('and more when the shape goes elsewhere',y!=z and sound())
+old=a.location.copy();a.location.x-=14;step();y=json.loads(volume.root_of(v)['inside'])[1];ok('and more when the shape goes elsewhere',y!=z and holes()!=[] and sound())
 a.location=old;step();p.ceiling_off=True;volume.refresh(v);ok('everywhere when a ceiling is taken off',json.loads(volume.root_of(v)['inside'])[1] is None and sum(len(o.data.polygons) for o in parts('in ceiling'))>n)
 p.ceiling_off=False;volume.refresh(v)
 # nothing that belongs above a ceiling hangs into the room, on one storey and under another

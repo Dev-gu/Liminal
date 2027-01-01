@@ -1,5 +1,7 @@
 # Liminal for Blender
 
+![Liminal](guide/cover.jpg)
+
 Endless back rooms inside a box you shape, with our own generator, materials and models.
 
 **Install:** download [`liminal-blender.zip`](../download/liminal-blender.zip) from this repository. In Blender 5: Edit, Preferences, Get Extensions, arrow at the top right, Install from Disk. The panel is in the 3D view: press N, tab Liminal.
@@ -39,6 +41,8 @@ Endless back rooms inside a box you shape, with our own generator, materials and
 **Several people in one clip:** everybody is followed on their own and stands in the rooms as their own 3D stand-in, whole people with their feet on the floor. Each has their own sliders and a button that hides them. The light on them is evened out over the clip.
 
 **Click a wrong piece away:** a photo on the wall or furniture that was taken for a person goes away in the whole clip with one click, together with its shadow. *Put back* brings it back.
+
+**Stand-ins:** somebody walks through the rooms or films them, in a protective suit, in everyday clothes, or as a character of your own from a .blend, .fbx or .glb file. Mirrors show whoever films. *Play onto a stand-in* lets them do what somebody in your clip did, without a cutout.
 
 **Flashlight:** adds the beam of a flashlight to the camera; the flashlight itself is never seen. *Up* lifts the beam into the picture and lowers it to the floor and can be keyed; *Pull up* and *Put down* key the movement from the picture shown now. Brightness, bright spot, the light around it, colour and how much of the beam shows in the air have sliders.
 

@@ -20,14 +20,16 @@ export function toTris(m){
   let n=0; for(const f of m.f)n+=Math.max(0,f.i.length-2);
   const pos=new Float32Array(n*9),nrm=new Float32Array(n*9),uv=new Float32Array(n*6),mat=new Uint32Array(n),face=new Uint32Array(n);
   const fn=m.f.map(f=>m.normal(f)); let vn=null;
-  if(m.f.some(f=>f.s)){ vn=m.v.map(()=>[0,0,0]); m.f.forEach((f,k)=>{ if(!f.s)return; const L=f.i.length;
-      for(let a=0;a<L;a++){ const p=m.v[f.i[a]],q=V.norm(V.sub(m.v[f.i[(a+1)%L]],p)),r=V.norm(V.sub(m.v[f.i[(a+L-1)%L]],p)),w=Math.acos(Math.max(-1,Math.min(1,V.dot(q,r))))||0,t=vn[f.i[a]]; for(let c=0;c<3;c++)t[c]+=fn[k][c]*w; } }); vn=vn.map(V.norm); }
-  let t=0; m.f.forEach((f,k)=>{ for(const [a,b,c] of triangulate(m,f,fn[k])){ [a,b,c].forEach((q,j)=>{ const p=m.v[f.i[q]],N=f.s&&vn?vn[f.i[q]]:fn[k],w=f.uv?f.uv[q]:[p[0],p[1]];
-        for(let c2=0;c2<3;c2++){pos[t*9+j*3+c2]=p[c2];nrm[t*9+j*3+c2]=N[c2]} uv[t*6+j*2]=w[0];uv[t*6+j*2+1]=w[1]; }); mat[t]=f.m; face[t]=k; t++; } });
+  if(m.f.some(f=>f.s)){ vn=m.v.map(()=>[0,0,0]); const E=[]; m.f.forEach((f,k)=>{ if(!f.s)return; const I=f.i,L=I.length,N=fn[k];
+      for(let a=0;a<L;a++){ const p=m.v[I[a]],r=m.v[I[a+1===L?0:a+1]],x=r[0]-p[0],y=r[1]-p[1],z=r[2]-p[2],l=Math.hypot(x,y,z)||1; E[a*3]=x/l;E[a*3+1]=y/l;E[a*3+2]=z/l; } // each edge once: from its other end it only points the other way
+      for(let a=0;a<L;a++){ const q=a*3,r=(a?a-1:L-1)*3,w=Math.acos(Math.max(-1,Math.min(1,E[q]*-E[r]+E[q+1]*-E[r+1]+E[q+2]*-E[r+2])))||0,t=vn[I[a]]; t[0]+=N[0]*w;t[1]+=N[1]*w;t[2]+=N[2]*w; } }); vn=vn.map(V.norm); }
+  let t=0; for(let k=0;k<m.f.length;k++){ const f=m.f[k]; for(const T of triangulate(m,f,fn[k])){ for(let j=0;j<3;j++){ const q=T[j],p=m.v[f.i[q]],N=f.s&&vn?vn[f.i[q]]:fn[k],w=f.uv?f.uv[q]:p,o=t*9+j*3,u=t*6+j*2;
+        pos[o]=p[0];pos[o+1]=p[1];pos[o+2]=p[2];nrm[o]=N[0];nrm[o+1]=N[1];nrm[o+2]=N[2];uv[u]=w[0];uv[u+1]=w[1]; } mat[t]=f.m; face[t]=k; t++; } }
   return {pos,nrm,uv,mat,face,n:t};
 }
+function bad(a,b,c,n){ const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],u=c[0]-a[0],v=c[1]-a[1],w=c[2]-a[2]; return (y*w-z*v)*n[0]+(z*u-x*w)*n[1]+(x*v-y*u)*n[2]<=1e-14; }
 function triangulate(m,f,n){ const L=f.i.length; if(L<3)return[]; if(L===3)return[[0,1,2]];
-  if(L===4){ const p=f.i.map(i=>m.v[i]),bad=(a,b,c)=>V.dot(V.cross(V.sub(p[b],p[a]),V.sub(p[c],p[a])),n)<=1e-14; return bad(0,1,2)||bad(0,2,3)?[[0,1,3],[1,2,3]]:[[0,1,2],[0,2,3]]; }
+  if(L===4){ const p=m.v[f.i[0]],q=m.v[f.i[1]],r=m.v[f.i[2]],s=m.v[f.i[3]]; return bad(p,q,r,n)||bad(p,r,s,n)?[[0,1,3],[1,2,3]]:[[0,1,2],[0,2,3]]; }
   // ear clipping
   const ax=Math.abs(n[0])>Math.abs(n[1])?(Math.abs(n[0])>Math.abs(n[2])?0:2):(Math.abs(n[1])>Math.abs(n[2])?1:2),U=(ax+1)%3,W=(ax+2)%3,sg=n[ax]<0?-1:1;
   const p=f.i.map(i=>[m.v[i][U],m.v[i][W]*1]),cr=(a,b,c)=>((p[b][0]-p[a][0])*(p[c][1]-p[a][1])-(p[b][1]-p[a][1])*(p[c][0]-p[a][0]))*sg;

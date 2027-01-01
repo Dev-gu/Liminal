@@ -70,6 +70,18 @@ def sound(pos):
     return first, idx, good & once
 
 
+def only(was):
+    """What sound() would say about nothing but the triangles it found to be real, without sorting them again."""
+    first, idx, good = was
+    idx = idx[good]
+    there = np.zeros(len(first), bool)
+    there[idx.ravel()] = True
+    idx = (np.cumsum(there) - 1)[idx]
+    at, n = np.zeros(int(there.sum()), np.int64), idx.size
+    at[idx.ravel()[::-1]] = np.arange(n - 1, -1, -1)  # the first corner of each place is written last
+    return at, idx, np.ones(len(idx), bool)
+
+
 def mesh(name, pos, nrm, uv, mat, names, wear=None, wr=None, welded=None):
     """A Blender mesh from loose triangles: corners at the same place become one, the smooth shading is kept as it was. welded: what sound() gave for them, if that was asked already."""
     pos = pos.reshape(-1, 3)
@@ -426,8 +438,9 @@ def lamp(i, l, link, on, scene, sums):
     if l.get("deep") and on:  # tubes behind plastic: part of the light comes straight from them, the rest from the plastic they light
         share = 1 - STRAIGHT
         w, h = max(b.length, c.length), min(b.length, c.length)
-        n = max(1, round(h / GAP))
-        L = STRAIGHT * w * h / (nodes.THROUGH * 2 * TUBE_R * (w - .107) * n)
+        big = h > 1 and w - h > .05
+        n, r, long = (4, .01905, min(1.2, w - .03) - .032) if big else (max(1, round(h / GAP)), TUBE_R, w - .107)
+        L = STRAIGHT * w * h / (nodes.THROUGH * 2 * r * long * n)
         on["tube"] = [v * L * (g if l["mat"] in nodes.TUBES else 1) for v, g in zip(e, nodes.GREENISH)]
     shine = on.data.get("shine") if on and on.type == "MESH" else None
     if shine:  # a lamp with a bulb: the bulb sends its light out itself, the rest is what its glass scatters

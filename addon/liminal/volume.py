@@ -39,6 +39,7 @@ def new_box(context):
     ob = bpy.data.objects.new("Backrooms volume", me)
     ob.scale = (2 * K * Q, 2 * K * Q, H)
     prepare(ob)
+    fresh(ob.liminal)
     ob.liminal.seed = random.randrange(1, 999999)
     ob.liminal.place = (random.randrange(-900, 900), random.randrange(-900, 900))
     context.collection.objects.link(ob)
@@ -55,6 +56,12 @@ def prepare(ob):
     for k in ("camera", "diffuse", "glossy", "transmission", "volume_scatter", "shadow"):
         setattr(ob, "visible_" + k, False)
     ob.liminal.is_volume = True
+
+
+def fresh(p):
+    """What a new volume starts with. Volumes in older files keep what they were made with."""
+    p.calm, p.boards, p.paper, p.lines, p.marks, p.stops, p.warp = "CALM", "LONG", .04, 1.8, .3, .35, .3
+    p.ceiling_color = .88, .825, .72
 
 
 def squares(ob, dg):
@@ -109,6 +116,12 @@ def request(ob, dg):
     themes = [int(p.theme)] if p.theme != "-1" else []
     s = {"warp": p.warp, "more": p.more, "stairs": p.stairs, "pits": p.pits, "twists": False, "loops": p.loops,
          "tall": p.tall, "low": p.low, "made": p.made, "mix": p.mix}
+    if p.calm != "BUSY":
+        s["calm"] = True
+    if p.calm == "LORE":
+        s["lore"] = True
+    if p.boards != "SMALL":
+        s["boards"] = p.boards.lower()
     if themes:
         s["themes"] = themes
     if p.lamps != "any":
@@ -180,15 +193,11 @@ def clear(ob):
         return
     cols = {c for o in [root, *members(root)] for c in o.users_collection if c.get("liminal")}
     datas = {d for o in members(root) if o.data and o.get("part_of") for d in (o.data, o.get("whole")) if isinstance(d, (bpy.types.Mesh, bpy.types.Light))}
-    for o in [*members(root), root]:
-        if o.get("part_of") or o == root:
-            bpy.data.objects.remove(o)
+    bpy.data.batch_remove([o for o in [*members(root), root] if o.get("part_of") or o == root])  # all at once: taken away one by one, Blender looks through the whole file for each
     for c in sorted(cols | {c for c in bpy.data.collections if c.get("liminal") == ob.name}, key=lambda c: c.get("deep", 0), reverse=True):
         if not c.all_objects:
             bpy.data.collections.remove(c)
-    for d in datas:
-        if d.users == 0:
-            (bpy.data.lights if isinstance(d, bpy.types.Light) else bpy.data.meshes).remove(d)
+    bpy.data.batch_remove([d for d in datas if d.users == 0])
 
 
 def generate(ob, context):
@@ -208,6 +217,12 @@ def generate(ob, context):
         clear(ob)
         root, head = world.build(b, node, context.scene, ob.name + " rooms", p.objects, p.mirrors, edits, ob.name)
     tiles.lay(root, head, p.loose, edits, p.seed, p.lifted)
+    for o in members(root):  # how the tiles of its ceiling lie, for the surface
+        if o.get("part_of") in ("ceiling", "tile") and 0 <= o.get("room", -1) < len(head["rooms"]):
+            g = head["rooms"][o["room"]].get("board")
+            if g:
+                o["board_w"], o["board_d"] = g[0] - .61, g[1] - .61
+                o["board_x"], o["board_y"] = (-g[2] - .305) % g[0], (-g[3] - .305) % g[1]
     root["liminal_of"] = ob.name
     root.location = (0, 0, z)
     c = root.constraints.new("CHILD_OF")
@@ -556,7 +571,7 @@ def refresh(ob):
         new |= put(o, "off", 0. if on and own.on else 1.)
         new |= put(o, "dirt", p.dirt + (f.dirt if f else 0) + (r.dirt if r else 0) + own.dirt)
         new |= put(o, "stains", p.stains - 1)
-        if part == "walls":
+        if part in ("walls", "ceiling"):  # (the underside of what hangs over an opening counts as ceiling)
             new |= put(o, "print", p.paper - 1) | put(o, "lines", p.lines - 1)
         elif part == "floor":
             new |= put(o, "marks", p.marks - 1)

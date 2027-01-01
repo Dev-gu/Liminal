@@ -81,7 +81,7 @@ s = bpy.context.scene
 c = bpy.data.objects.new("c", bpy.data.cameras.new("c"))
 s.collection.objects.link(c)
 s.camera = c
-for who in ("suit", "casual"):
+for who in ("suit", "casual", "custom"):
     for way in ("AHEAD", "LINE"):
         q = s.liminal_double
         q.figure, q.them.who, q.me.who, q.way = True, who, who, way

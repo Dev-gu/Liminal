@@ -674,22 +674,22 @@ class Flight:
 
     def close(self):
         self.kept.back()
+        gone, datas = [], []
         for o in self.made:
             try:
-                d = o.data
-                kind = o.type
-                bpy.data.objects.remove(o)
-                if kind == "CAMERA":
-                    bpy.data.cameras.remove(d)
-                elif kind == "LIGHT":
-                    bpy.data.lights.remove(d)
+                if o.type in ("CAMERA", "LIGHT"):
+                    datas.append(o.data)
+                gone.append(o)
             except ReferenceError:
                 pass
         for m in self.meshes:
             try:
-                bpy.data.meshes.remove(m)
+                m.users
+                datas.append(m)
             except ReferenceError:
                 pass
+        for q in (gone, datas):  # all at once: one by one, Blender looks through the whole file for each of some thousand pieces
+            bpy.data.batch_remove(list(dict.fromkeys(q)))
         for m in (*self.mats, getattr(self, "glow", None)):
             try:
                 if m:

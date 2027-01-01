@@ -38,7 +38,7 @@ def still(names, A, E, size):
     return R
 
 
-def bend(W, P, who, size, hold=False):
+def bend(W, P, who, size, hold=False, hinges=None):
     """Turn (w, x, y, z) and place of all bones in every picture of one walk: (n, bones, 4), (n, bones, 3). who: (names, heads, tails, parents). hold: the hands have to be where the walk says."""
     names, A, E, up_ = who
     d, n, J = human.data(), len(P), len(names)
@@ -47,6 +47,8 @@ def bend(W, P, who, size, hold=False):
     Q, T = np.zeros((n, J, 3, 3)), np.zeros((n, J, 3))
     num = {q: i for i, q in enumerate(names)}
     was = pose(rest)
+    for q, e in (hinges or {}).items():
+        was[q] = frame(was[q][:, :, 0], np.array(e)[None])
     now = pose(P)
 
     def lay(name, start=None):
@@ -82,6 +84,8 @@ def bend(W, P, who, size, hold=False):
         left = np.stack([-np.sin(yaw), np.cos(yaw), 0 * yaw], 1)
         for q, v, r in (("foot", W.ball[k] - W.ankle[k], A[num["ball" + s]] - A[num["foot" + s]]), ("ball", W.toe[k] - W.ball[k], (E[num["ball" + s]] - A[num["ball" + s]]) * (1, 1, 0))):
             i = num[q + s]
+            if hinges and q == "foot":  # where the joint of the toes sits in the foot differs from rig to rig, the sole is on the floor in all of them
+                r = np.array([r[0], r[1], .004 - A[i][2]])
             side = np.array([[-r[1], r[0], 0.]])  # the model stands with its feet a little outwards
             Q[:, i] = frame(v, left) @ np.transpose(frame(r[None], side), (0, 2, 1))
             T[:, i] = (P[:, ids[5]] if q == "foot" else place(num["foot" + s], A[i])) - np.einsum("nij,j->ni", Q[:, i], A[i])
@@ -288,7 +292,7 @@ def cloth(part, look, tag):
         st = b.mul(b.math("POWER", col, .6), b.add(.72, b.mul(row, .28)))
         cuff = b.math("ABSOLUTE", b.math("SINE", b.mul(x, k * 55)))
         h = b.add(b.mul(st, b.sub(1, b.mul(rib, .5))), b.mul(b.mul(cuff, rib), 2.2))
-        b.t.links.new(bump(b, h, .0011), I["Normal"])
+        b.t.links.new(bump(b, h, .00060), I["Normal"])
         heather = b.mul(noise(b, b.vec("MULTIPLY", uv, (900, 260, 1)), 1, 2, .8), 1)
         b.put(I["Base Color"], own(b, look["knit"], b.math("MINIMUM", b.add(b.mul(st, .55), b.mul(heather, .75)), 1), .45))
         I["Roughness"].default_value = .95
@@ -471,6 +475,9 @@ def colors(p):
 
 def made(p, size, hold=None):
     """The whole person at rest, as one mesh: points, quads, uv, what the threads do, bones, materials, and the hair."""
+    if p.who == "custom":
+        from . import custom
+        return custom.made(p, size, hold)
     parts, who, shares, eyes, skin, k = human.dressed(person(p), size, p.who)
     names = who[0]
     head, J = names.index("head"), len(names) + 2
@@ -502,17 +509,17 @@ def made(p, size, hold=None):
     return dict(v=V, f=F, uv=U, weave=N, shade=C, bi=I.astype(np.int32), bw=H / H.sum(1, keepdims=True), mat=M, mats=mats, who=who, shares=shares, skin=skin, scale=k)
 
 
-def put(scene, walks, p, m, size, mark, tag="Walking figure", hold=None):
-    """Makes the figure. walks: [(walk, points)], one for every part of the film without a cut, in order. m: from made(). hold: for whoever films, the place and the directions of the camera in every picture."""
+def put(scene, walks, p, m, size, mark, tag="Walking figure", hold=None, exact=False):
+    """Makes the figure. walks: [(walk, points)], one for every part of the film without a cut, in order. m: from made(). hold: for whoever films, the place and the directions of the camera in every picture. exact: the hands have to be where the points are."""
     from . import hair
     look = colors(p)
-    got = [bend(W, P, m["who"], size, hold is not None) for W, P in walks]
+    got = [bend(W, P, m["who"], size, exact or hold is not None, m.get("hinges")) for W, P in walks]
     Q, T = np.concatenate([q for q, _ in got]), np.concatenate([t for _, t in got])
     if hold is not None:  # the camera is one more bone
         at, K = hold
         Q = np.concatenate([Q, turns(np.transpose(K, (0, 2, 1)))[:, None]], 1)
         T = np.concatenate([T, at[:, None]], 1)
-    S = hair.grow(p, m, size) if p.who != "suit" or p.clear > .3 else np.zeros((0, hair.STEPS, 3), np.float32)
+    S = hair.grow(p, m, size) if p.who == "casual" or p.who == "suit" and p.clear > .3 else np.zeros((0, hair.STEPS, 3), np.float32)
     own = len(m["v"])
     body = np.concatenate([m["v"], S.reshape(-1, 3)])
     V, (N, J, _) = len(body), Q.shape
@@ -539,7 +546,7 @@ def put(scene, walks, p, m, size, mark, tag="Walking figure", hold=None):
         me.edges.foreach_set("vertices", e.astype(np.int32))
     me.update(calc_edges=True, calc_edges_loose=True)
     for q in m["mats"]:
-        me.materials.append(cloth(q, look, tag))
+        me.materials.append(cloth(q, look, tag) if isinstance(q, str) else q)
     me.polygons.foreach_set("material_index", m["mat"].astype(np.int32))  # only now: before there are materials Blender forgets it
     full = lambda w, kind=np.float32: np.concatenate([w, np.zeros((len(co) - len(w), *w.shape[1:]), w.dtype)]).astype(kind)
     hi, hw = hair.held(S, m)
@@ -550,6 +557,12 @@ def put(scene, walks, p, m, size, mark, tag="Walking figure", hold=None):
     me.attributes.new("rest", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", full(body / m["scale"]).ravel())
     me.attributes.new("shade", "FLOAT", "POINT").data.foreach_set("value", full(m["shade"]))
     me.attributes.new("weave", "FLOAT_VECTOR", "CORNER").data.foreach_set("vector", (m["weave"][flat] / np.array([m["scale"], m["scale"], 1])).astype(np.float32).ravel())
+    for k, c in m.get("uvs", {}).items():
+        me.uv_layers.new(name=k).data.foreach_set("uv", c[flat].ravel())
+    for k, kind, key, c in m.get("extra", ()):  # what the character's own materials look for
+        a = me.attributes.get(k) or me.attributes.new(k, kind, "POINT")
+        if a.domain == "POINT" and a.data_type == kind:
+            a.data.foreach_set(key, full(c).ravel())
     q = np.zeros((len(co), 4), np.float32)
     q[:, 0] = 1
     q[V:] = Q.reshape(-1, 4)
@@ -561,6 +574,9 @@ def put(scene, walks, p, m, size, mark, tag="Walking figure", hold=None):
     scene.collection.objects.link(o)
     o[mark] = "figure"
     o.modifiers.new("Walk", "NODES").node_group = tree(own, V, N, J, scene.frame_start, cloth("strands", look, tag) if len(S) else None)
+    if m.get("hairs"):
+        from . import custom
+        return [o] + custom.tufts(scene, o, m, Q, T, jump, tag, mark)
     return [o] + ([strands(scene, o, mark)] if len(S) else [])
 
 

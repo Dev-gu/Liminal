@@ -31,6 +31,39 @@ FAINT = .42  # with a larger share of half see-through dots around it, it is hai
 CLEAR = 10  # how different inside and outside must look before a colour proves anything: shade and dark hair do not
 LONGER = 1.5  # a change whose new edge is so many times as long as the old one is none
 mine = local()
+LIT = (np.arange(256) / 255.) ** 2.2  # how much light every one of the 256 steps of a picture is: looked up instead of worked out for millions of dots
+
+
+def around(m, by):
+    """The part of a picture that has to be looked at for what is on in m, with so many dots round it. Begins at a multiple of 32, so that every sum comes out as it does for the whole picture."""
+    y, x = np.flatnonzero(m.any(1)), np.flatnonzero(m.any(0))
+    return np.s_[max(0, y[0] - by) // 32 * 32:y[-1] + by + 1, max(0, x[0] - by) // 32 * 32:x[-1] + by + 1]
+
+
+def nearest(p, ys, xs, steps, zones, nth):
+    """For the spots ys, xs of the picture p: how much the nth nearest colour differs, among the dots that lie steps away and in a zone. One row for every zone, 999 where there are too few."""
+    r, (h, w) = max(max(abs(y), abs(x)) for y, x in steps), p.shape[:2]
+    wide = w + 2 * r
+    flat = [cv2.copyMakeBorder(p[..., c], r, r, r, r, cv2.BORDER_CONSTANT, value=0).ravel() for c in range(3)]
+    zones = [cv2.copyMakeBorder(z.astype(np.uint8), r, r, r, r, cv2.BORDER_CONSTANT, value=0).ravel() > 0 for z in zones]
+    at = (ys + r) * wide + xs + r
+    here, d = [f[at] for f in flat], np.full((len(zones), len(steps), len(at)), 999., np.float32)
+    for i, (dy, dx) in enumerate(steps):
+        q = at + (dy * wide + dx)
+        on = [z[q] for z in zones]
+        s = np.flatnonzero(np.logical_or.reduce(on))
+        if not len(s):
+            continue
+        t, much = q[s], 0
+        for f, c in zip(flat, here):
+            e = f[t] - c[s]
+            much = much + e * e
+        much = np.sqrt(much)
+        for z, o in zip(d, on):
+            o = o[s]
+            z[i, s[o]] = much[o]
+    d.partition(nth, axis=1)
+    return d[:, nth]
 
 
 def path(out, kind, layer, k):
@@ -47,7 +80,7 @@ def read(p):
 
 def write(p, a):
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    ok, b = cv2.imencode(".png", a, [cv2.IMWRITE_PNG_COMPRESSION, 2])
+    ok, b = cv2.imencode(".png", a)
     if not ok:
         raise RuntimeError("Could not write " + p)
     with open(p + ".new", "wb") as f:
@@ -73,17 +106,7 @@ def alike(film, a, other=None, again=1):
     if len(ys) < 10:
         return a
     p = cv2.cvtColor(cv2.GaussianBlur(film, (0, 0), .8).astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
-    here, far = p[ys, xs], []
-    for zone in (inside, outside):
-        d = np.full((len(AROUND), len(ys)), 999., np.float32)
-        for i, (dy, dx) in enumerate(AROUND):
-            y, x = ys + dy, xs + dx
-            ok = (y >= 0) & (x >= 0) & (y < h) & (x < w)
-            y, x = y.clip(0, h - 1), x.clip(0, w - 1)
-            d[i] = np.where(ok & zone[y, x], np.linalg.norm(p[y, x] - here, axis=1), 999)
-        d.partition(3, axis=0)
-        far.append(d[3])  # the fourth nearest: one odd dot proves nothing
-    i, o = far
+    i, o = nearest(p, ys, xs, AROUND, (inside, outside), 3)  # the fourth nearest: one odd dot proves nothing
     known, out = (i < 900) & (o < 900), a.astype(np.float32)
     for sure, maybe, to in ((known & (o < 5) & (i > 2.2 * o + CLEAR) & (a[ys, xs] > 60), known & (o < 12) & (i > 1.2 * o), 0.),
                             (known & (i < 4) & (o > 2.5 * i + CLEAR) & (a[ys, xs] < 200), known & (i < 8) & (o > 1.5 * i), 255.)):
@@ -154,20 +177,30 @@ def together(k, seen, n, reach):
     H, W = a.shape
     h, w = s["grey"].shape
     gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
-    votes, says = [np.full((H, W), 1.2, np.float32)], [a.astype(np.float32)]
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+    least, most = cv2.erode(a, ker, borderValue=255), cv2.dilate(a, ker)  # an edge may move a little, nobody appears or goes
+    at = np.flatnonzero(least != most)  # so only these spots have to be asked about
+    if not len(at):
+        return a.copy()
+    side = np.full(-(-len(at) // 1024) * 1024, at[-1])  # as a picture 1024 wide, for OpenCV
+    side[:len(at)] = at
+    side = side.reshape(-1, 1024)
+    votes, says = [np.full(len(at), 1.2, np.float32)], [a.ravel()[at].astype(np.float32)]
     for j in range(k - reach, k + reach + 1):
         if j == k or j not in seen or seen[j]["soft"].shape != s["soft"].shape:
             continue
         q = seen[j]
-        f, b = flow(s["grey"], q["grey"]), flow(q["grey"], s["grey"])
+        f, b = q["flows"].get(k, (None, None))[::-1]  # the other one has asked already
+        if f is None:
+            f, b = s["flows"][j] = flow(s["grey"], q["grey"]), flow(q["grey"], s["grey"])
         x, y = gx + f[..., 0], gy + f[..., 1]
         back = cv2.blur(np.linalg.norm(f + cv2.remap(b, x, y, cv2.INTER_LINEAR), axis=-1), (3, 3))  # followed there and back again: the same spot
         off = cv2.blur(np.abs(s["soft"] - cv2.remap(q["soft"], x, y, cv2.INTER_LINEAR)).max(-1), (3, 3))
         t = np.exp(-back ** 2 - (off / 9) ** 2 - ((j - k) / (reach * .7)) ** 2 / 2)
         t[(x < 0) | (y < 0) | (x > w - 1) | (y > h - 1)] = 0
-        big = cv2.resize(np.dstack([x, y]), (W, H))
-        votes.append(cv2.resize(t.astype(np.float32), (W, H)))
-        says.append(cv2.remap(q["a"][n], (big[..., 0] + .5) * W / w - .5, (big[..., 1] + .5) * H / h - .5, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(np.float32))
+        x, y = cv2.resize(np.dstack([x, y]), (W, H)).reshape(-1, 2)[side].transpose(2, 0, 1)
+        votes.append(cv2.resize(t.astype(np.float32), (W, H)).ravel()[at])
+        says.append(cv2.remap(q["a"][n], (x + .5) * W / w - .5, (y + .5) * H / h - .5, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).ravel()[:len(at)].astype(np.float32))
     says, votes = np.stack(says), np.stack(votes)
     order = np.argsort(says, 0)
     says, votes = np.take_along_axis(says, order, 0), np.take_along_axis(votes, order, 0)
@@ -176,10 +209,11 @@ def together(k, seen, n, reach):
     part = np.clip(np.minimum(upto, .62) - np.maximum(np.concatenate([upto[:1] * 0, upto[:-1]]), .38), 0, 1)
     mid = (says * part).sum(0) / np.maximum(part.sum(0), 1e-6)
     near = np.ones((7, 7), np.uint8)  # away from the edge there is no half: the pictures around do not agree, so either it is somebody or not
-    flat = (cv2.dilate(a, near) < 25) | (cv2.erode(a, near) > 230)
+    flat = ((cv2.dilate(a, near) < 25) | (cv2.erode(a, near) > 230)).ravel()[at]
     mid = np.where(flat, np.clip((mid - 127) * 4 + 127, 0, 255), mid)
-    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
-    return np.clip(mid, cv2.erode(a, ker, borderValue=255), cv2.dilate(a, ker)).round().astype(np.uint8)  # an edge may move a little, nobody appears or goes
+    now = least.copy()
+    now.ravel()[at] = np.clip(mid, least.ravel()[at], most.ravel()[at]).round().astype(np.uint8)
+    return now
 
 
 def laid(a, b):
@@ -243,14 +277,24 @@ def crumbs(a):
     return b
 
 
-def gaps(film, a, again=2):
+def gaps(film, a):
+    """What gaps_ does, only where somebody is."""
+    if a.max() < 236:
+        return a
+    at, a = around(a > 25, 140), a.copy()
+    a[at] = gaps_(film[at], a[at])
+    return a
+
+
+def gaps_(film, a, again=2, p=None):
     """Opens what is shut between fingers, or between a hand and a face: a piece that looks like the place outside, with skin around it. Only beside skin: between dark hairs this proves nothing."""
     el = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
     out = cv2.erode((a < 10).astype(np.uint8), el(2), borderValue=0) > 0
     if not out.any() or a.max() < 236:
         return a
-    p = cv2.GaussianBlur(cv2.cvtColor(film, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), .8)
-    p[..., 0] *= .7  # shade says less than colour
+    if p is None:
+        p = cv2.GaussianBlur(cv2.cvtColor(film, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), .8)
+        p[..., 0] *= .7  # shade says less than colour
     solid = cv2.erode((a > 235).astype(np.uint8), el(3), borderValue=1).astype(np.float32)
     i, _ = spread(p, solid, 16)
     for _ in range(2):  # what most of somebody looks like around here, without the odd dark bits
@@ -266,15 +310,8 @@ def gaps(film, a, again=2):
     maybe = (i[..., 0] > 50) & (i[..., 1] > 133) & (i[..., 2] > 135) & (a > 25) & (to_in > 25) & (much > .05) & ~hair & (cv2.dilate(out.astype(np.uint8), el(44)) > 0)
     ys, xs = np.nonzero(maybe)
     # Only a hand or an arm, no hair on it: how near the colour comes to anything outside around here: a mat and a carpet side by side have no use for an average
-    far, (h, w) = np.full((len(WIDE), len(ys)), 999., np.float32), a.shape
-    for j, (dy, dx) in enumerate(WIDE):
-        y, x = ys + dy, xs + dx
-        ok = (y >= 0) & (x >= 0) & (y < h) & (x < w)
-        y, x = y.clip(0, h - 1), x.clip(0, w - 1)
-        far[j] = np.where(ok & out[y, x], np.linalg.norm(p[y, x] - p[ys, xs], axis=1), 999)
-    far.partition(5, axis=0)
     close = np.full(a.shape, 999., np.float32)
-    close[ys, xs] = far[5]
+    close[ys, xs] = nearest(p, ys, xs, WIDE, (out,), 5)[0] if len(ys) else 999.
     sure |= maybe & (to_in > 45) & (close < 12) & (close < .2 * to_in)  # a finger that is blurred at its side is neither the one nor the other
     # The end of a gap lies in its own shade and is darker than anything outside. So dark is no skin, if the open is right beside it
     pit = maybe & (to_in > 70) & (p[..., 0] < .45 * i[..., 0])
@@ -299,7 +336,7 @@ def gaps(film, a, again=2):
     go |= (((skin & (to_in > .6 * d) & (to_out < .75 * to_in)) | (maybe & (to_in > 45) & (close < .25 * to_in)) | (maybe & (to_in > 50) & (cv2.dilate(pit.astype(np.uint8), el(2)) > 0))) & (cv2.morphologyEx(go, cv2.MORPH_CLOSE, el(5)) > 0)).astype(np.uint8)
     t = cv2.GaussianBlur(cv2.dilate(go, np.ones((3, 3), np.uint8)).astype(np.float32), (0, 0), .9)
     a = (a * (1 - t)).round().astype(np.uint8)
-    return gaps(film, a, again - 1) if again else a  # the end of a deep gap is only near the open now
+    return gaps_(film, a, again - 1, p) if again else a  # the end of a deep gap is only near the open now
 
 
 def blinks(rows, fps):
@@ -326,6 +363,8 @@ def strands(film, a, calm=None, ask=False):
     Gives back the outline, how much of it comes from here, and where the hair is solid. Where the wall is not even, nothing changes.
     ask: only how sure the wall is. calm: the same as an average of the pictures around, so that hairs do not come and go with one picture."""
     el = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    if calm is not None and calm.max() < .05:  # nowhere sure enough of the wall
+        return a, None, None
     f, m = film.astype(np.float32), (a > 127).astype(np.uint8)
     light = f.mean(-1)
     dark = (cv2.erode((a > 240).astype(np.uint8), el(2), borderValue=1) > 0) & (cv2.GaussianBlur(light, (0, 0), 2) < 55)
@@ -344,7 +383,6 @@ def strands(film, a, calm=None, ask=False):
     wall, much = spread(f, even.astype(np.float32), 18)
     t_ = np.clip(much / .05, 0, 1)[..., None]
     wall, much = wall * t_ + first * (1 - t_), np.maximum(much, np.minimum(some, .05))
-    odd = np.sqrt(np.maximum(spread(((f - wall) ** 2).mean(-1), even.astype(np.float32), 18)[0], 0))
     lab = cv2.cvtColor(film, cv2.COLOR_BGR2LAB)
     black = np.median(f[dark > 0], 0)
     way = wall - black
@@ -360,14 +398,17 @@ def strands(film, a, calm=None, ask=False):
     if dark.sum() < 400:
         return None if ask else (a, None, None)
     hair = np.median(light[dark > 0])
-    open_ = (away > 14) & (away < 90)  # beyond the hairs: is there nothing but wall?
-    share, wall = spread(even.astype(np.float32), open_ + 1e-6, 30)[0], wall.mean(-1)
-    sure = np.clip((9 - odd) / 3, 0, 1) * np.clip((share - .7) / .15, 0, 1) * np.clip((much - .02) / .03, 0, 1) * np.clip((wall - hair - 45) / 15, 0, 1)
-    rim, near_ = spread(sure, ((away > 0) & (away < 40)).astype(np.float32), 25)  # between the hairs further in it is the same wall as right outside
-    sure = np.where(m > 0, np.maximum(sure, np.clip((rim - .3) / .2, 0, 1) * np.clip(near_ / .02, 0, 1)), sure).astype(np.float32)
+    sure = calm
+    if calm is None:
+        odd = np.sqrt(np.maximum(spread(((f - wall) ** 2).mean(-1), even.astype(np.float32), 18)[0], 0))
+        open_ = (away > 14) & (away < 90)  # beyond the hairs: is there nothing but wall?
+        share, light_ = spread(even.astype(np.float32), open_ + 1e-6, 30)[0], wall.mean(-1)
+        sure = np.clip((9 - odd) / 3, 0, 1) * np.clip((share - .7) / .15, 0, 1) * np.clip((much - .02) / .03, 0, 1) * np.clip((light_ - hair - 45) / 15, 0, 1)
+        rim, near_ = spread(sure, ((away > 0) & (away < 40)).astype(np.float32), 25)  # between the hairs further in it is the same wall as right outside
+        sure = np.where(m > 0, np.maximum(sure, np.clip((rim - .3) / .2, 0, 1) * np.clip(near_ / .02, 0, 1)), sure).astype(np.float32)
     if ask:
         return (sure * 255).round().astype(np.uint8)
-    sure = sure if calm is None else calm
+    wall = wall.mean(-1)
     t = np.clip(((wall - light) / np.maximum(wall - hair, 1) - .1) / .72, 0, 1)
     w = sure * np.clip(1.6 - cv2.distanceTransform(1 - dark, cv2.DIST_L2, 5) / 90, 0, 1) * np.clip(1.5 - away / 40, 0, 1) * (1 - np.clip(soft(cv2.dilate(skin.astype(np.uint8), el(6)), 2), 0, 1))
     # wall seen between hairs, also where it was taken for somebody: no hair has the very colour of the wall
@@ -405,16 +446,20 @@ def draw(out, into, n, k, film, was, now, stops, calm=None):
     b[(up(now) < .02) | (b < .02)] = 0
     new = (b > a + .01) & (a < .1)  # no colour is known there yet
     if new.any():
-        f = cv2.resize(film, (w, h), interpolation=cv2.INTER_AREA if film.shape[1] > w else cv2.INTER_CUBIC).astype(np.float32) / 255
-        lit = np.clip(f ** 2.2 * np.exp2(np.float32(stops)[::-1]), 0, 1)
-        t = (np.clip(1 - a / .1, 0, 1) * (b > 0))[..., None]
-        solid = (a > .9).astype(np.float32)
+        t = np.clip(1 - a / .1, 0, 1) * (b > 0)
+        r = max(w, h) / 100
+        at = around(t > 0, int(4 * r) + 9)  # only the rim is painted, so only its surroundings are worked on
+        q, on = t[at], t[at] > 0
+        t = q[on][:, None]
+        f = cv2.resize(film, (w, h), interpolation=cv2.INTER_AREA if film.shape[1] > w else cv2.INTER_CUBIC)[at][on]
+        lit = np.clip((np.arange(256).astype(np.float32) / 255)[:, None] ** 2.2 * np.exp2(np.float32(stops)[::-1]), 0, 1)
+        col = lambda table: np.stack([table[f[:, c], c] for c in range(3)], 1)
         if l is not None:
-            r = max(w, h) / 100
-            (x, m), (y, _) = spread((l[..., :3] / 255.) ** 2.2, solid, r), spread((p[..., :3] / 255.) ** 2.2, solid, r)
-            even = np.clip(lit * np.where(m[..., None] > 1e-3, np.clip(x / np.maximum(y, 1e-3), .2, 5), 1), 0, .85) ** (1 / 2.2)
-            l[..., :3] = (l[..., :3] * (1 - t) + even * 255 * t).round().astype(np.uint8)
-        p[..., :3] = (p[..., :3] * (1 - t) + lit ** (1 / 2.2) * 255 * t).round().astype(np.uint8)
+            solid = (a[at] > .9).astype(np.float32)
+            (x, m), (y, _) = spread(LIT[l[at][..., :3]], solid, r), spread(LIT[p[at][..., :3]], solid, r)
+            even = np.clip(col(lit) * np.where(m[on][:, None] > 1e-3, np.clip(x[on] / np.maximum(y[on], 1e-3), .2, 5), 1), 0, .85) ** (1 / 2.2)
+            l[at][on, :3] = (l[at][on, :3] * (1 - t) + even * 255 * t).round().astype(np.uint8)
+        p[at][on, :3] = (p[at][on, :3] * (1 - t) + col(lit ** (1 / 2.2)) * 255 * t).round().astype(np.uint8)
     if thin is not None:  # what is see-through there has the colour of the hair, not of the wall behind it
         t, solid = np.clip(up(thin * (now < 250) * 255), 0, 1)[..., None], cv2.resize(dark, (w, h), interpolation=cv2.INTER_NEAREST) > 0
         for q in (p, l):
@@ -474,7 +519,7 @@ def settle(out, clip=None, tell=lambda share: None, into=None, threads=None, fir
                 big = cv2.resize(f, (W, H), interpolation=cv2.INTER_AREA)
                 new[n] = crumbs(gaps(big, new[n]))
                 walls[n] = strands(big, new[n], ask=True)
-        return {"film": f, "was": a, "a": new, "wall": walls, "grey": cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), "soft": cv2.GaussianBlur(small, (0, 0), 1.2).astype(np.float32)}
+        return {"film": f, "was": a, "a": new, "wall": walls, "flows": {}, "grey": cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), "soft": cv2.GaussianBlur(small, (0, 0), 1.2).astype(np.float32)}
 
     def steady(k, seen, n):
         w = [q["wall"].get(n) for q in seen.values()]
@@ -487,7 +532,7 @@ def settle(out, clip=None, tell=lambda share: None, into=None, threads=None, fir
     with ThreadPoolExecutor(threads) as pool:
         upto = 0
         for m, k in enumerate(ks):
-            while upto < min(k + reach, need[-1]):
+            while upto < need[-1] and (upto < k + reach or len(seen) < 2 * reach + 1 + threads):  # a few pictures ahead, or everybody waits for the next one
                 j = next(ahead)
                 f = film.get(j)
                 upto = j

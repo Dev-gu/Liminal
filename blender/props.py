@@ -197,6 +197,139 @@ def plant():
             for s in (0, 1): bm.faces.new((p[s], p[s+1], q[s+1], q[s]))
         me = bpy.data.meshes.new('leaf'); bm.to_mesh(me); bm.free(); smooth(obj('leaf', me, 'houseleaf'), 80)
 
+@model(9000)
+def officechair():
+    m, k = 'fabricC', 'plasticK'; cushion('seat', (0, -.02, .48), (.50, .48, .09), m, .35, .004, 7, 3); cushion('back', (0, .25, .80), (.46, .50, .07), m, .3, .004, 7, 4, (math.radians(83), 0, 0)); tube('spine', [(0, .16, .42), (0, .33, .46), (0, .335, .8)], .02, k, 3)
+    cyl('gas', (0, 0, .30), .025, .30, 'steel'); cyl('hub', (0, 0, .13), .045, .1, k, 20, None, .006)
+    for i in range(5):
+        a = i*2*math.pi/5+.3; c, s = math.cos(a), math.sin(a); tube('leg', [(0, 0, .15), (c*.16, s*.16, .125), (c*.30, s*.30, .075)], .02, k, 2); cyl('wheel', (c*.30, s*.30, .03), .03, .045, k, 14, None, .006, 'x')
+    for s in (-1, 1): tube('arm', [(s*.2, .05, .44), (s*.29, .05, .46), (s*.30, .04, .66)], .013, k, 2); box('pad', (s*.30-.03, -.13, .66), (s*.30+.03, .14, .69), k, .012, 3)
+
+@model(5200)
+def wicker():
+    m = 'wicker'
+    def shell(u, v):  # u around the back, v up
+        a = (u-.5)*math.radians(230); r = .32+.05*v; return (math.sin(a)*r, math.cos(a)*r*.95-.02, .30+v*(.16+.36*math.cos(a/1.35)**2))
+    for i in range(27): u = i/26; tube('w', [shell(u, v) for v in np.linspace(0, 1, 5)], .0055, m, 0)
+    for j in range(8): tube('h', [tuple(np.array(shell(u, j/7))+(.004*math.sin(u*160), 0, 0)) for u in np.linspace(0, 1, 24)], .006 if j < 7 else .019, m, 1)
+    lathe('seat', [(.001, .33), (.2, .33), (.32, .30), (.33, .27)], m, 30); cushion('pad', (0, -.03, .37), (.52, .52, .10), 'canvas', .4, .006, 6, 2); lathe('foot', [(.27, .0), (.28, .03), (.24, .16), (.30, .28)], m, 30)
+
+@model(5000)
+def nightstand():
+    w = 'woodLight'; box('case', (-.26, -.21, .10), (.26, .21, .50), w, .004); box('top', (-.285, -.235, .50), (.285, .225, .528), w, .008, 3); legs(.235, .185, .10, w, .024)
+    box('drawer', (-.235, -.226, .345), (.235, -.20, .485), w, .006, 2); lathe('knob', [(.001, .03), (.014, .027), (.017, .02), (.009, .012), (.008, 0)], 'brass', 16); bpy.context.scene.objects[-1].matrix_world = Matrix.Translation((0, -.224, .415)) @ Matrix.Rotation(math.pi/2, 4, 'X')
+    box('door', (-.235, -.224, .125), (.235, -.20, .33), w, .006, 2)
+
+@model(6000)
+def dresser():
+    w = 'woodDark'; box('case', (-.62, -.23, .10), (.62, .23, .86), w, .005); box('top', (-.655, -.262, .86), (.655, .245, .893), w, .011, 3); box('foot', (-.60, -.215, 0), (.60, .215, .10), w, .004)
+    for j in range(4):
+        for s in (-1, 1):
+            z = .125+j*.183; box('d', (s*.305-.29, -.249, z), (s*.305+.29, -.22, z+.168), w, .008, 2)
+            for h in (-.12, .12): tube('pull', [(s*.305+h-.035, -.247, z+.092), (s*.305+h-.03, -.268, z+.08), (s*.305+h+.03, -.268, z+.08), (s*.305+h+.035, -.247, z+.092)], .0042, 'brass', 2)
+
+@model(16000)
+def bookcase():
+    w = 'woodDark'; H, W = 2.05, 1.0
+    for s in (-1, 1): box('side', (s*W/2-.014, -.15, 0), (s*W/2+.014, .15, H), w, .003, 1)
+    box('back', (-W/2, .135, 0), (W/2, .15, H), w, 0); box('top', (-W/2-.025, -.165, H), (W/2+.025, .155, H+.035), w, .008, 2)
+    r = random.Random(3)
+    for j in range(6):
+        z = .08+j*.33; box('shelf', (-W/2+.012, -.145, z-.022), (W/2-.012, .14, z), w, .002, 1)
+        if j == 5: break
+        x = -W/2+.025
+        while x < W/2-.05:
+            if r.random() < .10: x += r.uniform(.05, .16); continue
+            t, h, d = r.uniform(.016, .048), r.uniform(.19, .285), r.uniform(.14, .2); lean = r.uniform(-.10, .10) if r.random() < .12 else 0
+            if x+t > W/2-.02: break
+            o = box('book', (0, 0, 0), (t, d, h), 'book%d' % r.randrange(5), .0025, 1); o.matrix_world = Matrix.Translation((x, -.12+r.uniform(0, .015), z)) @ Matrix.Rotation(lean, 4, 'Y'); p = box('pages', (0, 0, 0), (t-.006, d-.004, h-.008), 'paper', 0); p.matrix_world = o.matrix_world @ Matrix.Translation((.003, .006, .0065)); x += t+.0015+abs(lean)*.12
+
+@model(5000)
+def shelf():  # shop shelf, empty
+    w = 'woodLight'; H = 1.75
+    for s in (-1, 1): box('side', (s*.6-.018, -.22, 0), (s*.6+.018, .22, H), w, .004, 1)
+    box('back', (-.6, -.008, 0), (.6, .008, H), w, 0); box('kick', (-.6, -.20, 0), (.6, .20, .10), w, .003, 1)
+    for j in range(5):
+        z = .13+j*.37
+        for s in (-1, 1): o = box('sh', (-.583, 0, 0), (.583, .205, .02), w, .003, 1); o.matrix_world = Matrix.Translation((0, 0, z)) @ Matrix.Rotation(0 if s > 0 else math.pi, 4, 'Z') @ Matrix.Rotation(math.radians(6), 4, 'X')
+    box('top', (-.63, -.235, H), (.63, .235, H+.03), w, .008, 2)
+
+@model(3500)
+def coffeetable():
+    w = 'woodDark'; box('top', (-.55, -.30, .40), (.55, .30, .432), w, .010, 3); box('apron', (-.50, -.25, .33), (.50, .25, .40), w, .004); legs(.48, .23, .40, w, .026, 0, True); box('low', (-.47, -.22, .12), (.47, .22, .138), w, .004)
+
+@model(4500)
+def desk():
+    w = 'laminate'; box('top', (-.75, -.36, .715), (.75, .36, .745), w, .004, 2)
+    for s in (-1, 1):
+        box('ped', (s*.54-.19, -.32, .02), (s*.54+.19, .33, .715), 'steelG', .006, 2)
+        for j in range(3): z = .05+j*.215; box('dr', (s*.54-.178, -.338, z), (s*.54+.178, -.315, z+.2), 'steelG', .006, 2); box('grip', (s*.54-.06, -.350, z+.155), (s*.54+.06, -.336, z+.17), 'steel', .003, 1)
+    box('modesty', (-.35, .28, .25), (.35, .30, .715), 'steelG', .002, 1)
+
+@model(3500)
+def cabinet():
+    m = 'steelG'; box('case', (-.23, -.30, .03), (.23, .30, 1.32), m, .008, 3); box('kick', (-.21, -.28, 0), (.21, .28, .03), 'plasticK', 0)
+    for j in range(4): z = .06+j*.315; box('d', (-.212, -.322, z), (.212, -.295, z+.295), m, .008, 2); box('h', (-.055, -.336, z+.195), (.055, -.318, z+.225), 'steel', .005, 2); box('l', (-.04, -.326, z+.24), (.04, -.32, z+.275), 'paper', .001, 1)
+
+@model(12000)
+def bed():
+    w = 'woodDark'; box('rail', (-.72, -1.0, .18), (.72, 1.0, .30), w, .008, 2); cushion('mat', (0, 0, .42), (1.40, 1.98, .24), 'canvas', .06, .006, 10, 1, None, None, .92); o = cushion('quilt', (0, -.28, .49), (1.56, 1.52, .15), 'fabricC', .1, .020, 15, 4, None, None, .9)
+    for s in (-1, 1): cushion('pillow', (s*.34, .74, .60), (.64, .42, .17), 'linen', .75, .012, 8, 6+s, (math.radians(10), 0, s*.06)); box('post', (s*.72-.035, .97, 0), (s*.72+.035, 1.04, 1.05), w, .01, 3); box('postf', (s*.72-.035, -1.04, 0), (s*.72+.035, -.97, .5), w, .01, 3)
+    box('head', (-.70, .985, .35), (.70, 1.02, .98), w, .012, 3); box('foot', (-.70, -1.02, .16), (.70, -.985, .44), w, .012, 3)
+
+@model(5000, light=[[0, 0, .43]])
+def tablelamp():
+    lathe('body', [(.001, 0), (.085, 0), (.088, .012), (.05, .025), (.032, .05), (.062, .11), (.075, .16), (.05, .22), (.02, .255), (.016, .30), (.001, .30)], 'ceramic', 36); cyl('stem', (0, 0, .33), .006, .1, 'brass', 10); lathe('shade', [(.17, .30), (.172, .302), (.105, .52), (.103, .52)], 'shade', 44); lathe('rim', [(.171, .297), (.175, .30), (.171, .306)], 'brass', 44)
+
+@model(5000)
+def floorlamp():
+    lathe('b', [(.001, .03), (.05, .03), (.13, .018), (.14, .008), (.14, 0)], 'brass', 40); tube('stem', [(0, 0, .02), (0, 0, 1.45)], .011, 'brass', 3, False); lathe('kn', [(.012, .7), (.022, .72), (.012, .74)], 'brass', 16); lathe('shade', [(.235, 1.28), (.237, 1.282), (.15, 1.58), (.148, 1.58)], 'shade', 48)
+
+@model(8000)
+def oldtv():
+    k = 'woodDark'; box('case', (-.36, -.22, .10), (.36, .22, .62), k, .016, 3); box('bez', (-.335, -.235, .135), (.19, -.215, .59), 'plasticK', .012, 3); n = 14
+    bm = bmesh.new(); vs = [[bm.verts.new((-.0725+(i/n-.5)*.46, -.237-.022*(1-(2*i/n-1)**2)*(1-(2*j/n-1)**2), .3625+(j/n-.5)*.375)) for i in range(n+1)] for j in range(n+1)]
+    for j in range(n):
+        for i in range(n): bm.faces.new((vs[j][i], vs[j][i+1], vs[j+1][i+1], vs[j+1][i]))
+    me = bpy.data.meshes.new('scr'); bm.to_mesh(me); bm.free(); smooth(obj('scr', me, 'screen'), 80)
+    for z in (.50, .40): cyl('dial', (.27, -.23, z), .032, .03, 'plasticK', 24, None, .004, 'y'); cyl('cap', (.27, -.246, z), .02, .012, 'steel', 20, None, .003, 'y')
+    for i in range(7): box('sl', (.215, -.226, .15+i*.022), (.325, -.219, .158+i*.022), 'plasticK', 0)
+    legs(.30, .17, .11, k, .018); tube('a', [(-.02, .05, .62), (-.24, .08, 1.0)], .003, 'steel', 1, False); tube('a', [(.02, .05, .62), (.22, .06, 1.03)], .003, 'steel', 1, False)
+
+@model(5000)
+def fan():  # ceiling fan, hangs down from z=0
+    lathe('rose', [(.001, 0), (.065, 0), (.06, -.03), (.015, -.045)], 'brass', 28); tube('rod', [(0, 0, -.03), (0, 0, -.22)], .012, 'brass', 3, False); lathe('mot', [(.02, -.20), (.09, -.21), (.12, -.235), (.12, -.275), (.08, -.30), (.05, -.31), (.045, -.33), (.001, -.335)], 'brass', 36)
+    for i in range(5):
+        o = box('blade', (.15, -.065, -.006), (.63, .065, .003), 'woodDark', .012, 2); a = i*2*math.pi/5; o.matrix_world = Matrix.Rotation(a, 4, 'Z') @ Matrix.Translation((0, 0, -.265)) @ Matrix.Rotation(math.radians(11), 4, 'X'); t = box('iron', (.09, -.018, -.271), (.20, .018, -.263), 'brass', .003, 1); t.matrix_world = Matrix.Rotation(a, 4, 'Z')
+
+@model(3500)
+def sconce():  # wall lamp, wall at y=0
+    lathe('pl', [(.001, .012), (.04, .012), (.05, 0)], 'brass', 24); bpy.context.scene.objects[-1].matrix_world = Matrix.Rotation(math.pi/2, 4, 'X'); tube('arm', [(0, -.01, 0), (0, -.09, -.03), (0, -.12, .02), (0, -.12, .05)], .007, 'brass', 3); lathe('sh', [(.085, .03), (.086, .032), (.05, .16), (.048, .16)], 'shade', 30, (0, -.12, 0))
+
+@model(3000)
+def picture():  # empty dark painting in a gilt frame, wall at y=0
+    for a, b, c, d in ((-.33, -.25, .33, -.20), (-.33, .20, .33, .25), (-.33, -.20, -.28, .20), (.28, -.20, .33, .20)): box('f', (a, -.035, b), (c, 0, d), 'brass', .012, 3)
+    box('cv', (-.285, -.012, -.205), (.285, -.004, .205), 'painting', 0)
+
+@model(9000)
+def payphone():
+    box('box', (-.13, -.12, 1.05), (.13, 0, 1.62), 'steelG', .012, 3); box('face', (-.105, -.128, 1.30), (.105, -.118, 1.58), 'plasticK', .006, 2)
+    for j in range(4):
+        for i in range(3): box('key', (-.045+i*.036, -.136, 1.345+j*.034), (-.019+i*.036, -.126, 1.369+j*.034), 'steel', .003, 1)
+    tube('hand', [(-.165, -.12, 1.55), (-.17, -.15, 1.48), (-.17, -.15, 1.38), (-.165, -.12, 1.31)], .017, 'plasticK', 4); tube('cord', [(-.165+.012*math.cos(i*1.3), -.10+.012*math.sin(i*1.3), 1.30-.42*math.sin(i/80*math.pi)) if 0 else (-.165+.17*i/80+.011*math.cos(i*1.6), -.13+.011*math.sin(i*1.6), 1.29-.38*math.sin(i/80*math.pi)) for i in range(81)], .0045, 'steel', 1)
+    box('tray', (-.05, -.14, 1.10), (.05, -.115, 1.16), 'steel', .005, 2); cyl('post', (0, -.05, .52), .035, 1.05, 'steel', 20); cyl('foot', (0, -.05, .012), .14, .024, 'steel', 28)
+
+@model(6000)
+def plant():
+    lathe('pot', [(.001, 0), (.11, 0), (.15, .24), (.165, .24), (.168, .28), (.148, .28), (.14, .25), (.001, .25)], 'clay', 36); r = random.Random(2)
+    for i in range(26):
+        a = i*2.4+r.uniform(-.3, .3); L = r.uniform(.5, .95); up = r.uniform(.5, 1.0); bm = bmesh.new(); N = 9; row = []
+        for k in range(N+1):
+            t = k/N; x = L*.62*t**1.3; z = .25+up*(1.05*t-.62*t*t*(1.4-up*.5)); w = .036*math.sin(math.pi*min(1, t*.93+.07))**.8+.002; row.append([bm.verts.new((x*math.cos(a)-s*w*math.sin(a), x*math.sin(a)+s*w*math.cos(a), z+.012*abs(s))) for s in (-1, 0, 1)])
+        for p, q in zip(row, row[1:]):
+            for s in (0, 1): bm.faces.new((p[s], p[s+1], q[s+1], q[s]))
+        me = bpy.data.meshes.new('leaf'); bm.to_mesh(me); bm.free(); smooth(obj('leaf', me, 'houseleaf'), 80)
+
 @model(26000)
 def tree():
     r = random.Random(8); tips = []

@@ -156,6 +156,8 @@ class Volume(PropertyGroup):
     low: BoolProperty(name="Low rooms", default=True)
     made: BoolProperty(name="Things built inside", default=True)
     mix: BoolProperty(name="Mixed styles", default=True)
+    calm: EnumProperty(name="Rooms", default="BUSY", update=lambda s, c: setattr(s, "boards", "WIDE") if s.calm == "LORE" else None, items=[("LORE", "Lore accurate", "As the found recordings show the place: much more yellow, big halls with piers shaped like a cross, solid blocks and walls that just end, large ceiling tiles, and only the kinds of room that were seen there. Rooms lose their things first and their shape later"), ("CALM", "Open and calm", "Wide, nearly empty rooms of one height. Low walls with a wooden cap, papered piers, wide ways from one room into the next, and stretches where there never was a lamp"), ("BUSY", "As before", "Every kind of room, as the add-on made them up to version 1.8")])
+    boards: EnumProperty(name="Ceiling tiles", default="SMALL", items=[("LONG", "61 x 122 cm", "Long tiles. A lamp takes the place of exactly one"), ("SMALL", "61 x 61 cm", "Square tiles. A lamp takes the place of two"), ("WIDE", "127 x 114 cm", "Very large tiles with lamps just as large, four thick tubes in each, as in the best known films about these rooms")])
     loose: FloatProperty(name="Loose ceiling tiles", default=.35, min=0, max=1, subtype="FACTOR", description="In how many rooms a few tiles of the ceiling are lifted, pushed up or turned a little. Each is an object of its own, so you can move or delete it. 0: none")
     lifted: FloatProperty(name="How far lifted", default=1, min=0, soft_max=4, description="How far loose ceiling tiles stand out of their frame. 1: 4 to 19 mm, as in a real office. 0: they lie flat")
     keep: BoolProperty(name="Keep what I moved or deleted", default=True)
@@ -265,6 +267,7 @@ class LIMINAL_OT_use(Op, Operator):
 
     def go(self, context):
         volume.prepare(context.object)
+        volume.fresh(context.object.liminal)
         if context.scene.render.engine != "CYCLES":
             volume.setup_render(context.scene)
             post.fit(context.scene)
@@ -644,7 +647,7 @@ class LIMINAL_PT_plan(NeedsVolume, Panel):
     def draw(self, context):
         c, p = self.head(), active_volume(context).liminal
         c.label(text="These show after Generate", icon="INFO")
-        for name, ks in (("Where", ("place", "depth")), ("Shape", ("warp", "stairs", "tall", "low", "loops", "pits", "mix")), ("Inside", ("lamps", "objects", "more", "made", "loose", "lifted")), ("", ("keep",))):
+        for name, ks in (("Where", ("place", "depth")), ("Shape", ("warp", "stairs", "tall", "low", "loops", "pits", "mix")), ("Inside", ("calm", "boards", "lamps", "objects", "more", "made", "loose", "lifted")), ("", ("keep",))):
             k = c.column(heading=name) if name else c.column()
             for q in ks:
                 k.prop(p, q, **({"text": SHORT[q]} if q in SHORT else {}))

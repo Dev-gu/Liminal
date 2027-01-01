@@ -46,7 +46,7 @@ def path(kind, layer, k):
 
 def write(p, a):
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    ok, b = cv2.imencode(".png", a, [cv2.IMWRITE_PNG_COMPRESSION, 3])
+    ok, b = cv2.imencode(".png", a, [])
     if not ok:
         raise RuntimeError("Could not write " + p)
     with open(p + ".new", "wb") as f:

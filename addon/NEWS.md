@@ -1,6 +1,31 @@
-# What is new in 1.6
+# What is new in 1.9
 
-**Update:** download `liminal-blender.zip` below and install it over the old version (Edit, Preferences, Get Extensions, arrow at the top right, Install from Disk). Then restart Blender. Your scenes stay as they are; press *Generate* to get the new surfaces.
+![Liminal](https://raw.githubusercontent.com/Dev-gu/Liminal/main/addon/guide/cover.jpg)
+
+**Update:** download `liminal-blender.zip` below and install it over the old version (Edit, Preferences, Get Extensions, arrow at the top right, Install from Disk). Then restart Blender. Your scenes and their rooms stay exactly as they are.
+
+- **New yellow rooms.** New volumes start with *Open and calm*: wide, nearly empty rooms, low walls with a wooden cap, papered piers and broad ways from one room into the next. The wallpaper is paler, the carpet smoother, the light softer. Scenes you already have keep *As before*, and the same number still gives the same place there.
+- **Lore accurate.** The first choice under *What gets generated*, *Rooms*: much more yellow, big bright halls with rows of pillars, solid blocks, walls that just end, very large ceiling tiles, and only the kinds of room the found recordings show. Most rooms are empty, or hold one single thing.
+
+![A hall from Lore accurate](https://raw.githubusercontent.com/Dev-gu/Liminal/main/addon/guide/hall.jpg)
+
+- **Ceiling tiles in three sizes:** 61 x 122 cm, 61 x 61 cm and 127 x 114 cm. Lamps and loose tiles take the size of the tiles.
+
+![61 x 61, 61 x 122 and 127 x 114 cm](https://raw.githubusercontent.com/Dev-gu/Liminal/main/addon/guide/tiles.jpg)
+
+- **Your own character as a stand-in.** *Wears*, *My own* opens a .blend, .fbx or .glb file with a rig, or takes one from the scene. Bones are found by themselves, for rigs named like Mixamo, Rigify, Unreal, VRM and others. Your character walks, holds the camera and stands in mirrors, with its own materials and hair, and its own file stays untouched.
+- **Play the film onto a stand-in.** With *Play onto a stand-in* in the cutout panel nobody is cut out. The add-on follows whoever is in the film, and a stand-in does in the rooms what they did: every step, every hand.
+- **Turned to myself.** When you turn the camera round in your hand, whoever films holds it out with one arm and lets the other one hang, as people do in a vlog. Turning back, or turning round with the whole body, is told apart by itself.
+
+![Filming ahead, turned round, and what the camera sees](https://raw.githubusercontent.com/Dev-gu/Liminal/main/addon/guide/vlog.jpg)
+
+- **Faster.** Cutting people out took about half the time in our test clip (218 instead of 430 seconds), with every picture the same. Outlines from older versions are followed anew once.
+- **Hair in mirrors** was see-through for whoever films. It is solid now.
+- The **tree** is gone. Potted plants stay.
+
+# What was new before
+
+**New in 1.6 to 1.8:**
 
 - **The VFX breakdown takes your shot apart.** Wherever you put a point, the film stops on that picture. First the camera leaves its place and shows only the rooms this shot sees, with the measured 3D body of the person standing in them. Ceiling and walls lift off and go back.
 - **Then every real layer of that shot**: footage, camera track, cutout, plain rooms built up piece by piece, wireframe, materials, light and shadows, reflections, the measured shape, the person with their shadow, final picture. Each one can be switched off.

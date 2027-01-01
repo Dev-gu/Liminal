@@ -141,6 +141,22 @@ The arrows change the order and the cross takes a clip out. If the phone was put
 - **Stain strength** in *Look*, *Walls, floors and ceilings*, makes all stains fainter or stronger.
 - **Flicker** writes the flickering of the lamps as animation.
 
+### Which rooms you get
+
+*Rooms*, under **What gets generated**, decides how the place is built. Press *Generate* after a change.
+
+- **Lore accurate** keeps to what the found recordings show: much more yellow, big bright halls with rows of pillars, solid blocks, walls that just end, and mostly empty rooms with one single thing in them. It also sets the very large ceiling tiles.
+- **Open and calm** gives wide, nearly empty rooms of one height with low walls and papered piers. New volumes start with it.
+- **As before** builds every kind of room, as the add-on did up to version 1.8. Scenes from before keep it.
+
+![A hall from Lore accurate](guide/hall.jpg)
+
+![Open and calm](guide/yellow.jpg)
+
+*Ceiling tiles* has three sizes: 61 x 61 cm, 61 x 122 cm and 127 x 114 cm. Lamps fit the tiles.
+
+![61 x 61, 61 x 122 and 127 x 114 cm](guide/tiles.jpg)
+
 ![Two floors with the roof hidden](guide/rooms.jpg)
 
 ## Breaking walls, floors and ceilings open
@@ -198,6 +214,23 @@ If the panel says *Not kept yet*, you have moved the shot without setting a keyf
 ![Different people made with the sliders](guide/figures.jpg)
 
 ![Whoever films, seen in a mirror](guide/mirror.jpg)
+
+### Your own character
+
+1. Under *Wears* choose **My own**.
+2. Press the button to open a .blend, .fbx or .glb file, or pick the rig in *Character* if it is in the scene already.
+
+Any rig in the shape of a person works. Its bones are found by their names, or by how they hang together. Meshes, materials and hair come along, and its own rig is not changed. *Height* makes it as tall as you want. Both whoever films and the walking figure can wear it.
+
+### Turning the camera to yourself
+
+When you turn the camera round in your hand, whoever films holds it out with one arm and lets the other arm hang. The camera sees them then. When you turn round with your whole body, both hands stay on the camera. *Turned to myself* can also be set to *Always* or *Never*.
+
+![Filming ahead, turned round, and what the camera sees](guide/vlog.jpg)
+
+### A stand-in that does what you did
+
+Switch on **Play onto a stand-in** in the cutout panel. Nobody is cut out any more. Whoever is seen in the film is followed, and a stand-in does in the rooms what they did. *Stand-in* says which one: whoever films, for films of yourself, or the walking figure. The clip has to have been cut out once, because that is how the add-on knows where arms and legs are. Switch it off and the cutout is back.
 
 Feet find the floor by themselves, also on stairs. After *Generate*, or when you move the shot, the steps are worked out anew. Another number under *Movement* gives other small movements.
 

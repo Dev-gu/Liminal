@@ -210,6 +210,20 @@ def surface(tex, vary, turn):
     def build(b, i):
         plain = uv(b)
         v = b.vec("ADD", plain, b.xyz(i["Shift"], i["Shift"], 0))
+        flip = None
+        if vary == 2:  # how large the boards are and where their joints run. Nothing set: 61 cm squares
+            at = lambda k: b.attr(k, "OBJECT").outputs["Fac"]
+            wide, deep_ = b.add(.61, at("board_w")), b.add(.61, at("board_d"))
+            cell = b.vec("DIVIDE", b.vec("ADD", v, b.xyz(at("board_x"), at("board_y"), 0)), b.xyz(wide, deep_, 1))
+            # the picture holds sixteen squares whose grain runs this way and that. A larger board takes one of them and carries on in it, there and back
+            big = b.math("GREATER_THAN", b.add(at("board_w"), at("board_d")), .01)
+            no = b.sep(b.white(b.vec("ADD", b.vec("FLOOR", cell), (.5, .5, 53))))
+            f0 = b.sep(b.vec("MULTIPLY", b.vec("FRACTION", cell), b.xyz(wide, deep_, 0)))
+            row = b.math("FLOOR", b.mul(no[1], 3.999))
+            col_ = b.add(b.mul(b.math("FLOOR", b.mul(no[0], 1.999)), 2), b.math("MODULO", row, 2))
+            turns = [b.sub(b.math("FLOORED_MODULO", b.add(f0[k], b.mul(no[2 if k else 0], .9)), 1.14), .57) for k in (0, 1)]
+            v = b.mixv(big, v, b.xyz(*[b.add(b.mul(q, .61), b.add(.02, b.sub(.57, b.math("ABSOLUTE", t)))) for q, t in zip((col_, row), turns)], 0))
+            flip = [b.mixf(big, 1, b.mul(b.math("SIGN", t), -1)) for t in turns]
         if vary != 4:
             part = b.attr("part").outputs["Fac"]
             v = b.vec("ADD", v, b.xyz(b.mul(part, .3713), b.mul(part, .2171), 0))
@@ -268,12 +282,17 @@ def surface(tex, vary, turn):
             col = b.mix(1, col, b.range(b.noise(b.vec("SCALE", b.new("ShaderNodeNewGeometry").outputs["Position"], scale=.55), 1, 2), 0, 1, .955, 1.045), "MULTIPLY")
         ux, uy = b.sub(b.mul(nx, 2), 1), b.sub(b.mul(ny, 2), 1)
         uz = b.math("SQRT", b.math("MAXIMUM", b.sub(1, b.add(b.mul(ux, ux), b.mul(uy, uy))), .05))
+        if flip:
+            ux, uy = b.mul(ux, flip[0]), b.mul(uy, flip[1])
         if turn:  # the picture lies on its side, so its slopes do too
             ux, uy = b.mul(uy, -1), ux
         c = b.xyz(b.add(b.mul(ux, .5), .5), b.add(b.mul(uy, .5), .5), b.add(b.mul(uz, .5), .5))
         nm = b.new("ShaderNodeNormalMap", uv_map="UVMap")
         b.put(nm.inputs["Color"], c)
-        b.put(nm.inputs["Strength"], b.mul(i["Relief"], b.add(1, b.attr("relief", "OBJECT").outputs["Fac"])))
+        much = b.mul(i["Relief"], b.add(1, b.attr("relief", "OBJECT").outputs["Fac"]))
+        if tex in FAINT:  # the print is pressed into the paper too, and goes with it
+            much = b.mul(much, b.lim(b.add(1.1, b.attr("print", "OBJECT").outputs["Fac"])))
+        b.put(nm.inputs["Strength"], much)
         n = nm.outputs[0]
         geo = b.new("ShaderNodeNewGeometry")
         if vary == 0:  # plaster under the paper is never quite flat, which shows where light grazes it
@@ -294,7 +313,6 @@ def surface(tex, vary, turn):
         if tex in PILE:  # the pile leans the way it was pushed
             n = b.vec("NORMALIZE", b.vec("ADD", n, ply))
         if vary == 2:  # ceiling boards: each hangs a little differently, in a painted metal grid with a dark joint on both sides
-            cell = b.vec("SCALE", b.vec("ADD", plain, b.xyz(i["Shift"], i["Shift"], 0)), scale=1 / .61)
             r = b.white(b.vec("ADD", b.vec("FLOOR", cell), (.5, .5, 19)))
             rs = b.sep(r)
             col = b.mix(1, col, b.range(rs[0], 0, 1, .955, 1.045), "MULTIPLY")
@@ -302,7 +320,7 @@ def surface(tex, vary, turn):
             n = b.vec("NORMALIZE", b.vec("ADD", n, tilt))
             f = b.vec("ABSOLUTE", b.vec("SUBTRACT", b.vec("FRACTION", b.vec("ADD", cell, (.5, .5, 0))), (.5, .5, 0)))
             fs = b.sep(f)
-            d = b.mul(b.math("MINIMUM", fs[0], fs[1]), .61)
+            d = b.math("MINIMUM", b.mul(fs[0], wide), b.mul(fs[1], deep_))
             joint, bar = b.smooth(.0170, .0160, d), b.smooth(.0122, .0114, d)
             side = b.vec("ADD", b.vec("FLOOR", b.vec("ADD", b.vec("SCALE", cell, scale=2), (.5, .5, 0))), (.25, .25, 41))  # not every board lies equally close to its rail
             deep = b.range(b.sep(b.white(side))[1], 0, 1, .62, .34)
@@ -311,7 +329,7 @@ def surface(tex, vary, turn):
             ro = b.mixf(bar, ro, .42)
             n = b.vec("NORMALIZE", b.mixv(bar, n, geo.outputs["Normal"]))
         return col, n, ro
-    return make_group("Surface %s%s%s" % (tex, "" if not vary else " v%d" % vary, " turned" if turn else ""),
+    return make_group("Surface %s%s%s" % (tex, "" if not vary else " v%d" % vary if vary != 2 else " boards", " turned" if turn else ""),
                       [("Size", "f", 1.), ("Relief", "f", 1.), ("Shift", "f", 0.)], [("Color", "c"), ("Normal", "v"), ("Roughness", "f")], build)
 
 

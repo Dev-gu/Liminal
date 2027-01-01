@@ -181,7 +181,10 @@ class Finder:
         from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
         self.pr = AutoProcessor.from_pretrained(M("finder"))
         self.m = AutoModelForZeroShotObjectDetection.from_pretrained(M("finder")).to(DEV).eval()
-        self.each, self.read, self.whole = 1, {}, {}
+        self.each, self.read, self.whole, self.asked = 1, {}, {}, {}
+        G = sys.modules[type(self.m).__module__]
+        if hasattr(G, "torch_compilable_check"):  # every layer waits for the graphics card only to compare two sizes that always fit
+            G.torch_compilable_check = lambda *a, **k: None
         see, words = self.m.model.backbone.forward, self.m.model.text_backbone.forward
 
         def once(pixels, mask):
@@ -209,7 +212,7 @@ class Finder:
         """All the questions (text, least) about one picture together: a list of finds for each."""
         h, w = f.shape[:2]
         x, n = x or self.ready(f), len(asks)
-        t = self.pr.tokenizer([q for q, _ in asks], padding=True, return_tensors="pt").to(DEV)
+        t = self.words(tuple(q for q, _ in asks))[0]
         self.each = n
         try:
             with torch.inference_mode():
@@ -225,37 +228,46 @@ class Finder:
     def __call__(self, f, text, least):
         return self.many(f, [(text, least)])[0]
 
-    def names(self, f):
-        """For every box in the picture: how much it looks like a part of a person, and like the best of all other things."""
+    def words(self, text):
+        """The questions the way the model reads them, and for each of them which pieces belong to which word."""
+        if text not in self.asked:
+            t, every = self.pr.tokenizer(list(text), padding=True, return_tensors="pt"), []
+            for ids in t["input_ids"].tolist():
+                words, one = [], []
+                for k, w in enumerate(self.pr.tokenizer.convert_ids_to_tokens(ids)):
+                    if w == ".":
+                        words.append(torch.tensor(one, dtype=torch.long, device=DEV))
+                        one = []
+                    elif w not in ("[CLS]", "[SEP]", "[PAD]"):
+                        one.append(k)
+                every.append(words)
+            self.asked[text] = t.to(DEV), every
+        return self.asked[text]
+
+    def sized(self, f):
+        """A picture the way names() wants to see it."""
         from PIL import Image
-        lists = [THING[k::5] for k in range(5)]
-        text = [". ".join(PART + q) + "." for q in lists]
-        x = self.pr(images=[Image.fromarray(rgb(f))], text=text[0], size={"shortest_edge": 512, "longest_edge": 900}, return_tensors="pt")
-        t = self.pr.tokenizer(text, padding=True, return_tensors="pt")
+        return self.pr(images=[Image.fromarray(rgb(f))], text="a person.", size={"shortest_edge": 512, "longest_edge": 900}, return_tensors="pt")
+
+    def names(self, x):
+        """For every box in the picture, as sized() gives it: how much it looks like a part of a person, and like the best of all other things."""
+        t, every = self.words(tuple(". ".join(PART + THING[k::5]) + "." for k in range(5)))
         self.each = 5
         try:
             with torch.inference_mode():
-                y = self.m(pixel_values=x["pixel_values"].to(DEV).expand(5, -1, -1, -1), pixel_mask=x["pixel_mask"].to(DEV).expand(5, -1, -1), **t.to(DEV))
+                y = self.m(pixel_values=x["pixel_values"].to(DEV).expand(5, -1, -1, -1), pixel_mask=x["pixel_mask"].to(DEV).expand(5, -1, -1), **t)
                 p, box = y.logits.sigmoid(), y.pred_boxes
         finally:
             self.each = 1
         yes, no = [], []
         for n in range(5):
-            words, one = [], []
-            for k, w in enumerate(self.pr.tokenizer.convert_ids_to_tokens(t["input_ids"][n].tolist())):
-                if w == ".":
-                    words.append(p[n][:, one].mean(-1))
-                    one = []
-                elif w not in ("[CLS]", "[SEP]", "[PAD]"):
-                    one.append(k)
-            words = torch.stack(words, -1)
+            words = torch.stack([p[n][:, one].mean(-1) for one in every[n]], -1)
             yes.append(words[:, :len(PART)].max(-1)[0])
             no.append(words[:, len(PART):].max(-1)[0])
         return torch.stack(yes).cpu().numpy(), torch.stack(no).cpu().numpy(), box.cpu().numpy()
 
-    def human(self, f, a):
-        """What is under the outline: does it look more like a part of a person than like anything else? Above 0 if so.
-        Asked twice: alone on grey, and in the whole picture."""
+    def cut(self, f, a):
+        """What human() needs: what is under the outline alone on grey and the whole picture, as the model wants to see them, and where it is."""
         y, x = np.where(a > 127)
         if len(x) < 50:
             return None
@@ -267,10 +279,19 @@ class Finder:
         n = max(h, w)
         z = np.full((n, n, 3), 128, np.uint8)
         z[(n - h) // 2:(n - h) // 2 + h, (n - w) // 2:(n - w) // 2 + w] = c
-        yes, no, _ = self.names(cv2.resize(z, (640, 640)))
+        return self.sized(cv2.resize(z, (640, 640))), None if id(f) in self.whole else self.sized(f), (H, W, x0, x1, y0, y1)
+
+    def human(self, f, a, ready=None):
+        """What is under the outline: does it look more like a part of a person than like anything else? Above 0 if so.
+        Asked twice: alone on grey, and in the whole picture. ready: what cut() gave, if that was made ahead."""
+        q = ready or self.cut(f, a)
+        if q is None:
+            return None
+        small, large, (H, W, x0, x1, y0, y1) = q
+        yes, no, _ = self.names(small)
         alone = float((yes.max(1) - no.max(1)).min())
         if id(f) not in self.whole:  # the pictures of the clip stay where they are
-            self.whole[id(f)] = self.names(f)
+            self.whole[id(f)] = self.names(large or self.sized(f))
         yes, no, b = self.whole[id(f)]
         l, r, t, u = (b[..., 0] - b[..., 2] / 2) * W, (b[..., 0] + b[..., 2] / 2) * W, (b[..., 1] - b[..., 3] / 2) * H, (b[..., 1] + b[..., 3] / 2) * H
         both = np.maximum(0, np.minimum(r, x1) - np.maximum(l, x0)) * np.maximum(0, np.minimum(u, y1) - np.maximum(t, y0))
@@ -429,7 +450,8 @@ def tracker():
     with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
         net = build("configs/sam2matting-sam2.1base+.yaml", M("sam2matting/base_plus.pt"), device=DEV)
     net.fill_hole_area = 0
-    real, net.seen = net._get_image_feature, {}
+    net._get_orig_video_res_output = lambda state, masks: (masks, None)  # the hard outline in the size of the clip: nobody looks at it
+    real, net.seen, net.start = net._get_image_feature, {}, 0
 
     def features(inference_state, frame_idx, batch_size):
         """Somebody else in the same picture: it was looked at already. Kept in the computer's memory, as many as there is room for."""
@@ -442,6 +464,10 @@ def tracker():
                 real(st, i, batch_size)
                 q = st["cached_features"][i][1]
                 small = q["backbone_fpn"]
+                if len(net.seen) >= room() / sum(t.numel() * t.element_size() for t in small):  # full: what lies furthest from where somebody is followed from makes room for what is nearer
+                    far = max(net.seen, key=lambda k: abs(k - net.start), default=i)
+                    if abs(far - net.start) > abs(i - net.start):
+                        del net.seen[far]
                 if len(net.seen) < room() / sum(t.numel() * t.element_size() for t in small):
                     net.places = getattr(net, "places", None) or [t.clone() for t in q["vision_pos_enc"]]  # the same for every picture
                     net.seen[i] = [t.cpu() for t in small], net.places
@@ -479,7 +505,7 @@ class Pictures:
 def trail(net, fr, start, mask, fps, busy, known, step):
     """Follows what is under the mask both ways until it has been out of sight for a while, or until busy(picture, alpha) says it is somebody followed already.
     Gives up early on what is not recognised as a person any more."""
-    out = {}
+    out, net.start = {}, start
     q = torch.from_numpy(mask.astype(np.float32) * 20 - 10)[None, None]
     q = torch.nn.functional.interpolate(q, (256, 256), mode="bilinear", align_corners=False).to(DEV)
     with torch.inference_mode(), torch.autocast(DEV, dtype=torch.bfloat16, enabled=DEV == "cuda"):
@@ -495,7 +521,7 @@ def trail(net, fr, start, mask, fps, busy, known, step):
                 old = st["output_dict_per_obj"][0]["non_cond_frame_outputs"]
                 for j in [j for j in old if abs(j - i) > 40]:  # it never looks back that far
                     del old[j]
-                gone = gone + 1 if (p > 127).mean() < .0005 or busy(i, p) else 0
+                gone = gone + 1 if cv2.countNonZero(cv2.compare(p, 127, cv2.CMP_GT)) / p.size < .0005 or busy(i, p) else 0
                 if i % step == 0:
                     lost = 0 if known(i, p[::4, ::4] > 127) else lost + 1
                 if gone > fps * .7 or lost * step > 1.5 * fps:  # a second and a half
@@ -514,7 +540,9 @@ def trail(net, fr, start, mask, fps, busy, known, step):
 def somebody(ask, fr, soft):
     """Over the whole time it is followed: how much more like a person than like anything else. Above 0 if so."""
     ks = sorted(soft)
-    v = [q for q in (ask.human(fr[ks[int(len(ks) * (n + .5) / 7)]], soft[ks[int(len(ks) * (n + .5) / 7)]]) for n in range(7)) if q]
+    ks = [ks[int(len(ks) * (n + .5) / 7)] for n in range(7)]
+    with ThreadPoolExecutor(3) as e:  # the pictures are made ready while the graphics card works on the ones before
+        v = [q for q in (ready and ask.human(fr[k], soft[k], ready) for k, ready in zip(ks, e.map(lambda k: ask.cut(fr[k], soft[k]), ks))) if q]
     return float(np.mean(v)) if v else -1.
 
 
@@ -1259,8 +1287,59 @@ def fill(v, a, r=41):
     return out
 
 
-def guided(lo, a, hi, r=6, eps=2e-4):
-    """The outline follows what is seen in the picture (He and Sun, fast guided filter, colour)."""
+WHOLE = np.s_[:, :]
+
+
+def around(m, by):
+    """The part of a picture that has to be looked at for what is on in m, with so many dots round it. Goes in steps of 32, so that everything in it comes out as it does for the whole picture."""
+    h, w = m.shape
+    y, x = np.flatnonzero(m.any(1)), np.flatnonzero(m.any(0))
+    if h % 4 or w % 4 or not len(y):
+        return WHOLE
+    lo, hi = lambda v: int(max(0, v - by) // 32 * 32), lambda v, most: int(min(most, -(-(v + by + 1) // 32) * 32))
+    return np.s_[lo(y[0]):hi(y[-1], h), lo(x[0]):hi(x[-1], w)]
+
+
+def bits_of(m, by, size=128):
+    """The pieces of a picture in which something is on in m: for each where it is, the same with so many dots round it, and where it lies in that. Most of a picture is no edge."""
+    h, w = m.shape
+    for y in range(0, h, size):
+        on = [m[y:y + size, x:x + size].any() for x in range(0, w, size)]
+        x = 0
+        while x < len(on):
+            if not on[x]:
+                x += 1
+                continue
+            e = x
+            while e < len(on) and on[e]:
+                e += 1
+            y1, x0, x1 = min(h, y + size), x * size, min(w, e * size)
+            a, b, c, d = max(0, y - by), min(h, y1 + by), max(0, x0 - by), min(w, x1 + by)
+            yield np.s_[y:y1, x0:x1], np.s_[a:b, c:d], np.s_[y - a:y1 - a, x0 - c:x1 - c]
+            x = e
+
+
+def guided(lo, a, hi, r=6, eps=2e-4, on=None):
+    """The outline follows what is seen in the picture (He and Sun, fast guided filter, colour). on: only there, everywhere else it is 0."""
+    size = (hi.shape[1], hi.shape[0])
+    if on is None:
+        k, b = lines(lo, a, r, eps)
+        return (cv2.resize(k, size) * hi).sum(-1) + cv2.resize(b, size)
+    if size == (lo.shape[1], lo.shape[0]):
+        out = np.zeros(a.shape, np.float32)
+        for at, more, in_ in bits_of(on, 2 * r + 4):
+            k, b = lines(lo[more], a[more], r, eps)
+            out[at] = (k[in_] * hi[at]).sum(-1) + b[in_]
+        return out
+    k, b = np.zeros(lo.shape, np.float32), np.zeros(a.shape, np.float32)
+    for at, more, in_ in bits_of(on, 2 * r + 4):
+        q = lines(lo[more], a[more], r, eps)
+        k[at], b[at] = q[0][in_], q[1][in_]
+    return (cv2.resize(k, size) * hi).sum(-1) + cv2.resize(b, size)
+
+
+def lines(lo, a, r, eps):
+    """For every spot: how the outline goes with the three colours around it."""
     box = lambda x: cv2.blur(x, (2 * r + 1,) * 2)
     mi, mp = box(lo), box(a)
     cov = box(lo * a[..., None]) - mi * mp[..., None]
@@ -1271,9 +1350,7 @@ def guided(lo, a, hi, r=6, eps=2e-4):
     k = np.dstack([c0 * cov[..., 0] + c1 * cov[..., 1] + c2 * cov[..., 2],
                    c1 * cov[..., 0] + (A * F - C * C) * cov[..., 1] + (B * C - A * E) * cov[..., 2],
                    c2 * cov[..., 0] + (B * C - A * E) * cov[..., 1] + (A * D - B * B) * cov[..., 2]]) / np.maximum(det, 1e-12)[..., None]
-    b = mp - (k * mi).sum(-1)
-    size = (hi.shape[1], hi.shape[0])
-    return (cv2.resize(box(k), size) * hi).sum(-1) + cv2.resize(box(b), size)
+    return box(k), box(mp - (k * mi).sum(-1))
 
 
 def redraw(a, lo, hi):
@@ -1285,7 +1362,7 @@ def redraw(a, lo, hi):
     if not edge.any():
         return up
     k = np.ones((5, 5), np.uint8)
-    q = np.clip((guided(lo, a, hi) - .04) / .92, cv2.resize(cv2.erode(a, k), size), cv2.resize(cv2.dilate(a, k), size))
+    q = np.clip((guided(lo, a, hi, on=cv2.dilate(edge, np.ones((21, 21), np.uint8)) > 0) - .04) / .92, cv2.resize(cv2.erode(a, k), size), cv2.resize(cv2.dilate(a, k), size))
     q = np.clip(q, up - .4, up + .4)  # where person and wall look alike the outline knows better
     s = (max(8, a.shape[1] // 4), max(8, a.shape[0] // 4))
     c, m = cv2.resize(lo, s, interpolation=cv2.INTER_AREA), cv2.resize(a, s, interpolation=cv2.INTER_AREA)
@@ -1296,66 +1373,73 @@ def redraw(a, lo, hi):
 
 
 def clean(c, a):
-    """The colour of the person alone, where the edge mixes it with what lies behind."""
+    """The colour of the person alone, where the edge mixes it with what lies behind. Where nobody is it says nothing."""
+    k = np.clip((a - .35) / .6, 0, 1)
+    k = k * k * (3 - 2 * k)
+    on, at, out = (a > 0) & (k < 1), around(a > 0, 112), np.clip(c, 0, 1)
+    if on.any():
+        out[at][on[at]] = clean_(c[at], a[at], k[at], on[at])
+    return out
+
+
+def clean_(c, a, k, on):
     h, w = a.shape
     s = (max(8, w // 4), max(8, h // 4))
     sc, sa = cv2.resize(c, s, interpolation=cv2.INTER_AREA), cv2.resize(a, s, interpolation=cv2.INTER_AREA)
     inner = cv2.resize(fill(sc, sa, 9), (w, h), interpolation=cv2.INTER_CUBIC)
     outer = cv2.resize(fill(sc, 1 - sa, 9), (w, h), interpolation=cv2.INTER_CUBIC)
-    f = np.clip((c - (1 - a[..., None]) * outer) / np.maximum(a, .1)[..., None], 0, 1)
-    k = np.clip((a - .35) / .6, 0, 1)
-    k = (k * k * (3 - 2 * k))[..., None]
-    return np.clip(np.where(k >= 1, c, inner + (f - inner) * k), 0, 1)
+    c, a, k, inner, outer = c[on], a[on][:, None], k[on][:, None], inner[on], outer[on]
+    f = np.clip((c - (1 - a) * outer) / np.maximum(a, .1), 0, 1)
+    return np.clip(inner + (f - inner) * k, 0, 1)
 
 
-def softness(g, w, usual=None):
+def softness(g, w, usual=None, tall=None):
     """How soft the edges in a picture are (sigma in pixels), wherever w is: from how much an edge loses when it is blurred once more (Zhuo and Sim, defocus estimation).
-    Gives a map, smooth along the edges, and the usual value."""
+    Gives a map, smooth along the edges, and the usual value. tall: how high the whole picture is, if g is a part of it."""
     grad = lambda x: np.hypot(cv2.Sobel(x, cv2.CV_32F, 1, 0) / 8, cv2.Sobel(x, cv2.CV_32F, 0, 1) / 8)
-    g = cv2.GaussianBlur(g.astype(np.float32), (0, 0), .8)
-    g0, g1 = grad(g), grad(cv2.GaussianBlur(g, (0, 0), 2.))
-    top = g0 >= cv2.dilate(g0, np.ones((3, 3), np.uint8)) * .97  # on the crest of an edge
-    q = (g0 * g0 * top * (g0 > .008) * w).astype(np.float32)
-    sig = 2. / np.sqrt(np.maximum((g0 / np.maximum(g1, 1e-5)) ** 2 - 1, .04))
-    sig = np.sqrt(np.maximum(sig * sig - .64, .09)).astype(np.float32)
+    q, sig = np.zeros(w.shape, np.float32), np.ones(w.shape, np.float32)
+    for at, more, in_ in bits_of(w > 0, 16):
+        f = cv2.GaussianBlur(g[more].astype(np.float32), (0, 0), .8)
+        g0, g1 = grad(f), grad(cv2.GaussianBlur(f, (0, 0), 2.))[in_]
+        top = (g0 >= cv2.dilate(g0, np.ones((3, 3), np.uint8)) * .97)[in_]  # on the crest of an edge
+        g0 = g0[in_]
+        q[at] = (g0 * g0 * top * (g0 > .008) * w[at]).astype(np.float32)
+        s = 2. / np.sqrt(np.maximum((g0 / np.maximum(g1, 1e-5)) ** 2 - 1, .04))
+        sig[at] = np.sqrt(np.maximum(s * s - .64, .09)).astype(np.float32)
     on = q > 0
     if usual is None:
         usual = float(np.median(sig[on])) if on.sum() > 50 else 1.
-    r = g.shape[0] / 60
+    r = (tall or g.shape[0]) / 60
     small = lambda x: cv2.GaussianBlur(cv2.resize(x, None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA), (0, 0), r / 4)
     n, d = small(q * np.minimum(sig, 12)), small(q)
     keep = max(1e-9, float(d.max()) * .01)
     return cv2.resize((n + keep * usual) / (d + keep), (g.shape[1], g.shape[0])), usual
 
 
-def feather(col, a, film):
-    """The edge of a person gets as soft as it was filmed, neither cut with scissors nor blurred, and loses the last colour of the place behind it. All measured in the picture itself."""
+def feather(col, a, film, tall=None, by=0):
+    """The edge of a person gets as soft as it was filmed, neither cut with scissors nor blurred, and loses the last colour of the place behind it. All measured in the picture itself.
+    The colour is right wherever the new outline is, and so many dots round it. tall: how high the whole picture is, if these are a part of it."""
     h, w = a.shape
+    tall = tall or h
     k = np.ones((3, 3), np.uint8)
     solid = cv2.morphologyEx(a, cv2.MORPH_OPEN, k)
     band = cv2.dilate(((a > .02) & (a < .98)).astype(np.uint8), np.ones((9, 9), np.uint8))
     if not band.any():
         return col, a
     gray = lambda x: x @ np.array([.07, .72, .21], np.float32)
-    filmed, _ = softness(gray(film), band)
-    ours, _ = softness(a, band)
+    filmed, _ = softness(gray(film), band, tall=tall)
+    ours, _ = softness(a, band, tall=tall)
     more = np.sqrt(np.clip(np.minimum(filmed, 9) ** 2 - ours ** 2, 0, 81))
     s = (max(8, w // 4), max(8, h // 4))
     lo = lambda x: cv2.resize(x, s, interpolation=cv2.INTER_AREA)
     up = lambda x: cv2.resize(x, (w, h), interpolation=cv2.INTER_LINEAR)
     # what the person looks like a little further in, what the place looks like a little further out
-    deep = cv2.erode(solid, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(2, h // 240) + 1,) * 2))
-    out = 1 - cv2.dilate(a, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(2, h // 240) + 1,) * 2))
+    deep = cv2.erode(solid, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(2, tall // 240) + 1,) * 2))
+    out = 1 - cv2.dilate(a, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(2, tall // 240) + 1,) * 2))
     c4 = lo(col)
     inner, reach = up(fill(c4, np.where(lo(deep) > .9, lo(deep), 0), 9)), up(cv2.GaussianBlur(lo(deep), (0, 0), 5))
     outer = up(fill(lo(film), np.where(lo(out) > .9, lo(out), 0), 9))
-    col = np.where((a > .1)[..., None], col, inner)
-    v = outer - inner
-    n2 = (v * v).sum(-1)
-    t = np.clip(((col - inner) * v).sum(-1) / np.maximum(n2, 1e-3), 0, 1) * .9
     rim = up(cv2.GaussianBlur(cv2.dilate(lo(((a > .02) & (a < .98)).astype(np.float32)), np.ones((3, 3), np.uint8)), (0, 0), 1.2))
-    rim = np.clip(rim * 2.5, 0, 1) * np.clip(n2 / .02, 0, 1) * np.clip(reach / .05, 0, 1) * (1 - np.clip((deep - .5) * 2, 0, 1) * .5)
-    col = np.clip(col - (t * rim)[..., None] * v, 0, 1)
     steps = (0, .7, 1.4, 2.8, 5.6, 9.)
     soft = a.copy()
     top = a
@@ -1368,8 +1452,18 @@ def feather(col, a, film):
         top = nxt
     touch = np.zeros((h, w), bool)
     touch[[0, -1]] = touch[:, [0, -1]] = True  # nothing gets soft at the border of the picture
-    soft = np.where(touch, a, soft)
-    return col, np.clip((soft - .03) / .94, 0, 1).astype(np.float32)
+    soft = np.clip((np.where(touch, a, soft) - .03) / .94, 0, 1).astype(np.float32)
+    on = (rim > 0) | (a <= .1)  # everywhere else the colour is right already
+    on &= cv2.dilate((soft > 0).astype(np.uint8), np.ones((2 * by + 1,) * 2, np.uint8)) > 0
+    inner, outer, a, rim, deep, reach = inner[on], outer[on], a[on], rim[on], deep[on], reach[on]
+    c = np.where((a > .1)[:, None], col[on], inner)
+    v = outer - inner
+    n2 = (v * v).sum(-1)
+    t = np.clip(((c - inner) * v).sum(-1) / np.maximum(n2, 1e-3), 0, 1) * .9
+    rim = np.clip(rim * 2.5, 0, 1) * np.clip(n2 / .02, 0, 1) * np.clip(reach / .05, 0, 1) * (1 - np.clip((deep - .5) * 2, 0, 1) * .5)
+    col = np.clip(col, 0, 1)
+    col[on] = np.clip(c - (t * rim)[:, None] * v, 0, 1)
+    return col, soft
 
 
 def shutter(fr, every, n=36):
@@ -1471,12 +1565,12 @@ def shutter(fr, every, n=36):
     return float(np.clip(np.median(got) + .02, .05, 1)) if len(got) > 4 else None  # shots with a known shutter came out .02 short
 
 
-def crisp(c, amount):
-    """Brings back the fine detail phones and lenses soften, without making noise worse."""
+def crisp(c, amount, tall=None):
+    """Brings back the fine detail phones and lenses soften, without making noise worse. tall: how high the whole picture is, if c is a part of it."""
     if amount <= 0:
         return c
     y = c @ np.array([.07, .72, .21], np.float32)
-    d = y - cv2.GaussianBlur(y, (0, 0), 1.5 * c.shape[0] / 1440 + .2)
+    d = y - cv2.GaussianBlur(y, (0, 0), 1.5 * (tall or c.shape[0]) / 1440 + .2)
     return np.clip(c + (1.6 * amount * np.clip(d * np.abs(d) / (np.abs(d) + .008), -.12, .12))[..., None], 0, 1)
 
 
@@ -1603,7 +1697,8 @@ def smear(pics, soft, ids):
 def flickers(pics, drawn):
     """Spots that look the same as before and after, but only in this one picture (or in two) count as somebody, or as nobody: a bit of the filmed place that flashes up, or a hole that does.
     pics: picture number -> small picture; drawn: picture number -> {layer: outline}, as small. Gives picture number -> ({layer: what to add}, what to take away), 0..1."""
-    from threading import local
+    from concurrent.futures import Future
+    from threading import Lock, local
     mine, ker = local(), lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
     h, w = next(iter(pics.values())).shape[:2]
     gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
@@ -1611,18 +1706,41 @@ def flickers(pics, drawn):
     soft = lambda p: cv2.GaussianBlur(p, (0, 0), 1.5).astype(np.float32)
     none = np.zeros((h, w), np.uint8)
     all_ = {k: np.max(list(q.values()), 0) if q else none for k, q in drawn.items()}
+    ks = sorted(k for k, a in all_.items() if a.any())
+    both, lock, pairs = set(ks), Lock(), {}
+
+    def ways(i, j):
+        """How everything moves from picture i to j, and from j to i. Both pictures ask for it, so it is worked out once."""
+        def work():
+            if not hasattr(mine, "flow"):
+                mine.flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+            return {(a, b): mine.flow.calc(grey[a], grey[b], None) for a, b in ((i, j), (j, i))}
+        if j not in both:
+            q = work()
+            return q[i, j], q[j, i]
+        pair = min(i, j), max(i, j)
+        with lock:
+            job, first = pairs.pop(pair, None), False
+            if job is None:
+                job = pairs[pair] = Future()
+                first = True
+        if first:
+            try:
+                job.set_result(work())
+            except BaseException as e:
+                job.set_exception(e)
+        q = job.result()
+        return q[i, j], q[j, i]
 
     def one(k):
-        if not hasattr(mine, "flow"):
-            mine.flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
-        seen = {}
+        seen, calm_ = {}, soft(pics[k])
         for j in (k - 2, k - 1, k + 1, k + 2):
             if j not in pics:
                 continue
-            f, b = mine.flow.calc(grey[k], grey[j], None), mine.flow.calc(grey[j], grey[k], None)
+            f, b = ways(k, j)
             x, y = gx + f[..., 0], gy + f[..., 1]
             sure = cv2.blur(np.linalg.norm(f + cv2.remap(b, x, y, cv2.INTER_LINEAR), axis=-1), (5, 5)) < 1.5  # followed there and back again: the same spot
-            sure &= cv2.blur(np.abs(soft(cv2.remap(pics[j], x, y, cv2.INTER_LINEAR)) - soft(pics[k])).max(-1), (5, 5)) < 11
+            sure &= cv2.blur(np.abs(soft(cv2.remap(pics[j], x, y, cv2.INTER_LINEAR)) - calm_).max(-1), (5, 5)) < 11
             seen[j - k] = cv2.remap(all_.get(j, none), x, y, cv2.INTER_LINEAR), sure & (x > 1) & (y > 1) & (x < w - 2) & (y < h - 2), x, y
         now, off, on = all_.get(k, none), none.copy(), none.copy()
         for a, b in ((-1, 1), (-1, 2), (-2, 1)):
@@ -1653,7 +1771,6 @@ def flickers(pics, drawn):
                     add[lay] = np.maximum(add.get(lay, 0), smooth(l == i))
         return add, smooth(off)
     with ThreadPoolExecutor(max(2, min(8, (os.cpu_count() or 4) // 2))) as pool:
-        ks = sorted(k for k, a in all_.items() if a.any())
         return {k: q for k, q in zip(ks, pool.map(one, ks)) if q}
 
 
@@ -1685,29 +1802,36 @@ def skin(ks, tone, fps):
     return out
 
 
-def middle(c, a):
-    w = a > .5
-    return float(np.median((c ** 2.2).mean(-1)[w])) if w.any() else .1
-
-
-def unlit(c, a, tint, lift, dark=1.):
-    """Takes the broad light and shade of the filming place off, keeps what the skin and clothes are like."""
-    l = (c ** 2.2).mean(-1)
-    w = (a > .5).astype(np.float32)
-    k = int(max(c.shape[:2]) * .22) | 1
-    b = cv2.GaussianBlur(l * w, (k, k), 0) / np.maximum(cv2.GaussianBlur(w, (k, k), 0), 1e-3)
+def unlit(c, a, tint, lift, dark=1., on=None, wide=None):
+    """Takes the broad light and shade of the filming place off, keeps what the skin and clothes are like.
+    on: only for these spots, c and what comes back are a list of them then. Everywhere that a is has to be among them. wide: how long the longer side of the whole picture is."""
+    if on is None:
+        on = np.ones(a.shape, bool)
+        return unlit(c[on], a, tint, lift, dark, on, max(a.shape)).reshape(c.shape)
+    raw, light = c ** 2.2, np.array([.07, .72, .21])
+    l, w, full_ = raw.mean(-1), (a > .5).astype(np.float32), a
+    a = a[on]
+    k = int(wide * .22) | 1
+    b = np.zeros(w.shape, l.dtype)
+    b[on] = l * w[on]
+    b = cv2.GaussianBlur(b, (k, k), 0)[on] / np.maximum(cv2.GaussianBlur(w, (k, k), 0)[on], 1e-3)
+    w = w[on]
     mid = np.median(l[w > 0]) if w.sum() else .2
     g = np.clip((mid / np.maximum(b, 1e-3)) ** .2, .8, 1.2)  # no more, or dark hair is taken for shade and turns grey
-    raw, light = c ** 2.2, np.array([.07, .72, .21])
-    dim = np.clip((.02 - raw @ light) / .014, 0, 1)
+    bright = raw @ light
+    dim = np.clip((.02 - bright) / .014, 0, 1)
     cold = raw[..., 0] > 1.35 * raw[..., 1]
     if (cold & (dim > 0) & (a > 0)).any():  # almost black cloth has no colour of its own: a glare in the lens or the noise of the camera makes it purple, and made bright it would shine
-        r = max(c.shape[:2]) / 400
-        near = cv2.GaussianBlur((raw * a[..., None]).astype(np.float32), (0, 0), r) / np.maximum(cv2.GaussianBlur(a.astype(np.float32), (0, 0), r), 1e-3)[..., None]
+        r = wide / 400
+        near = np.zeros((*on.shape, 3), np.float32)
+        near[on] = raw * a[:, None]
+        near = cv2.GaussianBlur(near, (0, 0), r)[on] / np.maximum(cv2.GaussianBlur(full_.astype(np.float32), (0, 0), r)[on], 1e-3)[:, None]
         g_ = near[..., 1] + 1e-4
-        to = np.dstack([np.minimum(near[..., 0], 1.35 * g_), g_, np.minimum(near[..., 2], 1.2 * g_)])
-        to *= ((raw @ light) / np.maximum(to @ light, 1e-5))[..., None]
-        t = cv2.GaussianBlur((dim * np.clip(near[..., 0] / g_ - 1.35, 0, 1)).astype(np.float32), (0, 0), r)
+        to = np.stack([np.minimum(near[..., 0], 1.35 * g_), g_, np.minimum(near[..., 2], 1.2 * g_)], -1)
+        to *= (bright / np.maximum(to @ light, 1e-5))[..., None]
+        t = np.zeros(on.shape, np.float32)
+        t[on] = dim * np.clip(near[..., 0] / g_ - 1.35, 0, 1)
+        t = cv2.GaussianBlur(t, (0, 0), r)[on]
         raw = raw + (to - raw) * t[..., None]
     lin = raw * g[..., None] * tint * lift
     strong = float(np.clip((dark - 2.2) / 2.5, 0, 1))
@@ -1715,7 +1839,7 @@ def unlit(c, a, tint, lift, dark=1.):
         g_, b_ = lin[..., 1], lin[..., 0]
         warm = (lin[..., 2] > g_) & (g_ > b_)
         y = lin @ np.array([.07, .72, .21])
-        to = np.dstack([np.maximum(b_, .46 * g_), g_, np.minimum(lin[..., 2], 1.9 * g_)])
+        to = np.stack([np.maximum(b_, .46 * g_), g_, np.minimum(lin[..., 2], 1.9 * g_)], -1)
         to *= (y / np.maximum(to @ np.array([.07, .72, .21]), 1e-6))[..., None]
         lin = np.where(warm[..., None], lin + (to - lin) * strong, lin)
     y = np.maximum(lin @ np.array([.07, .72, .21]), 1e-6)
@@ -2079,7 +2203,7 @@ def unpacked(path):
 
 def packed(path, people, every=None):
     """Writes outlines without any loss. If there is no room for them, it goes on without."""
-    put = lambda m: cv2.imencode(".png", m, [cv2.IMWRITE_PNG_COMPRESSION, 3])[1]
+    put = lambda m: cv2.imencode(".png", m)[1]
     todo = {**{"e %d" % i: m for i, m in (every or {}).items()}, **({"third %d" % i: m for i, m in SEEN.items()} if every is not None else {})}
     z = {"stamp": stamp(), "people": len(people)}
     for k, q in enumerate(people):
@@ -2291,19 +2415,23 @@ def main():
         for k, c in zip(ks, cs):
             if q["heads"] and k not in q["heads"]:
                 continue
-            col, a = np.clip((fr[c].astype(np.float32) / 255) ** 2.2 * np.exp(-q["light"][k]), 0, 1) ** (1 / 2.2), q["soft"][c] / 255.
+            f, a = fr[c], q["soft"][c]
             if q["heads"]:  # black clothes are not a dark picture: the face says how bright it is
                 b = q["heads"][k]
                 bw, bh = b[2] - b[0], b[3] - b[1]
                 s = np.s_[b[1] + int(.4 * bh):b[1] + int(.85 * bh), b[0] + int(.25 * bw):b[0] + int(.75 * bw)]
-                col, a = col[s], a[s]
-            lum.append(middle(col, a))
+                f, a = f[s], a[s]
+            on = a > 127
+            f, a = f[on], a[on] / 255.  # nothing else is asked for, and a picture has 256 steps only: what becomes of each is worked out once
+            lit = (np.clip((np.arange(256).astype(np.float32) / 255)[:, None] ** 2.2 * np.exp(-q["light"][k]), 0, 1) ** (1 / 2.2)) ** 2.2
+            col = np.stack([lit[f[:, i], i] for i in range(3)], 1)
+            lum.append(float(np.median(col.mean(-1))) if len(col) else .1)
             at.append(k)
             if not q.get("leg"):
-                b, g, r = np.moveaxis(col ** 2.2, -1, 0)
+                b, g, r = col.T
                 m = (a > .8) & (r > g * 1.02) & (g > b * 1.02) & (g > .02) & (r < .95)
                 if m.sum() > max(60, .4 * (a > .8).sum()):
-                    tone.append((k, np.median((col ** 2.2)[m], 0)))
+                    tone.append((k, np.median(col[m], 0)))
         q["tone"] = tone
         q["bright"] = ks, lum, at
         if q["heads"]:
@@ -2324,21 +2452,32 @@ def main():
         for d in ("person", "light", "depth"):
             os.makedirs(name(d, n), exist_ok=True)
     info["layers"] = [{"people": [], "scale": None, "light": []} for _ in stack]
-    fast = [cv2.IMWRITE_PNG_COMPRESSION, 2]
+    fast = []  # what OpenCV does by itself: a third of the time of any level that is asked for, and no bigger
 
     def finish(n, k, q, col, a, there, film):
         """Colour, outline and evened light of one person in one picture, at the clip's full size."""
-        col, there = feather(col.astype(np.float32), there.astype(np.float32), film.astype(np.float32) / 255)
+        size, out = there.shape, np.zeros((*there.shape, 4), np.uint8)
+        at = around(there > 0, 160)  # all of it happens where somebody is
+        there = there[at].astype(np.float32)
+        by, more_ = int(max(size) / 100) + 3, int(size[0] / 240) + 6  # so far round it what is almost black, and the fine detail, look for their colours
+        col, there = feather(col[at].astype(np.float32), there, film[at].astype(np.float32) / 255, size[0], 4 + by + more_)
         there[there < .012] = 0
-        near = cv2.dilate((there > 0).astype(np.uint8), np.ones((9, 9), np.uint8))[..., None]  # nothing of the place it was filmed in stays in the file
-        lit = np.clip(crisp(col, CRISP), 0, 1) ** 2.2
+        far = lambda m, r: cv2.dilate(m.astype(np.uint8), np.ones((2 * r + 1,) * 2, np.uint8)) > 0
+        near = far(there > 0, 4)  # nothing of the place it was filmed in stays in the file
+        on = far(near, by)
+        lit = np.clip(crisp(col, CRISP, size[0])[on], 0, 1) ** 2.2
         more = np.exp(-q["light"][k])
         y = lit.max(-1) * more.max()
         over = np.where(y > .6, (.6 + .4 * (1 - np.exp(-(y - .6) / .4))) / np.maximum(y, 1e-3), 1) if more.max() > 1.02 else np.ones_like(y)  # what is lifted fades out towards white instead of being cut off flat
         lit = np.clip(lit * more * over[..., None], 0, 1) ** (1 / 2.2)
-        p8 = lambda c: np.dstack([(c * near * 255).round().astype(np.uint8), (there * 255).round().astype(np.uint8)])
-        cv2.imwrite(os.path.join(name("person", n), "%04d.png" % k), p8(lit), fast)
-        cv2.imwrite(os.path.join(name("light", n), "%04d.png" % k), p8(unlit(lit, there, q["tint"] * q["white"][k], q["lift"][k], q["lift"][k] * float(np.exp(-np.mean(q["light"][k]))))), fast)
+        out[at][..., 3] = (there * 255).round()
+        in_ = near[on]
+
+        def put(kind, c):
+            out[at][near, :3] = (c[in_] * 255).round()
+            cv2.imwrite(os.path.join(name(kind, n), "%04d.png" % k), out, fast)
+        put("person", lit)
+        put("light", unlit(lit, there, q["tint"] * q["white"][k], q["lift"][k], q["lift"][k] * float(np.exp(-np.mean(q["light"][k]))), on, max(size)))
     todo = sorted({k for q in people for k in q["todo"]})
     for q in people:
         q["order"], q["at"] = sorted(q["todo"]), 0
@@ -2577,7 +2716,7 @@ def tidy(info, pose, shot, save, fr, shots, depth):
                 a[..., 3] = np.round(a[..., 3] * t)
                 near = cv2.dilate((a[..., 3] > 0).astype(np.uint8), np.ones((9, 9), np.uint8))
                 a[..., :3] *= near[..., None]  # nothing of the place it was filmed in stays in the file
-                cv2.imwrite(path(d, n, k), a, [cv2.IMWRITE_PNG_COMPRESSION, 2])
+                cv2.imwrite(path(d, n, k), a)
             z = cv2.imread(depth(n, k), -1)
             z[cv2.dilate((cv2.resize(a[..., 3], z.shape[1::-1], interpolation=cv2.INTER_AREA) > 0).astype(np.uint8), np.ones((25, 25), np.uint8)) == 0] = 0
             cv2.imwrite(depth(n, k), z)

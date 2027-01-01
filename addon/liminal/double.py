@@ -33,6 +33,8 @@ def soon(self, context):
 def paint(self, context):
     """Colors show at once, nothing has to be made anew."""
     tag = self.tag()
+    if self.id_data.liminal_film.follow:
+        late(self.id_data)
     for part, key in figure.PAINTED.items():
         m = bpy.data.materials.get("%s %s" % (tag, part))
         if not m:
@@ -56,9 +58,31 @@ def dye(self, context):
         self.hair_color = HAIR[self.hair_kind]
 
 
+def measure(self, context):
+    """Somebody who was just chosen walks in their own size."""
+    from . import custom
+    if self.mine is None:
+        return
+    try:
+        tall = custom.read(self.mine)["tall"]
+    except RuntimeError as e:
+        film_says(str(e))
+        return
+    p = self.id_data.liminal_double
+    if 1.2 <= tall <= 2.6:
+        setattr(p, "tall" if self.tag() == "Whoever films" else "size", min(tall, 2.2) if self.tag() == "Whoever films" else tall)
+    late(self.id_data)
+
+
+def film_says(text):
+    from . import film
+    film.JOB_LAST["text"] = text
+
+
 class Human(PropertyGroup):
     """Somebody: who they are and what they wear."""
-    who: EnumProperty(name="Wears", items=[("suit", "Suit", "Gas-tight protective suit with a hood, a window, gloves and boots"), ("casual", "Casual", "Sweater, pants and shoes")], default="suit", update=soon)
+    who: EnumProperty(name="Wears", items=[("suit", "Suit", "Gas-tight protective suit with a hood, a window, gloves and boots"), ("casual", "Casual", "Sweater, pants and shoes"), ("custom", "My own", "A character of your own with a rig: from a .blend, .fbx or .glb file, or one that is in the scene")], default="suit", update=soon)
+    mine: PointerProperty(name="Character", type=bpy.types.Object, poll=lambda s, o: o.type == "ARMATURE", update=measure, description="The rig of your character. Its meshes, its materials and its hair come along")
     gender: FloatProperty(name="Gender", default=1, min=0, max=1, subtype="FACTOR", update=soon, description="0 is female, 1 is male, anything between is between")
     age: FloatProperty(name="Age", default=32, min=18, max=85, precision=0, update=soon)
     weight: FloatProperty(name="Weight", default=.5, min=0, max=1, subtype="FACTOR", update=soon, description="Thin to heavy")
@@ -107,6 +131,7 @@ class Double(PropertyGroup):
     me: PointerProperty(type=Human)
     mirror: BoolProperty(name="Seen in mirrors", default=True, update=soon, description="In a film without cut out people, mirrors show whoever films, with the camera in their hands. The picture itself never does")
     grip: EnumProperty(name="Films with", items=[("CAMCORDER", "Camcorder", "One hand in its strap, the other one under it"), ("PHONE", "Phone", "Held with both hands")], default="CAMCORDER", update=soon)
+    selfie: EnumProperty(name="Turned to myself", items=[("AUTO", "By itself", "When the camera is turned round in the hand, one arm holds it out and the other one hangs down. When whoever films turns round with it, both hands stay on it"), ("ON", "Always", "Filmed at arm's length all the time"), ("OFF", "Never", "Always behind the camera")], default="AUTO", update=soon)
     way: EnumProperty(name="Walks", items=[("AHEAD", "Ahead of the camera", "On the way the camera takes, always the same bit in front of it"), ("LINE", "Along a line", "On a line of your own that you can move, bend and draw on")], default="AHEAD", update=soon)
     ahead: FloatProperty(name="Distance", default=3.5, min=1, soft_max=15, subtype="DISTANCE", update=soon, description="How far ahead of the camera")
     line: PointerProperty(name="Line", type=bpy.types.Object, poll=lambda s, o: o.type == "CURVE", update=soon, description="Any curve. The height does not matter, the feet find the floor")
@@ -124,7 +149,7 @@ def shadows(scene):
 
 
 def figures(scene):
-    return [o for o in scene.objects if o.get(MARK) in ("figure", "skin")]
+    return [o for o in scene.objects if o.get(MARK) in ("figure", "skin", "film")]
 
 
 def every(scene):
@@ -419,24 +444,30 @@ def told(scene, T):
     p = scene.liminal_double
     v = [(o.name, o.liminal.seed, tuple(o.liminal.place), tuple(round(x, 3) for r in o.matrix_world for x in r), o.liminal.depth) for o in scene.objects if o.type == "MESH" and o.liminal.is_volume]
     line = p.line if p.figure and p.way == "LINE" else None
+    from . import custom
     there = seen(scene)
     spots = [[round(x, 3) for q in s.points for x in q.co] + [round(x, 3) for q in s.bezier_points for x in (*q.co, *q.handle_left, *q.handle_right)] for s in line.data.splines] + [[round(x, 3) for r in line.matrix_world for x in r]] if line else []
     own = [getattr(p, k) for k in ("arms", "tall", "back", "way", "ahead", "speed", "first", "ends", "size", "seed", "manner")]
     base = hashlib.sha1(np.round(T, 3).tobytes() + json.dumps([v, scene.frame_start, scene.render.fps, scene.render.fps_base], default=str).encode()).hexdigest()
-    short = lambda q: [round(x, 3) if isinstance(x, float) else list(x) if not isinstance(x, (str, int)) else x for x in (getattr(q, k) for k in q.bl_rna.properties.keys() if k not in ("rna_type", "name", *figure.PAINTED.values()))]
-    return {"shadow": json.dumps([base, [round(x, 3) if isinstance(x, float) else x for x in own[:3]], p.seed, [p.mirror, p.grip, short(p.me)], hashlib.sha1(there.tobytes()).hexdigest() if there is not None else ""]),
+    short = lambda q: [custom.named(q.mine) if q.who == "custom" else ""] + [round(x, 3) if isinstance(x, float) else list(x) if not isinstance(x, (str, int)) else x for x in (getattr(q, k) for k in q.bl_rna.properties.keys() if k not in ("rna_type", "name", "mine", *figure.PAINTED.values()))]
+    film_ = scene.liminal_film
+    cast = [[q.start, o["liminal_person"], person.layer_of(o), bool(o.get("left_out")), [round(x, 3) for r in q.place.matrix_world for x in r]] for q, o in filmed(scene)] if film_.follow and not film_.only else []
+    return {"film": json.dumps([base, cast, film_.follow_as, short(p.me), short(p.them), [list(getattr(h, k)) for h in (p.me, p.them) for k in figure.PAINTED.values()] if cast else 0]), "shadow": json.dumps([cast, base, [round(x, 3) if isinstance(x, float) else x for x in own[:3]], p.seed, [p.mirror, p.grip, p.selfie, short(p.me)], hashlib.sha1(there.tobytes()).hexdigest() if there is not None else ""]),
             "figure": json.dumps([base, [round(x, 3) if isinstance(x, float) else x for x in own[3:]], spots, short(p.them)])}
 
 
 def refresh(scene, force=False):
     """Makes what is switched on and not up to date, takes away what is switched off. Returns how many were made."""
     p, n = scene.liminal_double, 0
-    have = {"shadow": shadows(scene), "figure": figures(scene)}
+    want = {"shadow": p.shadow, "figure": p.figure, "film": scene.liminal_film.follow and not scene.liminal_film.only}
+    have = {"shadow": shadows(scene), "figure": [o for o in figures(scene) if o.get(MARK) != "film"], "film": [o for o in scene.objects if o.get(MARK) == "film"]}
+    if not want["film"] and have["film"]:
+        drop(have["film"])
     if not p.shadow and have["shadow"]:
         drop(have["shadow"])
     if not p.figure and have["figure"]:
         drop(have["figure"])
-    if not (p.shadow or p.figure):
+    if not any(want.values()):
         return 0
     T = track(scene)
     if T is None:
@@ -445,8 +476,8 @@ def refresh(scene, force=False):
         line_for(scene, T)
     sign = told(scene, T)
     rooms = None
-    for kind, make in (("shadow", holder), ("figure", walker)):
-        if not getattr(p, kind) or not force and have[kind] and have[kind][0].get("made") == sign[kind]:
+    for kind, make in (("shadow", holder), ("figure", walker), ("film", follower)):
+        if not want[kind] or not force and have[kind] and have[kind][0].get("made") == sign[kind]:
             continue
         rooms = rooms or Rooms(scene)
         hidden = [o.hide_viewport for o in have[kind]]
@@ -455,6 +486,91 @@ def refresh(scene, force=False):
             o["made"] = sign[kind]
             n += 1
     return n
+
+
+def filmed(scene):
+    """Everybody who was found in the clips: (clip, their cutout)."""
+    from . import film
+    return [(q, o) for q in film.reel(scene.liminal_film) if q.place for o in person.everyone(q.place)[0] if not o.get("empty")]
+
+
+def limbs(scene):
+    """Where the limbs of everybody are in the rooms: [(number of them in their clip, is there, points)], for every picture of the film."""
+    out, N = [], scene.frame_end - scene.frame_start + 1
+    for q, o in filmed(scene):
+        if o.get("left_out"):
+            continue
+        folder = bpy.path.abspath(o["liminal_person"])
+        try:
+            with open(os.path.join(folder, "clip.json"), encoding="utf8") as t:
+                info = json.load(t)
+            k = person.layer_of(o)
+            P = person.pose(folder, info, (info.get("layers") or [{"people": info["people"]}])[k])
+        except (OSError, ValueError, KeyError, IndexError):
+            continue
+        if P is None:
+            continue
+        M = np.array(q.place.matrix_world)
+        there, all_ = np.zeros(N, bool), np.zeros((N, P.shape[1], 3))
+        for i in np.flatnonzero(P[:, 70, 2] > -30):
+            j = q.start + int(i) - scene.frame_start
+            if 0 <= j < N:
+                there[j], all_[j] = True, P[i] @ M[:3, :3].T + M[:3, 3]
+        if there.sum() > 2:
+            out.append((k, there, all_))
+    return out
+
+
+def stretches(there):
+    """Where somebody is there without a gap: [(from, to)]"""
+    e = np.flatnonzero(np.diff(np.r_[False, there, False].astype(int)))
+    return list(zip(e[::2], e[1::2]))
+
+
+def close(scene, T):
+    """In which pictures whoever is filmed is the one who films: because it was said so, or because the camera is no farther from their head than an arm is long."""
+    out = np.zeros(len(T), bool)
+    f = scene.liminal_film
+    if f.follow and not f.only:
+        for n, there, P in limbs(scene):
+            out |= there if n == 0 and f.follow_as == "ME" else there & (np.linalg.norm(P[:, 72] - T[:, 0], axis=1) < 1.05)
+    return out
+
+
+def only_when(o, on, scene, *what):
+    """Seen in these pictures only. on: one truth value for every picture."""
+    for i in np.flatnonzero(np.r_[True, on[1:] != on[:-1]]):
+        for k in what:
+            setattr(o, k, not bool(on[i]))
+            o.keyframe_insert(k, frame=scene.frame_start + int(i))
+
+
+def follower(scene, T, rooms):
+    """Whoever is seen in the film, played by a stand-in."""
+    p, fps, out = scene.liminal_double, scene.render.fps / scene.render.fps_base, []
+    first = scene.liminal_film.follow_as == "ME"
+    for i_, (n, there, P) in enumerate(limbs(scene)):
+        who = p.me if (n == 0) == first else p.them
+        size = gait.size_of(P[there], figure.made(who, 1.75)["shares"])
+        m = figure.made(who, size)
+        walks, at = [], 0
+        runs = [r for r in stretches(there) if r[1] - r[0] > 1] or stretches(there)
+        for i, (a, b) in enumerate(runs):
+            w = gait.Filmed(P[a:b], m["shares"], size, fps)
+            end = runs[i + 1][0] if i + 1 < len(runs) else len(there)
+            pad = np.r_[np.zeros(a - at if not i else 0, int), np.arange(b - a), np.full(end - b, b - a - 1)]
+            w.n, w.P = len(pad), w.P[pad]
+            w.ankle, w.ball, w.toe, w.turn = w.ankle[:, pad], w.ball[:, pad], w.toe[:, pad], w.turn[:, pad]
+            walks.append((w, w.P))
+            at = end
+        real = np.zeros(len(there), bool)
+        for a, b in runs:
+            real[a:b] = True
+        for o in figure.put(scene, walks, who, m, size, MARK, "Filmed person %d" % (i_ + 1), exact=True):
+            o[MARK] = "film"
+            only_when(o, real, scene, "hide_render", "hide_viewport")
+            out.append(o)
+    return out
 
 
 def link(scene, o):
@@ -485,13 +601,28 @@ def filming(scene, T, rooms):
     p, fps, me = scene.liminal_double, scene.render.fps / scene.render.fps_base, scene.liminal_double.me
     m = figure.made(me, p.tall, p.grip)
     walks = []
-    gait.holder(T[:, 0], T[:, 1], T[:, 2], T[:, 3], fps, rooms.ground, rooms.wall, p.tall, p.grip, p.seed, p.back + (.11 if me.who == "suit" else 0), m["shares"], walks)
+    gait.holder(T[:, 0], T[:, 1], T[:, 2], T[:, 3], fps, rooms.ground, rooms.wall, p.tall, p.grip, p.seed, p.back + (.11 if me.who == "suit" else 0), m["shares"], walks, p.selfie)
     out = figure.put(scene, walks, me, m, p.tall, MARK, "Whoever films", (T[:, 0], T[:, 1:4]))
     for o in out:
         o[MARK], o["arms"] = "shadow", True
-        o.visible_camera = o.visible_transmission = o.visible_volume_scatter = False
-        o.visible_glossy = p.mirror
+        o.visible_camera = o.visible_volume_scatter = False
+        o.visible_glossy = o.visible_transmission = p.mirror  # light that goes through a strand of hair has to find the next one
         o.display_type, o.hide_select = "WIRE", True
+    gone = close(scene, T)
+    if gone.any():  # the film shows them, so they are played from it
+        for o in out:
+            only_when(o, ~gone, scene, "hide_render")
+    own = np.concatenate([W.own if W.own is not None else np.zeros(W.n) for W, _ in walks]) > .02
+    if own.any():  # the camera sees them as long as it is turned to them
+        for o in out:
+            for i in np.flatnonzero(np.r_[True, own[1:] != own[:-1]]):
+                o.visible_camera = bool(own[i])
+                o.keyframe_insert("visible_camera", frame=scene.frame_start + int(i))
+        q = out[0].modifiers.new("Close", "SUBSURF")  # an arm's length away every facet would show
+        q.levels, q.render_levels = 0, 1
+        if own.mean() > .5:
+            for o in out:
+                o.display_type = "TEXTURED"
     return out
 
 
@@ -645,7 +776,7 @@ def moved(scene, dg=None):
     if bpy.app.background or not hasattr(scene, "liminal_double"):
         return
     p = scene.liminal_double
-    if not (p.shadow and shadows(scene) or p.figure):
+    if not (p.shadow and shadows(scene) or p.figure or scene.liminal_film.follow):
         return
     k = scene.frame_current_final
     same, LAST[scene.name] = LAST.get(scene.name) == k, k
@@ -707,6 +838,7 @@ class LIMINAL_PT_double(Side, Panel):
         c.prop(p, "back", text="Camera to body")
         if p.arms != "OFF":
             c.prop(p, "grip")
+            c.prop(p, "selfie")
             c.prop(p, "mirror")
         own = shadows(s)
         if own and p.arms == "AUTO":
@@ -756,6 +888,15 @@ class Part(Side):
 
 def wear(self, c, h):
     c.row().prop(h, "who", expand=True)
+    if h.who == "custom":
+        r = c.row(align=True)
+        r.prop(h, "mine", text="")
+        r.operator("liminal.character", text="", icon="FILE_FOLDER").of = self.of
+        if h.mine is None:
+            c.label(text="Open a file, or choose a rig", icon="INFO")
+        r = c.row(align=True)
+        r.operator("liminal.somebody_same", icon="DUPLICATE").of = self.of
+        return
     self.rows(c, h, *(("color", "clear") if h.who == "suit" else ("knit", "pants", "shoes", "soles")))
     c.separator()
     r = c.row(align=True)
@@ -818,6 +959,25 @@ class LIMINAL_OT_somebody(Op, Operator):
             setattr(h, k, colorsys.hsv_to_rgb(r.random(), r.random() * s, r.uniform(.3, 1.7) * v))
 
 
+class LIMINAL_OT_character(Op, Operator):
+    """Opens a file with a character of your own: .blend, .fbx or .glb, with a rig in the shape of a person"""
+    bl_idname, bl_label = "liminal.character", "Open character"
+    of: bpy.props.StringProperty(default="them", options={"HIDDEN"})
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH")
+    filter_glob: bpy.props.StringProperty(default="*.blend;*.fbx;*.glb;*.gltf;*.vrm", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def go(self, context):
+        from . import custom
+        h = getattr(context.scene.liminal_double, self.of)
+        rig = custom.bring(bpy.path.abspath(self.filepath), context.scene)
+        h.who = "custom"
+        h.mine = rig
+
+
 class LIMINAL_OT_somebody_same(Op, Operator):
     """Makes the other one look the same: the walking figure and whoever films"""
     bl_idname, bl_label = "liminal.somebody_same", "Same person"
@@ -841,7 +1001,7 @@ class LIMINAL_PT_again(Side, Panel):
         c.operator("liminal.double", icon="FILE_REFRESH")
 
 
-CLASSES = (Human, Double, LIMINAL_OT_double, LIMINAL_OT_double_line, LIMINAL_OT_somebody, LIMINAL_OT_somebody_same, LIMINAL_PT_double, LIMINAL_PT_figure, *panels(), LIMINAL_PT_again)
+CLASSES = (Human, Double, LIMINAL_OT_double, LIMINAL_OT_double_line, LIMINAL_OT_somebody, LIMINAL_OT_character, LIMINAL_OT_somebody_same, LIMINAL_PT_double, LIMINAL_PT_figure, *panels(), LIMINAL_PT_again)
 
 
 def register():
