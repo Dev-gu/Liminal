@@ -6,6 +6,13 @@
 
 - **New yellow rooms.** *Open and calm*: wide, nearly empty rooms, low walls with a wooden cap, papered piers and broad ways from one room into the next. The wallpaper is paler, the carpet smoother, the light softer. Scenes you already have keep *As before*, and the same number still gives the same place there.
 - **1.9.1: the light of the yellow rooms.** Old tubes shine a little green, and the paper turns the light warm again. Lit places are greenish yellow now and shadows brown instead of black, the light spreads wider and the whole picture is softer. New volumes have it; *Old yellow light* under *Look*, *Lamps* sets how much, also in older scenes, and only in the yellow rooms. There are fewer dark rails on the walls of *Open and calm* rooms. The VFX breakdown puts the contrast look of a scene back after its plain stages.
+- **1.9.10: options that did nothing work again.** Every room setting was tried in real rooms, and these are repaired:
+  - A place generated from your own mesh followed none of the room settings in its first hall. Now it does
+  - *Halls that loop* hardly ever made one. Switched on, every floor with enough room gets one
+  - In the yellow rooms, *One more per floor* for stairs, *Lamps* and *Things built inside* had no effect, and a chosen style of the rooms could be lost
+  - *Dirt* and *Swap* did not work on objects you added yourself
+  - A volume you renamed lost its rooms, and *Generate* made a second set beside them
+  - The very large floor tiles of one kind of rooms stayed after you changed to another kind, and a kept look forgot its yellow light
 - **1.9.9: cut people out of some clips only.** Each clip in the list has a switch for its people. Switch *Cut out new clips, too* off before you add a clip nobody is seen in, and it is not searched for people at all. *Camera only, no people* is still there for the whole film.
 - **1.9.8: a stand-in wherever nobody is cut out.** In a clip with a cutout, switch on *Seen where nobody is cut out* under *Stand-ins*, *Whoever films*. Clips without a cutout have it all the time. When the camera looks down, it sees the feet of your stand-in. When you turn it to yourself, your cutout takes over and the stand-in is gone. It wears the suit, everyday clothes, or is a character of your own. Liminal and Interloper now share their AI files, so nothing is downloaded twice. In a film with several clips, picture 0 was empty because the camera had already stepped aside. It stays now.
 - **1.9.7:** the bodies that throw the shadows have proper feet: one closed foot with a heel, a sole and toes. Before, each foot was split into two thin halves, and its shadow looked like two fingers. Scenes from older versions get the new feet when you open them.

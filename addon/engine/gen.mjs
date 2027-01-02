@@ -36,8 +36,11 @@ const keep = (v, f, x, y) => { if (taken(v, f, x, y)) return false; switch (v) {
   case 'twist': return S.twists !== false && whole(f, x, y) && whole(f, x, y + 1); case 'twist2': return S.twists !== false && whole(f, x, y) && whole(f, x, y - 1);
   case 'loop': return S.loops === true && whole(f, x, y); case 'show': return whole(f, x, y); } return false; };
 const real = (f, x, y) => { const k = at(f, x, y); if (forced.has(k)) return forced.get(k); const v = special(base, f, x, y); return v && keep(v, f, x, y) ? v : null; };
-if (S.stairs !== 'none') for (let k = 1; k < N; k++) { const f = FL0 - k; if (S.stairs !== 'always' && chunks.some(([x, y]) => real(f, x, y) === 'down')) continue; // every floor gets a way down
-  const ok = chunks.filter(([x, y]) => !taken('down', f, x, y) && core(f, x, y) && core(f + 1, x, y) && !real(f, x, y) && !real(f + 1, x, y)); if (!ok.length || chunks.some(([x, y]) => real(f, x, y) === 'down')) continue; const [x, y] = ok[hash(base, f, 4401) % ok.length]; forced.set(at(f, x, y), 'down'); forced.set(at(f + 1, x, y), 'up'); }
+if (S.stairs !== 'none') for (let k = 1; k < N; k++) { const f = FL0 - k; // every floor gets a way down
+  const more = S.stairs === 'always' ? 1 : 0, none = chunks.some(([x, y]) => real(f, x, y) === 'down') ? 0 : 1;
+  for (let i = 0; i < none + more; i++) { const ok = chunks.filter(([x, y]) => !taken('down', f, x, y) && core(f, x, y) && core(f + 1, x, y) && !real(f, x, y) && !real(f + 1, x, y)); if (!ok.length) break; const [x, y] = ok[hash(base, f, 4401 + i) % ok.length]; forced.set(at(f, x, y), 'down'); forced.set(at(f + 1, x, y), 'up'); } }
+// halls that loop are so rare that most volumes would never see one: whoever asks for them gets one on every floor that has room for it
+if (S.loops === true) for (let k = 0; k < N; k++) { const f = FL0 - k; if (poolLevel(base, f) || chunks.some(([x, y]) => real(f, x, y) === 'loop')) continue; const ok = chunks.filter(([x, y]) => !taken('loop', f, x, y) && whole(f, x, y) && !real(f, x, y) && Math.max(Math.abs(x), Math.abs(y)) > 1); if (ok.length) { const [x, y] = ok[hash(base, f, 4402) % ok.length]; forced.set(at(f, x, y), 'loop'); } }
 hook.special = (v, b, f, x, y) => { const k = at(f, x, y); if (forced.has(k)) return forced.get(k); return v && keep(v, f, x, y) ? v : null; };
 
 // ---- what the volume and the person change about the rooms ----
@@ -47,7 +50,7 @@ const change = (R, o) => { const id = v => typeof v === 'number' && v >= 0; if (
   if (o.height > 0 && !R.lv) { R.H = Math.max(1, Math.min(HIGH, o.height)); R.low = R.H < 1.8; } if (typeof o.level === 'number' && !R.z) R.fz = Math.max(-.17, Math.min(.17, o.level)); if (typeof o.forgotten === 'number') R.w = Math.max(0, Math.min(6, o.forgotten)); if (typeof o.dark === 'boolean') R.dark = o.dark;
   if (o.inner) R.inner = o.inner; if (o.made) { R.made = o.made.length ? o.made : null; if (R.made) R.inner = 'none'; } if (o.lamps) R.lamps = o.lamps; if (typeof o.more === 'number') R.more = o.more; };
 // Calm yellow rooms: one height, one wallpaper, wide and nearly empty
-const soothe = R => { R.calm = true; R.pat = 0; R.lamps = 'panel'; R.mix = null; R.fz = 0; R.w = Math.min(R.w, 1); R.dirt = false; R.more = (R.more ?? 1) * .12; if (!R.lv) { R.low = false; R.H = H; } R.inner = 'none'; R.made = R.kind === 'hall' || Math.min(R.bb[1] - R.bb[0], R.bb[3] - R.bb[2]) < 5 ? null : ['calm']; };
+const soothe = R => { R.calm = true; if (!allowed) R.pat = 0; R.lamps = S.lamps || 'panel'; R.mix = null; R.fz = 0; R.w = Math.min(R.w, 1); R.dirt = false; R.more = (R.more ?? 1) * .12; if (!R.lv) { R.low = false; R.H = H; } R.inner = 'none'; R.made = S.made === false || R.kind === 'hall' || Math.min(R.bb[1] - R.bb[0], R.bb[3] - R.bb[2]) < 5 ? null : ['calm']; };
 // As it is known from the recordings. What a room has forgotten is first of all the things in it, its shape only later
 LORE.on = !!S.lore; const lore = R => { if (R.calm) { R.lore = true; if (R.made && Math.min(R.bb[1] - R.bb[0], R.bb[3] - R.bb[2]) >= 7) R.made = ['lore']; if (R.kind === 'vast' && !R.lv) R.H = HIGH; } else { R.more = (R.more ?? 1) * [1, 1, .7, .45, .25, .12, .06][Math.max(0, Math.min(6, Math.round(R.w || 0)))]; if (U(R.id, 171) > .1) R.mix = null; } };
 hook.boards = S.boards || null;

@@ -37,11 +37,15 @@ def live(self, context):
         if not ob.liminal.busy:
             volume.refresh(ob)
         return
-    while ob.parent:
-        ob = ob.parent
-    v = bpy.data.objects.get(ob.get("liminal_of", ""))
+    top = ob
+    while top.parent:
+        top = top.parent
+    v = volume.volume_of(top)
     if v:
         volume.refresh(v)
+    if ob.get("model") and not ob.get("part_of"):  # put there with Add object: no room looks after it
+        ob["dirt"] = ob.liminal_thing.dirt
+        ob.update_tag()
 
 
 AGE = [("-1", "As it comes", "")] + [(str(i), n, "") for i, n in enumerate(("New", "Lived in", "Fading", "Half forgotten", "Forgotten", "Nearly gone", "Gone"))]
@@ -51,6 +55,8 @@ def rooms_as(p, c):
     lore = p.calm == "LORE"
     if lore:
         p.boards = "WIDE"
+    elif p.boards == "WIDE":
+        p.boards = "LONG" if p.calm == "CALM" else "SMALL"
     if abs(p.stops - (0 if lore else -.6)) < 1e-4:  # only while nobody has set the light by hand
         p.stops = -.6 if lore else 0
 
@@ -233,7 +239,7 @@ def active_volume(context):
             ob = ob.parent
             if ob.type == "MESH" and ob.liminal.is_volume:
                 return ob
-        v = bpy.data.objects.get(ob.get("liminal_of", ""))
+        v = volume.volume_of(ob)
         if v:
             return v
     return next((o for o in context.scene.objects if o.liminal.is_volume), None)
@@ -513,7 +519,7 @@ class LIMINAL_OT_swap(Op, Operator):
 
 
 class LIMINAL_OT_add(Op, Operator):
-    """Puts one of the game's models at the 3D cursor, in the chosen room"""
+    """Puts one of the game's models at the 3D cursor"""
     bl_idname, bl_label, bl_property = "liminal.add", "Add object", "model"
     model: EnumProperty(name="Model", items=lambda s, c: MODELS)
 
@@ -528,7 +534,7 @@ class LIMINAL_OT_add(Op, Operator):
     def go(self, context):
         o = bpy.data.objects.new(self.model, volume.world.model(self.model, volume.node_path()))
         context.collection.objects.link(o)
-        o.location = context.scene.cursor.location
+        o.location, o["model"] = context.scene.cursor.location, self.model
         for q in context.selected_objects:
             q.select_set(False)
         o.select_set(True)
@@ -871,7 +877,7 @@ class LIMINAL_OT_keep_look(AddPresetBase, Operator):
     bl_idname, bl_label = "liminal.keep_look", "Keep this look"
     preset_menu, preset_subdir = "LIMINAL_MT_looks", "liminal/looks"
     preset_defines = ["import sys", "p = sys.modules[bpy.types.LIMINAL_PT_main.__module__].active_volume(bpy.context).liminal"]
-    preset_values = ["p." + k for k in ("stops", "beam", "lights_on", "tint_on", "tint", "flicker", "dirt", "forgotten", "density", "show_objects", "mirrors", "paper", "lines", "marks", "relief", "stains", "wall_color", "floor_color", "ceiling_color")]
+    preset_values = ["p." + k for k in ("stops", "beam", "lights_on", "yellow", "tint_on", "tint", "flicker", "dirt", "forgotten", "density", "show_objects", "mirrors", "paper", "lines", "marks", "relief", "stains", "wall_color", "floor_color", "ceiling_color")]
 
 
 class LIMINAL_PT_looks(PresetPanel, Panel):

@@ -171,7 +171,15 @@ def request(ob, dg):
 
 
 def root_of(ob):
-    return next((c for c in bpy.data.objects if c.get("liminal_of") == ob.name), None)
+    return next((c for c in bpy.data.objects if "liminal_of" in c and volume_of(c) == ob), None)
+
+
+def volume_of(root):
+    """The volume these rooms belong to: the one they follow about, whatever it is called by now."""
+    if root is None or "liminal_of" not in root:
+        return None
+    c = next((c for c in root.constraints if c.type == "CHILD_OF"), None)
+    return c.target if c and c.target else bpy.data.objects.get(root["liminal_of"])
 
 
 def members(root):
@@ -204,9 +212,10 @@ def clear(ob):
     if not root:
         return
     cols = {c for o in [root, *members(root)] for c in o.users_collection if c.get("liminal")}
+    named = {ob.name, root["liminal_of"]}  # it may have been renamed since
     datas = {d for o in members(root) if o.data and o.get("part_of") for d in (o.data, o.get("whole")) if isinstance(d, (bpy.types.Mesh, bpy.types.Light))}
     bpy.data.batch_remove([o for o in [*members(root), root] if o.get("part_of") or o == root])  # all at once: taken away one by one, Blender looks through the whole file for each
-    for c in sorted(cols | {c for c in bpy.data.collections if c.get("liminal") == ob.name}, key=lambda c: c.get("deep", 0), reverse=True):
+    for c in sorted(cols | {c for c in bpy.data.collections if c.get("liminal") in named}, key=lambda c: c.get("deep", 0), reverse=True):
         if not c.all_objects:
             bpy.data.collections.remove(c)
     bpy.data.batch_remove([d for d in datas if d.users == 0])
