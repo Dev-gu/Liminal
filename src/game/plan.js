@@ -151,7 +151,7 @@ export function inBox(b,x,y,p=0){ if(b.length<6)return x>b[0]-p&&x<b[2]+p&&y>b[1
 export const flatRoom=(id,o)=>({id,k:0,kind:'open',w:0,v:[.5,.5,.5,.5,.5,.5],tw:.5,z:0,pat:0,lv:0,H,fz:0,inner:'none',gap:4,...o});
 // Rooms fixed to one chunk: the start, stairs, pits
 function fixedOf(base,fl,i,j,out){ const own=floorSeed(base,fl),{mem:seed,n,wet}=aboutFloor(own),X=i*K,Y=j*K,sp=special(base,fl,i,j),Z=zoneAt(own,i,j),R=rect(X,Y,X+K,Y+K),bb=[X,X+K,Y,Y+K]; 
-  if(seed===base&&!wet&&!i&&!j)out.push(flatRoom(hash(seed,3),{echo:n,start:!n,w:Math.min(6,Math.floor(n*.6)),kind:'big',pr:8,O:[rect(-4,-3,15,13)],bb:[-4,15,-3,13],inner:'pillars',gap:5}));
+  if(seed===base&&!wet&&!i&&!j)out.push(flatRoom(hash(seed,3),{echo:n,start:!n,w:Math.min(6,Math.floor(n*.6)),kind:'big',pr:8,O:[rect(-4,-3,15,13)],bb:[-4,15,-3,13],inner:'pillars',gap:5})); if(seed===base&&!wet&&!i&&!j)hook.room?.(out[out.length-1],base,fl); // the hall one starts in listens to the add-on too
   if(sp==='twist2')return; if(sp==='twist'){out.push(flatRoom(hash(seed,i,j,71),{pr:8.2,pat:Z.pat,O:[rect(X,Y,X+K,Y+2*K)],bb:[X,X+K,Y,Y+2*K],sp,w:Math.min(2,district(seed,i,j).w)}),flatRoom(hash(seed,i,j,72),{pr:10,type:'block',O:[rect(X+2,Y+1,X+9,Y+8),rect(X+4,Y+8,X+7,Y+23)],bb:[X+2,X+9,Y+1,Y+23]}));return}
   if(sp){ out.push(flatRoom(hash(seed,i,j,71),{pr:8.2,pat:Z.pat,wet:Z.z,O:[R],bb,sp,w:Math.min(2,district(seed,i,j).w)})); if(sp==='down'||sp==='up')out.push(flatRoom(hash(seed,i,j,72),{pr:10,type:'block',O:[rect(X+4,Y+3,X+8,Y+9)],bb:[X+4,X+8,Y+3,Y+9]})); }
  }
