@@ -229,6 +229,10 @@ When you turn the camera round in your hand, whoever films holds it out with one
 
 ![Filming ahead, turned round, and what the camera sees](guide/vlog.jpg)
 
+### A stand-in until you are in the picture
+
+Your clip shows you only when the camera is turned to you. Before and after that nobody is there, not even your feet when the camera looks down. Switch on **Seen where nobody is cut out** in *Whoever films*, and a whole stand-in is there in those pictures, under the camera and holding it. As soon as somebody is cut out the stand-in is gone, so nobody is there twice. Choose with *Wears* who it is: the suit, everyday clothes, or a character of your own that looks like you. Clips without a cutout have the stand-in all the time.
+
 ### A stand-in that does what you did
 
 Switch on **Play onto a stand-in** in the cutout panel. Nobody is cut out any more. Whoever is seen in the film is followed, and a stand-in does in the rooms what they did. *Stand-in* says which one: whoever films, for films of yourself, or the walking figure. The clip has to have been cut out once, because that is how the add-on knows where arms and legs are. Switch it off and the cutout is back.

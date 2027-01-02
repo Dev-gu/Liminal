@@ -122,7 +122,15 @@ class Job:
 def main(root):
     j = Job(root)
     mark = os.path.join(root, "ready.json")
-    if os.path.exists(mark):
+    try:  # what another add-on put here stays
+        with open(mark, encoding="utf8") as f:
+            others = {k: v for k, v in json.load(f).items() if k not in MODELS}
+    except (OSError, ValueError, AttributeError):
+        others = {}
+    if others:
+        with open(mark, "w", encoding="utf8") as f:
+            json.dump(others, f, indent=1)
+    elif os.path.exists(mark):
         os.remove(mark)
     names = list(MODELS)
     for i, name in enumerate(names):
@@ -160,7 +168,7 @@ def main(root):
     j.pip(RUNNER, "Fetching what follows arms and legs", .98, .99, ["--no-deps"])
     shutil.rmtree(os.path.join(root, "cache"), ignore_errors=True)
     with open(mark, "w", encoding="utf8") as f:
-        json.dump({k: {"from": v[0], "version": v[1], "licence": v[3]} for k, v in MODELS.items()}, f, indent=1)
+        json.dump({**{k: {"from": v[0], "version": v[1], "licence": v[3]} for k, v in MODELS.items()}, **others}, f, indent=1)
     j.say("Ready", 1, done=True)
 
 

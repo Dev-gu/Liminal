@@ -397,7 +397,7 @@ def prepare(kept, scene, kind, a, b):
         kept.set(c, samples=f.samples)
         png(kept, r)
         if kind == "lit":
-            unseen(kept, who + double.figures(scene))
+            unseen(kept, who + double.shown(scene))
     elif kind in ("gray", "body"):
         png(kept, r)
         clay(kept, scene, .35 if kind == "body" else 1.)  # the measured shape of a person has more small bumps than a wall
@@ -421,7 +421,7 @@ def prepare(kept, scene, kind, a, b):
         for l in scene.view_layers:
             kept.set(l, use_pass_combined=True, use_pass_emit=True, **{"use_pass_%s_%s" % (x, y): True for x in ("diffuse", "glossy", "transmission") for y in ("direct", "indirect", "color")})
             kept.set(l.cycles, denoising_store_passes=True)
-        unseen(kept, who + double.figures(scene))
+        unseen(kept, who + double.shown(scene))
     elif kind == "where":
         kept.set(r.image_settings, media_type="MULTI_LAYER_IMAGE")
         kept.set(r.image_settings, file_format="OPEN_EXR_MULTILAYER")

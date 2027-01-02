@@ -121,6 +121,54 @@ blink = np.ones(150, bool)
 blink[70:73] = False
 check(double.stays(blink, 30).max() == 0, "somebody lost for three pictures is still there: no shadow blinks up")
 
+# a whole stand-in, seen wherever nobody is cut out
+p.fill = True
+check(double.refresh(s) == 1, "made anew when it is to be seen")
+full = double.shadows(s)
+check(full[0].get("fills") and full[0]["arms"] and all(o.visible_camera for o in full), "the picture shows a whole stand-in")
+hidden = {}
+for k in (1, 40, 59, 60, 80, 100, 101, 130):
+    s.frame_set(k)
+    hidden[k] = {bool(o.hide_render) for o in full} | {bool(o.hide_viewport) for o in full}
+check(all(hidden[k] == {k in (60, 80, 100)} for k in hidden), "there in every picture without the cutout, gone in every picture with it: %s" % hidden)
+check(set(full) <= set(double.shown(s)) and double.refresh(s) == 0, "counts as somebody the picture shows, and is made once")
+p.me.who = "casual"
+double.refresh(s)
+check(len(double.shadows(s)) > 1 and all(o.get("fills") and o.visible_camera for o in double.shadows(s)), "hair and all, in everyday clothes")
+p.me.who = "suit"
+f.only = True
+double.refresh(s)
+full = double.shadows(s)
+gone = []
+for k in (1, 80, 150):
+    s.frame_set(k)
+    gone.append(any(o.hide_render for o in full))
+check(full[0].get("fills") and all(o.visible_camera for o in full) and not any(gone), "nobody cut out in the whole film: seen all the time")
+p.fill = False
+double.refresh(s)
+check(not double.shadows(s)[0].get("fills") and not double.shadows(s)[0].visible_camera, "and without the switch never, as before")
+f.only = False
+double.refresh(s)
+b = double.shadows(s)[0]
+check(not b["arms"] and not b.visible_camera and not [o for o in double.shown(s)], "switched off: only the shadow again")
+
+# several clips: every camera is out of the way while another one runs, but not before the film begins or after it ends
+from liminal import film as film_
+trio = [bpy.data.objects.new("c%d" % i, bpy.data.cameras.new("c%d" % i)) for i in range(3)]
+for i, q in enumerate(trio):
+    s.collection.objects.link(q)
+    film_.step_aside(q, 1 + 50 * i, 50 + 50 * i, i == 0, i == 2)
+def high(k):
+    s.frame_set(k)
+    return [bool(q.matrix_world.translation.z > -1) for q in trio]
+got = {k: high(k) for k in (-5, 0, 1, 50, 51, 100, 101, 150, 151, 200)}
+want = {k: [k <= 50, 51 <= k <= 100, k >= 101] for k in got}
+check(got == want, "the camera of each clip is there when it has to be, also at picture 0: %s" % {k: v for k, v in got.items() if v != want[k]})
+film_.step_aside(trio[0], 1, 50, True, True)
+check(high(70)[0] and not trio[0].delta_location[2], "a clip on its own never steps aside")
+for q in trio:
+    bpy.data.objects.remove(q)
+
 # the feet: one closed foot each, no gap between the big and the small toe
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree

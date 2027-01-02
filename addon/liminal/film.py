@@ -33,14 +33,17 @@ def python():
 
 
 def ai_folder():
-    return os.path.join(os.path.expanduser("~"), "LiminalAI")
+    """Where the free AI lies. Interloper, the add-on that only cuts people out, uses the same files: whichever of the two was there first has them."""
+    own, other = (os.path.join(os.path.expanduser("~"), n) for n in ("LiminalAI", "InterloperAI"))
+    there = lambda p: os.path.isfile(os.path.join(p, "ready.json"))
+    return other if there(other) and not there(own) else own
 
 
 def ai_ready():
     """Everything is there, also what newer versions of the add-on need."""
     try:
         with open(os.path.join(ai_folder(), "ready.json"), encoding="utf8") as f:
-            return {"sam2matting", "body", "people", "hand"} <= set(json.load(f))
+            return {"sam2matting", "body", "people", "hand", "depth"} <= set(json.load(f))
     except (OSError, ValueError):
         return False
 
@@ -388,7 +391,7 @@ def stage(scene):
     from .volume import bags
     for n, q in enumerate(row):
         a, b = q.start, q.start + q.length - 1
-        keys(q.camera, "delta_location", 2, [(a - 1, AWAY), (a - .5, 0.), (b + .5, AWAY)] if len(row) > 1 else [])
+        step_aside(q.camera, a, b, n == 0, n == len(row) - 1)
         for o in cast(q)[0:]:
             if o.get("liminal_body") and o.animation_data and o.animation_data.action:
                 for c in (c for g in bags(o.animation_data.action) for c in g.fcurves if c.data_path == "delta_location" and c.array_index == 2):
@@ -407,6 +410,12 @@ def stage(scene):
     stow(f)
     if f.show_clip:
         clipview.lay(scene)
+
+
+def step_aside(camera, a, b, first, last):
+    """A camera is out of the way while another clip runs. Before the film begins the first one stays where it starts, and after it the last one: somebody looks at picture 0 too."""
+    way = ([] if first else [(a - 1, AWAY)]) + [(a - .5, 0.)] + ([] if last else [(b + .5, AWAY)])
+    keys(camera, "delta_location", 2, way if len(way) > 1 else [])
 
 
 def keys(idb, path, index, points):

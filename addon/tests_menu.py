@@ -87,6 +87,38 @@ for who in ("suit", "casual", "custom"):
         q.figure, q.them.who, q.me.who, q.way = True, who, who, way
         q.them.hair_kind = "OWN" if way == "LINE" else "RED"
         draw("stand-ins %s %s" % (who, way))
+real, double.filmed = double.filmed, lambda sc: [("clip", "somebody")]
+draw("somebody is cut out")
+s.liminal_double.fill = True
+draw("and a stand-in is seen where they are not")
+double.filmed = real
+s.liminal_double.fill = False
+# the free AI may lie in the folder of Interloper, and what that one put there stays
+import json, tempfile, types
+from liminal import film
+home, was = tempfile.mkdtemp(), {k: os.environ.get(k) for k in ("USERPROFILE", "HOME")}
+os.environ["USERPROFILE"] = os.environ["HOME"] = home
+L_, I_ = os.path.join(home, "LiminalAI"), os.path.join(home, "InterloperAI")
+check(film.ai_folder() == L_ and not film.ai_ready(), "the AI goes into LiminalAI")
+os.makedirs(I_)
+json.dump({k: {} for k in ("sam2matting", "body", "people", "hand", "depth3")}, open(os.path.join(I_, "ready.json"), "w"))
+check(film.ai_folder() == I_ and not film.ai_ready(), "files Interloper has fetched are used, and what is missing is noticed")
+import importlib.util
+spec = importlib.util.spec_from_file_location("fetch", os.path.join(os.path.dirname(liminal.__file__), "ai", "fetch.py"))
+fetch = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fetch)
+fetch.Job.sums = lambda j, repo, rev: {f: ("", 0) for m in fetch.MODELS.values() for f in m[2]}
+fetch.Job.file = lambda *a: None
+fetch.Job.pip = lambda *a: None
+fetch.CODE = []
+fetch.main(I_)
+got = json.load(open(os.path.join(I_, "ready.json")))
+check(film.ai_ready() and "depth3" in got and set(fetch.MODELS) <= set(got), "fetching adds what is missing and keeps what is not ours")
+os.makedirs(L_)
+json.dump({}, open(os.path.join(L_, "ready.json"), "w"))
+check(film.ai_folder() == L_, "the own folder comes first")
+for k, w_ in was.items():
+    os.environ.pop(k, None) if w_ is None else os.environ.__setitem__(k, w_)
 p = [k for k in ui.Volume.bl_rna.properties.keys() if k not in ("rna_type", "name", "is_volume", "busy")]
 miss = [k for k in p if ("Volume", k) not in Fake.seen]
 check(not miss, "every setting of the rooms is in the menu %s" % miss)

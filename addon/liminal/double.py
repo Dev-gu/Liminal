@@ -123,6 +123,7 @@ class Human(PropertyGroup):
 class Double(PropertyGroup):
     shadow: BoolProperty(name="Shadow of whoever films", default=True, update=soon, description="A body behind the camera that is never seen and only throws a shadow. It walks, turns and crouches with the camera, on the real floor. While somebody is cut out of the clip it is away")
     arms: EnumProperty(name="Arms", items=[("AUTO", "By itself", "Without arms in a film with cut out people, with arms that hold the camera in a film without them"), ("ON", "With arms", "Both hands hold the camera"), ("OFF", "Without arms", "Legs, body and head")], default="AUTO", update=soon)
+    fill: BoolProperty(name="Seen where nobody is cut out", default=False, update=soon, description="Whoever films is there as a whole stand-in that the camera sees, for example their feet when it looks down. Where somebody is cut out of a clip the stand-in is gone, so nobody is there twice. Clips without a cutout have it all the time")
     tall: FloatProperty(name="Height", default=1.75, min=1.2, max=2.2, subtype="DISTANCE", update=soon, description="How tall whoever films is")
     back: FloatProperty(name="Behind it", default=.34, min=.05, max=1.5, subtype="DISTANCE", update=soon, description="How far the body is behind the camera")
     figure: BoolProperty(name="Walking figure", default=False, update=soon, description="Somebody who walks through the rooms, in full view")
@@ -224,6 +225,11 @@ def seen(scene):
                 if 0 <= i < n:
                     out[i] = True
     return out
+
+
+def shown(scene):
+    """Every stand-in the picture shows."""
+    return figures(scene) + [o for o in shadows(scene) if o.get("fills")]
 
 
 def stays(there, fps):
@@ -441,7 +447,7 @@ def told(scene, T):
     short = lambda q: [custom.named(q.mine) if q.who == "custom" else ""] + [round(x, 3) if isinstance(x, float) else list(x) if not isinstance(x, (str, int)) else x for x in (getattr(q, k) for k in q.bl_rna.properties.keys() if k not in ("rna_type", "name", "mine", *figure.PAINTED.values()))]
     film_ = scene.liminal_film
     cast = [[q.start, o["liminal_person"], person.layer_of(o), bool(o.get("left_out")), [round(x, 3) for r in q.place.matrix_world for x in r]] for q, o in filmed(scene)] if film_.follow and not film_.only else []
-    return {"film": json.dumps([base, cast, film_.follow_as, short(p.me), short(p.them), [list(getattr(h, k)) for h in (p.me, p.them) for k in figure.PAINTED.values()] if cast else 0]), "shadow": json.dumps([cast, base, [round(x, 3) if isinstance(x, float) else x for x in own[:3]], p.seed, [p.mirror, p.grip, p.selfie, short(p.me)], hashlib.sha1(there.tobytes()).hexdigest() if there is not None else ""]),
+    return {"film": json.dumps([base, cast, film_.follow_as, short(p.me), short(p.them), [list(getattr(h, k)) for h in (p.me, p.them) for k in figure.PAINTED.values()] if cast else 0]), "shadow": json.dumps([cast, base, [round(x, 3) if isinstance(x, float) else x for x in own[:3]], p.seed, *(["fills"] if p.fill else []), [p.mirror, p.grip, p.selfie, short(p.me)], hashlib.sha1(there.tobytes()).hexdigest() if there is not None else ""]),
             "figure": json.dumps([base, [round(x, 3) if isinstance(x, float) else x for x in own[3:]], spots, short(p.them)])}
 
 
@@ -572,6 +578,8 @@ def holder(scene, T, rooms):
     there = seen(scene)
     solid = np.ones(len(T)) if there is None else stays(there, fps)
     arms = p.arms == "ON" or p.arms == "AUTO" and there is None
+    if p.fill:
+        return filming(scene, T, rooms, solid > 0)
     if arms:
         return filming(scene, T, rooms)
     P = gait.holder(T[:, 0], T[:, 1], T[:, 2], T[:, 3], fps, rooms.ground, rooms.wall, p.tall, "hold" if arms else "none", p.seed, p.back)
@@ -585,8 +593,9 @@ def holder(scene, T, rooms):
     return [o]
 
 
-def filming(scene, T, rooms):
-    """Nobody is cut out: a whole person holds the camera. The picture never shows them, their shadow falls, and mirrors show them as they stand there and film."""
+def filming(scene, T, rooms, fills=None):
+    """Nobody is cut out: a whole person holds the camera. The picture never shows them, their shadow falls, and mirrors show them as they stand there and film.
+    fills: the picture is to show them too, in these pictures. In all others somebody is cut out of the film and the stand-in is gone."""
     p, fps, me = scene.liminal_double, scene.render.fps / scene.render.fps_base, scene.liminal_double.me
     m = figure.made(me, p.tall, p.grip)
     walks = []
@@ -597,6 +606,14 @@ def filming(scene, T, rooms):
         o.visible_camera = o.visible_volume_scatter = False
         o.visible_glossy = o.visible_transmission = p.mirror  # light that goes through a strand of hair has to find the next one
         o.display_type, o.hide_select = "WIRE", True
+    if fills is not None:
+        for o in out:
+            o["fills"] = True
+            o.visible_camera, o.display_type = True, "TEXTURED"
+            only_when(o, fills, scene, "hide_render", "hide_viewport")
+        q = out[0].modifiers.new("Close", "SUBSURF")
+        q.levels, q.render_levels = 0, 1
+        return out
     gone = close(scene, T)
     if gone.any():  # the film shows them, so they are played from it
         for o in out:
@@ -822,15 +839,19 @@ class LIMINAL_PT_double(Side, Panel):
         c, s = self.head(), context.scene
         p = s.liminal_double
         c.active = p.shadow
-        c.prop(p, "arms")
+        c.prop(p, "fill")
+        if not p.fill:
+            c.prop(p, "arms")
         c.prop(p, "tall")
         c.prop(p, "back", text="Camera to body")
-        if p.arms != "OFF":
+        if p.arms != "OFF" or p.fill:
             c.prop(p, "grip")
             c.prop(p, "selfie")
             c.prop(p, "mirror")
         own = shadows(s)
-        if own and p.arms == "AUTO":
+        if own and own[0].get("fills"):
+            c.label(text="Gone while somebody is cut out", icon="INFO")
+        elif own and p.arms == "AUTO":
             c.label(text="With arms: nobody is cut out" if own[0].get("arms") else "Without arms, while nobody is in the picture", icon="INFO")
         elif not own:
             c.label(text="Comes with the camera", icon="INFO")
