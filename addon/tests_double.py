@@ -120,6 +120,59 @@ check(step < .5 and solid[59:100].max() == 0 and solid[20] == 1, "fades in and o
 blink = np.ones(150, bool)
 blink[70:73] = False
 check(double.stays(blink, 30).max() == 0, "somebody lost for three pictures is still there: no shadow blinks up")
+
+# the feet: one closed foot each, no gap between the big and the small toe
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+def joints(o, k):
+    me = o.data
+    i = max(l.vertex_index for l in me.loops) + 1
+    return np.array([me.vertices[i + (k - s.frame_start) * 74 + j].co for j in range(74)])
+def whole(o, k):
+    """Share of the way across the front of each foot, from toe to toe, that has the foot over it."""
+    s.frame_set(k)
+    tree, P, hit = BVHTree.FromObject(o, bpy.context.evaluated_depsgraph_get()), joints(o, k), []
+    for big, small, heel in ((15, 16, 17), (18, 19, 20)):
+        for at in (.6, .75, .9):
+            for t in np.linspace(0, 1, 25):
+                q = P[heel] + (P[big] + (P[small] - P[big]) * t - P[heel]) * at
+                hit.append(tree.ray_cast(Vector(q) - Vector((0, 0, .3)), Vector((0, 0, 1)), .5)[0] is not None)
+    return float(np.mean(hit))
+check(min(whole(b, k) for k in (10, 30, 130)) > .97, "each foot is one piece: %s" % [round(whole(b, k), 2) for k in (10, 30, 130)])
+e = pts(b, 10)
+P = joints(b, 10)
+low = e[e[:, 2] < P[[15, 17, 18, 20], 2].min() + .03]
+wide = [float(np.ptp((low[np.linalg.norm(low - (P[h] + P[t]) / 2, axis=1) < np.linalg.norm(low - (P[h_] + P[t_]) / 2, axis=1)] - P[h]) @ np.cross((P[t] - P[h]) / np.linalg.norm(P[t] - P[h]), (0, 0, 1)))) for t, h, t_, h_ in ((15, 17, 18, 20), (18, 20, 15, 17))]
+check(all(.07 < q < .13 for q in wide), "as wide as feet are: %s m" % [round(q, 2) for q in wide])
+
+# a file from an older version: its bodies get these feet when it is opened, and stand where they stood
+now, me, whole_flesh = pts(b, 30), b.data, person.flesh
+def old():
+    A, F = whole_flesh()
+    n = [i for i, a_ in enumerate(A) if not (a_[0] in (17, 20) and a_[2] in (15, 18))]
+    new = {i: j for j, i in enumerate(n)}
+    A, F = A[n], [tuple(new[i] for i in q) for q in F if q[0] in new]
+    for big, small, heel in ((15, 16, 17), (18, 19, 20)):  # two thin halves
+        for toe in (big, small):
+            at = len(A)
+            A = np.concatenate([A, [(heel, toe, big, small, t, 0, .02 * np.cos(w), .02 * np.sin(w)) for t in (0, 1) for w in np.arange(8) / 8 * 2 * np.pi]])
+            F += [(at + i, at + (i + 1) % 8, at + 8 + (i + 1) % 8, at + 8 + i) for i in range(8)]
+    return A, F
+person.flesh = old
+double.refresh(s, force=True)
+person.flesh = whole_flesh
+b = double.shadows(s)[0]
+del b.data["foot"]
+was = whole(b, 30)
+check(was < .9, "the old feet had a gap: %.2f" % was)
+liminal.opened()
+new_ = pts(b, 30)
+check(whole(b, 30) > .97 and new_.shape == now.shape and np.abs(new_ - now).max() < 1e-4 and not len(pts(b, 80)), "a body from an older file gets whole feet when the file opens, and is exactly like a new one")
+check(not person.refoot(b), "only once")
+b.data["foot"] = 1
+b.modifiers[0].node_group.nodes.clear()
+check(not person.refoot(b), "a body somebody built on themselves is left alone")
+double.refresh(s, force=True)
 f.only = True
 check(double.seen(s) is None, "only the camera: nobody is cut out")
 double.refresh(s)

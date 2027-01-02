@@ -334,32 +334,21 @@ def dark():
     return m
 
 
+def armless(A, F):
+    off = {i for i, a in enumerate(A) if int(a[0]) in ARMS or int(a[1]) in ARMS}
+    keep = [i for i in range(len(A)) if i not in off]
+    new = {i: j for j, i in enumerate(keep)}
+    return A[keep], [tuple(new[i] for i in f) for f in F if f[0] not in off]
+
+
 def shape(P, there, first, arms):
     """A mesh that carries the points of the body for every picture, and a modifier that bends flesh round them. Between two pictures it is in between, so quick legs are blurred like everything else."""
     A, F = person.flesh()
     if not arms:
-        off = {i for i, a in enumerate(A) if int(a[0]) in ARMS or int(a[1]) in ARMS}
-        keep = [i for i in range(len(A)) if i not in off]
-        new = {i: j for j, i in enumerate(keep)}
-        A, F = A[keep], [tuple(new[i] for i in f) for f in F if f[0] not in off]
+        A, F = armless(A, F)
     T, (N, J, _) = len(A), P.shape
     me = bpy.data.meshes.new("Stand-in shadow")
-    V = np.concatenate([np.zeros((T, 3), np.float32), P.reshape(-1, 3)]).astype(np.float32)
-    me.vertices.add(len(V))
-    me.vertices.foreach_set("co", V.ravel())
-    size = [len(f) for f in F]
-    me.loops.add(sum(size))
-    me.loops.foreach_set("vertex_index", [i for f in F for i in f])
-    me.polygons.add(len(F))
-    me.polygons.foreach_set("loop_start", np.r_[0, np.cumsum(size)[:-1]].astype(np.int32))
-    me.update(calc_edges=True)
-    for n, j, kind in (("a", 0, "INT"), ("b", 1, "INT"), ("c", 2, "INT"), ("d", 3, "INT"), ("t", 4, "FLOAT"), ("e", 5, "FLOAT"), ("u", 6, "FLOAT"), ("v", 7, "FLOAT")):
-        v = np.zeros(len(V), np.int32 if kind == "INT" else np.float32)
-        v[:T] = A[:, j]
-        me.attributes.new("limb_" + n, kind, "POINT").data.foreach_set("value", v)
-    v = np.zeros(len(V), np.float32)
-    v[T:] = np.repeat(there, J)
-    me.attributes.new("solid", "FLOAT", "POINT").data.foreach_set("value", v)
+    person.fill(me, A, F, P, there)
     me.materials.append(dark())
     return me, bones(T, N, J, first)
 

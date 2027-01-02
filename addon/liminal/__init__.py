@@ -4,7 +4,7 @@ import os
 import bpy
 from bpy.app.handlers import persistent
 
-from . import breaks, double, exr, film, fixer, flashlight, flight, post, tools, ui, vfx, volume, world
+from . import breaks, double, exr, film, fixer, flashlight, flight, person, post, tools, ui, vfx, volume, world
 
 PARTS = (ui, tools, film, fixer, exr, flashlight, double, vfx, post)
 
@@ -28,6 +28,8 @@ def opened(*_):
     for o in bpy.data.objects:  # files from an older version
         if o.type == "MESH" and o.library is None and o.liminal_break.on and o.visible_camera:
             breaks.unseen(o)
+        if o.type == "MESH" and o.library is None and ("liminal_body" in o or "liminal_double" in o):
+            person.refoot(o)
         if o.type == "LIGHT" and o.library is None and ("flicker" in o or o.name.startswith("Flashlight beam")):
             world.short(o.data)
 

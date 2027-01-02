@@ -897,15 +897,28 @@ def flesh():
 
     def bone(a, b, r, s, n=8, bulge=1.06):
         tube(a, b, [(0, -.8 * r, .55 * r, .55 * r), (0, 0, r, r), (.4, 0, bulge * (.6 * r + .4 * s), bulge * (.6 * r + .4 * s)), (1, 0, s, s), (1, .8 * s, .55 * s, .55 * s)], n)
+    # one closed foot in a sock or a shoe, from the heel to the toes: how far along, how far beyond, the inner and the outer edge, how high over the points
+    foot = [(0, -.019, -.012, .016, .020), (0, -.012, -.024, .028, .040), (0, .008, -.031, .035, .052), (.22, 0, -.031, .039, .060), (.45, 0, -.025, .051, .054), (.66, 0, -.027, .066, .040),
+            (.80, 0, -.029, .069, .031), (.91, 0, -.027, .060, .024), (1, .001, -.021, .042, .018), (1, .011, -.012, .027, .010), (1, .016, -.003, .016, .003)]
+
+    def shoe(heel, big, small, up, n=16):
+        at = len(A)
+        for t, e, lo, hi, top in foot:
+            for k in range(n):
+                c, s = np.cos(k / n * 2 * np.pi), np.sin(k / n * 2 * np.pi)
+                v = s * top if s > 0 else -.016 * abs(s) ** .5  # round above, a flat sole below
+                A.append((heel, big, big, small, t, e, (lo + hi) / 2 + (hi - lo) / 2 * np.sign(c) * abs(c) ** .8, v * up))
+        for j in range(len(foot) - 1):
+            F.extend((at + j * n + k, at + j * n + (k + 1) % n, at + (j + 1) * n + (k + 1) % n, at + (j + 1) * n + k) for k in range(n))
+        F.extend([tuple(range(at, at + n))[::-1], tuple(range(at + (len(foot) - 1) * n, at + len(foot) * n))])
     for sh, el, wr, hip, kn, an, big, small, heel, hand in ((5, 7, 62, 9, 11, 13, 15, 16, 17, 42), (6, 8, 41, 10, 12, 14, 18, 19, 20, 21)):
         bone(sh, el, .056, .043, 10)
         bone(el, wr, .043, .027, 10, 1.1)
         bone(hip, kn, .088, .058, 12)
         bone(kn, an, .056, .040, 12, 1.12)
         bone(an, heel, .038, .030)
-        for toe in (big, small):  # the two sides of the foot
-            tube(heel, toe, [(0, -.025, .02, .012), (0, 0, .032, .020), (.6, 0, .034, .020), (1, 0, .026, .016), (1, .02, .012, .010)], 8, (big, small))
-        tube(an, big, [(0, 0, .036, .036), (.5, 0, .034, .024), (.9, 0, .026, .012)], 8, (big, small))
+        shoe(heel, big, small, 1 if an == 13 else -1)
+        tube(an, big, [(0, -.01, .036, .036), (.3, 0, .035, .032), (.6, 0, .030, .018), (.8, 0, .022, .008)], 10, (big, small))
         tube(wr, hand + 11, [(0, -.01, .024, .017), (.3, 0, .036, .016), (1, 0, .042, .014), (1, .01, .03, .009)], 10, (hand + 7, hand + 19))
         for q in range(0, 20, 4):
             tip = hand + q
@@ -919,25 +932,74 @@ def flesh():
     return np.array(A, float), F
 
 
-def limbed(P, scene, cam, name, person):
-    """The body that throws the shadow, bent the way somebody was in every picture. P: (pictures, 74, 3)"""
-    A, F = flesh()
-    T, (N, J, _) = len(A), P.shape
-    me = bpy.data.meshes.new(name + " limbs")
-    V = np.concatenate([np.zeros((T, 3), np.float32), P.reshape(-1, 3)])
-    me.from_pydata([], [], [])
+FOOT = 2  # which feet a body for shadows has: 1 had two separate halves, which looked like two fingers
+
+
+def fill(me, A, F, P, solid=None):
+    """The flesh, and behind it the points of the body for every picture, in one mesh."""
+    T, V = len(A), np.concatenate([np.zeros((len(A), 3), np.float32), P.reshape(-1, 3)]).astype(np.float32)
+    me.clear_geometry()
     me.vertices.add(len(V))
-    me.vertices.foreach_set("co", V.astype(np.float32).ravel())
+    me.vertices.foreach_set("co", V.ravel())
     size = [len(f) for f in F]
     me.loops.add(sum(size))
     me.loops.foreach_set("vertex_index", [i for f in F for i in f])
     me.polygons.add(len(F))
     me.polygons.foreach_set("loop_start", np.r_[0, np.cumsum(size)[:-1]].astype(np.int32))
     me.update(calc_edges=True)
+
+    def put(n, kind, v):
+        (me.attributes.get(n) or me.attributes.new(n, kind, "POINT")).data.foreach_set("value", v)
     for n, j, kind in (("a", 0, "INT"), ("b", 1, "INT"), ("c", 2, "INT"), ("d", 3, "INT"), ("t", 4, "FLOAT"), ("e", 5, "FLOAT"), ("u", 6, "FLOAT"), ("v", 7, "FLOAT")):
         v = np.zeros(len(V), np.int32 if kind == "INT" else np.float32)
         v[:T] = A[:, j]
-        me.attributes.new("limb_" + n, kind, "POINT").data.foreach_set("value", v)
+        put("limb_" + n, kind, v)
+    if solid is not None:
+        v = np.zeros(len(V), np.float32)
+        v[T:] = np.repeat(solid, P.shape[1])
+        put("solid", "FLOAT", v)
+    me["foot"] = FOOT
+
+
+def refoot(ob):
+    """Gives a body for shadows from an older version the feet of today. How it moves, where it is and what it looks like stay. True if it had old ones."""
+    me = ob.data
+    if me.library or not me.attributes.get("limb_a") or me.get("foot") == FOOT or not len(me.loops):
+        return False
+    from .double import ARMS, armless
+    i = np.zeros(len(me.loops), np.int32)
+    me.loops.foreach_get("vertex_index", i)
+    T, n, J = int(i.max()) + 1, len(me.vertices), 74
+    nodes = [q for m in ob.modifiers if m.type == "NODES" and m.node_group for q in m.node_group.nodes]
+    first = [q.inputs[2] for q in nodes if q.bl_idname == "FunctionNodeIntegerMath" and q.operation == "MULTIPLY_ADD" and q.inputs[1].default_value == J and q.inputs[2].default_value == T]
+    last = [q.inputs[1] for q in nodes if q.bl_idname == "ShaderNodeMath" and q.operation == "GREATER_THAN" and abs(q.inputs[1].default_value - (T - .5)) < .01]
+    if (n - T) % J or not first or not last:
+        return False  # somebody changed it: hands off
+    V, a = np.zeros(n * 3, np.float32), np.zeros(n, np.int32)
+    me.vertices.foreach_get("co", V)
+    me.attributes["limb_a"].data.foreach_get("value", a)
+    solid = None
+    if me.attributes.get("solid"):
+        solid = np.zeros(n, np.float32)
+        me.attributes["solid"].data.foreach_get("value", solid)
+        solid = solid[T::J]
+    A, F = flesh()
+    if not ARMS & set(a[:T].tolist()):
+        A, F = armless(A, F)
+    fill(me, A, F, V.reshape(-1, 3)[T:].reshape(-1, J, 3), solid)
+    for q in first:
+        q.default_value = len(A)
+    for q in last:
+        q.default_value = len(A) - .5
+    return True
+
+
+def limbed(P, scene, cam, name, person):
+    """The body that throws the shadow, bent the way somebody was in every picture. P: (pictures, 74, 3)"""
+    A, F = flesh()
+    T, (N, J, _) = len(A), P.shape
+    me = bpy.data.meshes.new(name + " limbs")
+    fill(me, A, F, P)
     me.materials.append(stand_in(cam.parent))
     ob = bpy.data.objects.new(name + " limbs (shadow only)", me)
     scene.collection.objects.link(ob)
