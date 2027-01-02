@@ -3,12 +3,14 @@
 The shape hangs under the clip's camera. Every point of it lies on the line from the camera through its own pixel, as far away as
 was measured, so seen from the camera it covers exactly what was filmed."""
 import json
+import math
 import os
 
 import bpy
 import numpy as np
 from mathutils import Quaternion, Vector
 
+from . import camtrack
 from .camtrack import curves
 from .nodes import B
 
@@ -73,8 +75,8 @@ def cloth(name, pic, lit, frames):
     return m
 
 
-def shape(name, depth, mat, aspect, place):
-    """The node tree that bends a flat grid into the person, new for every picture."""
+def shape(name, depth, mat, aspect, place, glass=None):
+    """The node tree that bends a flat grid into the person, new for every picture. glass: how the lens bends the picture, see camtrack.straight."""
     g = bpy.data.node_groups.new(name, "GeometryNodeTree")
     g.is_modifier = True
     g.interface.new_socket("Zoom", in_out="INPUT", socket_type="NodeSocketFloat").default_value = .75
@@ -111,12 +113,18 @@ def shape(name, depth, mat, aspect, place):
     b.put(cut.inputs["Selection"], b.math("LESS_THAN", far, .0009))
     d = b.mul(b.mul(far, 16), gi.outputs["Feet"])
     s = b.sep(b.new("GeometryNodeInputPosition").outputs[0])  # the grid is one by one round its middle
+    x, y = s[0], b.mul(s[1], aspect)
+    if glass is not None:
+        x, y = b.add(x, glass[0]), b.add(y, glass[1])
+        r = b.add(b.mul(x, x), b.mul(y, y))
+        m = b.add(b.mul(r, b.add(b.mul(r, b.add(b.mul(r, glass[4]), glass[3])), glass[2])), 1)
+        x, y = b.mul(x, m), b.mul(y, m)
     # nobody is behind the floor: every point stops just above it, on its own line of sight
     me, floor = b.new("GeometryNodeObjectInfo", transform_space="ORIGINAL"), b.new("GeometryNodeObjectInfo", transform_space="ORIGINAL")
     b.put(me.inputs["Object"], b.new("GeometryNodeSelfObject").outputs[0])
     floor.inputs["Object"].default_value = place
     high = b.sub(b.sep(me.outputs["Location"])[2], b.sep(floor.outputs["Location"])[2])
-    sight = b.xyz(b.math("DIVIDE", s[0], gi.outputs["Zoom"]), b.math("DIVIDE", b.mul(s[1], aspect), gi.outputs["Zoom"]), -1)
+    sight = b.xyz(b.math("DIVIDE", x, gi.outputs["Zoom"]), b.math("DIVIDE", y, gi.outputs["Zoom"]), -1)
     turn = b.new("FunctionNodeRotateVector")
     b.put(turn.inputs["Vector"], sight)
     b.put(turn.inputs["Rotation"], me.outputs["Rotation"])
@@ -132,7 +140,7 @@ def shape(name, depth, mat, aspect, place):
     k = b.math("DIVIDE", d, gi.outputs["Zoom"])
     pos = b.new("GeometryNodeSetPosition")
     b.put(pos.inputs["Geometry"], cut.outputs[0])
-    b.put(pos.inputs["Position"], b.xyz(b.mul(s[0], k), b.mul(b.mul(s[1], aspect), k), b.mul(d, -1)))
+    b.put(pos.inputs["Position"], b.xyz(b.mul(x, k), b.mul(y, k), b.mul(d, -1)))
     sm = b.new("GeometryNodeSetShadeSmooth")
     b.put(sm.inputs["Geometry"] if "Geometry" in sm.inputs else sm.inputs[0], pos.outputs[0])
     # a speck behind the camera is always there: a shape that was empty once is not drawn again by the renderer
@@ -172,7 +180,7 @@ def lift(folder, info, cam):
     p = os.path.join(folder, "pose.npz")
     low = info.get("floor") or 0.
     which = str(os.path.getmtime(p)) if os.path.isfile(p) else ""
-    if not low or cam.get("lifted") == which:
+    if not low or cam.get("exact") or cam.get("lifted") == which:
         return
     from .volume import bags
     for bag in bags(cam.animation_data.action):
@@ -259,7 +267,10 @@ def hit(ob, at, way):
     with open(os.path.join(bpy.path.abspath(ob["liminal_person"]), "clip.json")) as f:
         w, h = json.load(f)["size"]
     zoom = ob.parent.data.lens / 36
-    return (e.matrix_world @ p - at).length, .5 + p.x / -p.z * zoom, .5 - p.y / -p.z * zoom * w / h
+    x, y = p.x / -p.z * zoom, p.y / -p.z * zoom
+    if ob.parent.get("glass"):
+        x, y = camtrack.bent(ob.parent["glass"], x, y)
+    return (e.matrix_world @ p - at).length, .5 + x, .5 - y * w / h
 
 
 def in_front(scene, ob, first, last, room=.03, least=.5):
@@ -400,7 +411,7 @@ def one(folder, info, layer, scene, cam, name, tail):
     for k, lo, hi, tip in (("room_light", 0, 1, "0: as it was filmed, 1: lit only by the room"), ("brightness", -4, 4, "In stops"), ("distance", .3, 3, "Farther away and bigger, or nearer and smaller. In the picture it covers the same spot")):
         ob.id_properties_ui(k).update(min=lo, max=hi, soft_min=lo, soft_max=hi, description=tip)
     md = ob.modifiers.new("Person", "NODES")
-    md.node_group = shape(name + " shape", dep, mat, h / w, cam.parent)
+    md.node_group = shape(name + " shape", dep, mat, h / w, cam.parent, cam.get("glass"))
     ids = {s.name: s.identifier for s in md.node_group.interface.items_tree if s.in_out == "INPUT"}
     new = hasattr(md, "properties")  # Blender 5.2 moved the settings of a modifier
     if not new:
@@ -453,7 +464,7 @@ class Eye:
 
     def __init__(self, cam, w, h):
         from .volume import bags
-        self.c, self.tall = {}, h / w
+        self.c, self.tall, self.glass = {}, h / w, list(cam.get("glass") or (0, 0, 0, 0, 0))
         for idb in (cam, cam.data):
             for bag in bags(idb.animation_data.action):
                 for c in bag.fcurves:
@@ -467,15 +478,27 @@ class Eye:
         pos = Vector([self.c["location", i].evaluate(k) for i in range(3)])
         rot = Quaternion([self.c["rotation_quaternion", i].evaluate(k) for i in range(4)])
         z = self.c["lens", 0].evaluate(k) / 36
-        return pos, rot @ Vector(((x - .5) / z, -(y - .5) * self.tall / z, -1))
+        x, y = camtrack.straight(self.glass, x - .5, (.5 - y) * self.tall)
+        return pos, rot @ Vector((x / z, y / z, -1))
 
+    def rays(self, k, X, Y):
+        """The same for many spots at once."""
+        rot = Quaternion([self.c["rotation_quaternion", i].evaluate(k) for i in range(4)])
+        z = self.c["lens", 0].evaluate(k) / 36
+        x, y = camtrack.straight(self.glass, np.asarray(X, float) - .5, (.5 - np.asarray(Y, float)) * self.tall)
+        return np.stack([x / z, y / z, -np.ones_like(x)], -1) @ np.array([rot @ Vector(e) for e in ((1, 0, 0), (0, 1, 0), (0, 0, 1))])
 
     def sees(self, k, p):
         """Is this spot of the room in the picture?"""
         pos = Vector([self.c["location", i].evaluate(k) for i in range(3)])
         v = Quaternion([self.c["rotation_quaternion", i].evaluate(k) for i in range(4)]).conjugated() @ (p - pos)
         z = self.c["lens", 0].evaluate(k) / 36
-        return v.z < -.05 and abs(v.x / -v.z * z) < .53 and abs(v.y / -v.z * z / self.tall) < .53
+        if v.z > -.05:
+            return False
+        x, y = v.x / -v.z * z, v.y / -v.z * z
+        if any(self.glass) and math.hypot(x, y) < 1.5:  # farther out the lens formula says nothing any more, and it is far outside anyway
+            x, y = camtrack.bent(self.glass, x, y)
+        return abs(x) < .53 and abs(y / self.tall) < .53
 
 
 def stretches(rows):
@@ -526,9 +549,7 @@ def spots(folder, k, eye):
     y, x = np.nonzero(D > .01)
     if len(y) < 60:
         return None
-    _, a = eye.ray(k, 0, 0)
-    b, c = eye.ray(k, 1, 0)[1] - a, eye.ray(k, 0, 1)[1] - a
-    return (np.array(a) + np.outer((x + .5) / D.shape[1], b) + np.outer((y + .5) / D.shape[0], c)) * D[y, x][:, None]
+    return eye.rays(k, (x + .5) / D.shape[1], (y + .5) / D.shape[0]) * D[y, x][:, None]
 
 
 def even(t, at, f, w, wide=9.):
@@ -551,10 +572,10 @@ def ruler(folder, layers, eye, frames):
         gx, gy = np.meshgrid((np.arange(wd) + .5) / wd, (np.arange(h) + .5) / h)
         seen = []
         for k, d in zip(ks.tolist(), D):
-            pos, a = eye.ray(k, 0, 0)
+            pos = eye.ray(k, 0, 0)[0]
             if pos.z < .4:
                 continue
-            down = -(a.z + gx * (eye.ray(k, 1, 0)[1].z - a.z) + gy * (eye.ray(k, 0, 1)[1].z - a.z))
+            down = -eye.rays(k, gx, gy)[..., 2]
             ok = (down > .12) & (d > .05)
             if ok.sum() < .05 * d.size:
                 continue
@@ -602,9 +623,7 @@ def leaning(folder, eye, true, frames, start=1):
     gx, gy = np.meshgrid((np.arange(w) + .5) / w, (np.arange(h) + .5) / h)
     P, W, E, F = [], [], [], []
     for k, d in zip(ks.tolist(), D):
-        pos, a = eye.ray(k, 0, 0)
-        a = np.array(a)
-        v = a + gx[..., None] * (np.array(eye.ray(k, 1, 0)[1]) - a) + gy[..., None] * (np.array(eye.ray(k, 0, 1)[1]) - a)
+        pos, v = eye.ray(k, 0, 0)[0], eye.rays(k, gx, gy)
         d = d * true[k - 1]
         X = np.array(pos) + v * d[..., None]
         jump = np.abs(np.gradient(d)[0]) + np.abs(np.gradient(d)[1])

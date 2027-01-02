@@ -39,7 +39,7 @@ both=W+np.c_[.35*np.sin(t*2*math.pi),0*t,0*t];g=camtrack.jumps(T(leap(both,610,(
 # with the camera, somebody and their shadow body
 def clip(steady,start=1):
     global b,cam,body
-    f.shots.clear();f.shots.add();f.now=f.shot=0;f.steady=steady;tr=T(J);f.place,f.camera=camtrack.make_camera(tr,s,'Clip');f.start,f.length,f.uid,f.clip=1,s.frame_end,1,'x.zip'
+    f.shots.clear();f.shots.add();f.now=f.shot=0;f.steady=steady;tr=T(J);f.place,f.camera=camtrack.make_camera(tr,s,'Clip');s.frame_end=camtrack.many(tr,s);f.start,f.length,f.uid,f.clip=1,s.frame_end,1,'x.zip'
     b,cam=f.place,f.camera;body=bpy.data.objects.new('Body',bpy.data.meshes.new('Body'));s.collection.objects.link(body);body.parent=b;body['liminal_body']='1';body.location=(.2,1,0)
     film.leaps(f,tr)
     if steady:film.mend(f,True,tr)

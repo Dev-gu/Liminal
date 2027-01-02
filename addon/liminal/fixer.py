@@ -231,7 +231,7 @@ def moved(scene, *_):
     for _, a in windows():
         u, im = a.spaces.active.image_user, a.spaces.active.image
         u.frame_start, u.frame_duration, u.use_auto_refresh = f.start, max(1, int(im.get("pictures", f.length))), True
-        u.frame_offset = int(np.floor((scene.frame_current - f.start) * (im.get("rate", 60) / (scene.render.fps / scene.render.fps_base) - 1) + .5))
+        u.frame_offset = int(np.floor((scene.frame_current - f.start) * (im.get("rate", 60) / (f.get("pace") or scene.render.fps / scene.render.fps_base) - 1) + .5))
         a.tag_redraw()
 
 

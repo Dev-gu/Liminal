@@ -11,7 +11,7 @@ def track(turn):return types.SimpleNamespace(length=6,floor=0,at=lambda t:(Vecto
 def clip(n,turn):
     if f.place:film.stow(f)
     f.shots.add();f.now=len(f.shots)-1;f.shot=f.now
-    f.place,f.camera=camtrack.make_camera(track(turn),s,'Clip %d'%n);f.start,f.length,f.uid,f.clip=1,s.frame_end,n,'clip%d.zip'%n
+    tr=track(turn);f.place,f.camera=camtrack.make_camera(tr,s,'Clip %d'%n);s.frame_end=camtrack.many(tr,s);f.start,f.length,f.uid,f.clip=1,s.frame_end,n,'clip%d.zip'%n
     if 'settled' in f:del f['settled']
     # somebody in the shot: a picture on the camera, a body for the shadow on the handle
     for name,mark,up in(('Picture %d'%n,'liminal_person',f.camera),('Body %d'%n,'liminal_body',f.place)):

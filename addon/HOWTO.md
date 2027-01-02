@@ -51,6 +51,7 @@ The buttons are under **Clip**, in *Import settings and single steps*; rendering
 | Button | What it does |
 | --- | --- |
 | Import CamTrack clip | Brings in the camera with its lens and frame rate |
+| Use the tracked camera | For a shot you tracked with Blender or any other tracker. It takes over the scene's camera, with the clip behind it, the picture it starts at and the bend of its lens. Your frame range, frame rate, size and motion blur stay. Set *Floor height* first, if your floor is not at 0 |
 | Another spot | Looks for another place in the rooms where the walk fits |
 | Cut me out | Cuts out everybody in the clip, also when only a hand is in the picture |
 | Click a wrong piece away | Takes out a thing that was taken for a person. See below |

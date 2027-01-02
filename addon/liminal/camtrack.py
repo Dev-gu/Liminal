@@ -58,7 +58,25 @@ def xyz(e):
     return [float(e[0].get(a)) for a in "XYZ"]
 
 
-class Track:
+class Way:
+    """How a camera moved: place, turn and zoom for every picture of a video."""
+    glass = None  # how the lens is shifted and bends the picture, see straight
+
+    def __init__(self, fps, pos, rot, zoom, frames, w, floor=0.):
+        self.fps, self.pos, self.rot, self.zoom, self.frames, self.w, self.floor, self.length = fps, pos, rot, zoom, frames, w, floor, frames / fps
+
+    def at(self, t):
+        """Where the camera is t seconds in: place, turn, and how far it is zoomed (in picture widths)."""
+        n = len(self.pos)
+        x = min(max(t * self.fps, 0), n - 1)
+        i = min(int(x), max(0, n - 2))
+        f = x - i
+        j = min(i + 1, n - 1)
+        z = lambda k: self.zoom[min(k, len(self.zoom) - 1)]
+        return self.pos[i].lerp(self.pos[j], f), self.rot[min(i, len(self.rot) - 1)].slerp(self.rot[min(j, len(self.rot) - 1)], f), (z(i) * (1 - f) + z(j) * f) / self.w
+
+
+class Track(Way):
     def __init__(self, path):
         r = ET.parse(path).getroot()
         a = r.find(".//AudioVideoSettings")
@@ -83,15 +101,100 @@ class Track:
         self.floor = float(np.median([a.z for a in self.anchors])) if self.anchors else 0.
         self.length = self.frames / self.fps
 
-    def at(self, t):
-        """Where the camera is t seconds in: place, turn, and how far it is zoomed (in picture widths)."""
-        n = len(self.pos)
-        x = min(max(t * self.fps, 0), n - 1)
-        i = min(int(x), max(0, n - 2))
-        f = x - i
-        j = min(i + 1, n - 1)
-        z = lambda k: self.zoom[min(k, len(self.zoom) - 1)]
-        return self.pos[i].lerp(self.pos[j], f), self.rot[min(i, len(self.rot) - 1)].slerp(self.rot[min(j, len(self.rot) - 1)], f), (z(i) * (1 - f) + z(j) * f) / self.w
+
+def copied(scene, cam, frames, floor, start, clip=None):
+    """The way of a camera that is in the scene already, one picture of the scene for each of the video, which begins at picture start. Also where the handle of the shot has to be, so that the copy runs exactly over the first.
+    clip: what it was tracked with, which knows how the lens bends the picture."""
+    r, now, P, R, Z = scene.render, scene.frame_current, [], [], []
+    w, h = r.resolution_x * r.pixel_aspect_x, r.resolution_y * r.pixel_aspect_y
+    if cam.data.type != "PERSP":
+        raise ValueError("The camera of the scene has to be a perspective one")
+    try:
+        for k in range(frames):
+            scene.frame_set(start + k)
+            e = cam.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            p, q, _ = e.matrix_world.decompose()
+            if R and R[-1].dot(q) < 0:
+                q.negate()
+            d = e.data
+            upright = d.sensor_fit == "VERTICAL"
+            side = h if upright or d.sensor_fit == "AUTO" and h > w else w  # the side the sensor is fitted to
+            P.append(p)
+            R.append(q)
+            Z.append(d.lens / (d.sensor_height if upright else d.sensor_width) * side)
+            if k == 0:
+                shift = [d.shift_x * side / w, d.shift_y * side / w]
+    finally:
+        scene.frame_set(now)
+    t = Way(r.fps / r.fps_base, P, R, Z, frames, w, floor)
+    t.glass = shift + (bend(clip) if clip else [0., 0., 0.])
+    return t, Matrix.Translation((P[0].x, P[0].y, floor))
+
+
+# ---- footage that was tracked with something else: which clip it is, and how its lens bends the picture ----
+def behind(scene, cam):
+    """The clip that belongs to a camera, whichever tool tracked it: behind the camera, in its solver, or the scene's own."""
+    clips = [(scene.active_clip if b.use_camera_clip else b.clip) for b in cam.data.background_images if b.source == "MOVIE_CLIP"]
+    files = [same(bpy.path.abspath(b.image.filepath)) for b in cam.data.background_images if b.source == "IMAGE" and b.image]
+    clips += [c for c in bpy.data.movieclips if same(bpy.path.abspath(c.filepath)) in files]
+    clips += [scene.active_clip if c.use_active_clip else c.clip for c in cam.constraints if c.type == "CAMERA_SOLVER"]
+    clips += [scene.active_clip] + (list(bpy.data.movieclips) if len(bpy.data.movieclips) == 1 else [])
+    return next((c for c in clips if c), None)
+
+
+def same(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def first(clip):
+    """The picture of the timeline that shows the first one of the file."""
+    return clip.frame_start - clip.frame_offset
+
+
+def bend(clip):
+    """What the lens does to straight lines, as a, b, c: a spot r picture widths from the middle belongs 1 + a r^2 + b r^4 + c r^6 times as far out. Blender has four ways to write a lens down, this one works for all."""
+    c, (w, h) = clip.tracking.camera, clip.size
+    if not w or not h:
+        return [0., 0., 0.]
+    f, most, kind = c.focal_length_pixels / w, .55 * math.hypot(1, h / w), c.distortion_model
+    if kind == "NUKE":  # from the filmed picture to the straight one
+        k = c.nuke_k1, c.nuke_k2
+        seen = np.linspace(0, most, 400)[1:]
+        r = (seen / (.5 * max(w, h) / w)) ** 2
+        true = seen / np.maximum(1 + k[0] * r + k[1] * r * r, .05)
+    else:  # from the straight one to the filmed one
+        true = np.linspace(0, 3 * most, 3000)[1:]
+        r = (true / f) ** 2
+        if kind == "DIVISION":
+            k = c.division_k1, c.division_k2
+            seen = true / np.maximum(1 + r * (k[0] + r * k[1]), .05)
+        else:
+            k = (c.brown_k1, c.brown_k2, c.brown_k3, c.brown_k4) if kind == "BROWN" else (c.k1, c.k2, c.k3, 0)
+            seen = true * (1 + r * (k[0] + r * (k[1] + r * (k[2] + r * k[3]))))
+        end = np.argmax(np.diff(seen) <= 0) if (np.diff(seen) <= 0).any() else len(seen)  # beyond it the formula folds the picture back
+        end = min(int(end), int(np.searchsorted(np.maximum.accumulate(seen), most)) + 1)
+        true, seen = true[:end], seen[:end]
+    if len(seen) < 8 or not any(k):
+        return [0., 0., 0.]
+    return [float(v) for v in np.linalg.lstsq(np.stack([seen ** 3, seen ** 5, seen ** 7], 1), true - seen, rcond=None)[0]]
+
+
+def straight(lens, x, y):
+    """From a spot in the filmed picture (picture widths from its middle, up is up) to where it would be without the bend, measured from where the lens points. lens: shift to the side and up, a, b, c."""
+    x, y = x + lens[0], y + lens[1]
+    r = x * x + y * y
+    m = 1 + r * (lens[2] + r * (lens[3] + r * lens[4]))
+    return x * m, y * m
+
+
+def bent(lens, x, y):
+    """The way back."""
+    u, v = x, y
+    for _ in range(25):
+        r = u * u + v * v
+        m = 1 + r * (lens[2] + r * (lens[3] + r * lens[4]))
+        u, v = x / m, y / m
+    return u - lens[0], v - lens[1]
 
 
 # ---- jumps: the phone loses its place and finds it again, and what it wrote down leaps from one picture to the next. Nobody moves like that ----
@@ -174,11 +277,15 @@ def push(ob, V, start):
         c.update()
 
 
+def many(track, scene):
+    """How many pictures of the scene a recording lasts."""
+    return max(2, int(track.length * scene.render.fps / scene.render.fps_base + 1e-3))
+
+
 def make_camera(track, scene, name="Clip"):
     """A camera that moves the way the phone did, under an empty that can be put anywhere."""
     fps = scene.render.fps / scene.render.fps_base
-    n = max(2, int(track.length * fps))
-    scene.frame_start, scene.frame_end = 1, n
+    n = many(track, scene)
     base = bpy.data.objects.new(name + " place", None)
     base.empty_display_type, base.empty_display_size = "ARROWS", .6
     cam = bpy.data.cameras.new(name + " camera")
@@ -199,6 +306,10 @@ def make_camera(track, scene, name="Clip"):
     curves(ob, "location", np.array(P))
     curves(ob, "rotation_quaternion", np.array(R))
     curves(cam, "lens", np.array(Z))
+    glass = getattr(track, "glass", None)
+    if glass and any(abs(v) > 1e-6 for v in glass):
+        cam.shift_x, cam.shift_y = glass[:2]
+        ob["glass"] = glass
     scene.camera = ob
     return base, ob
 

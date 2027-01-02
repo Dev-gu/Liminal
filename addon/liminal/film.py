@@ -89,6 +89,9 @@ class Film(PropertyGroup):
     length: IntProperty()
     uid: IntProperty()
     shutter: FloatProperty()
+    origin: IntProperty(default=1)  # the picture of the timeline the first clip begins at
+    mine: BoolProperty()  # the scene was there first: its length, speed, size and blur are left alone
+    ground: FloatProperty(name="Floor height", default=0, unit="LENGTH", description="For a camera you tracked yourself: how high the floor of what you filmed lies in your scene. The rooms stand there")
     follow: BoolProperty(name="Play onto a stand-in", default=False, update=lambda s, c: followed(s.id_data), description="Nobody is cut out of the film any more. Whoever is seen in it is followed, and a stand-in does in the rooms what they did: every step, every hand")
     follow_as: EnumProperty(name="Stand-in", items=[("ME", "Whoever films", "The one that holds the camera and is seen in mirrors. For films of yourself"), ("THEM", "Walking figure", "")], default="ME", update=lambda s, c: followed(s.id_data))
     only: BoolProperty(name="Camera only, no people", default=False, update=lambda s, c: shown(s.id_data), description="Takes only the camera movement from the clip. Nobody is cut out or shown. The sound of the clip stays")
@@ -320,7 +323,7 @@ def match(scene, video):
 
 
 OWN = ("clip", "folder", "video", "camera", "place", "person", "spot", "start", "length", "uid", "shutter", "people")
-EXTRA = ("zoom", "settled")
+EXTRA = ("zoom", "settled", "pace")
 
 
 def reel(f):
@@ -387,13 +390,17 @@ def stage(scene):
     """Lays all clips one behind the other on the timeline, each a hard cut: the camera changes, and whoever belongs to another clip is out of the way."""
     f = scene.liminal_film
     stow(f)
-    row, at = [q for q in reel(f) if q.camera], 1
+    row, at = [q for q in reel(f) if q.camera], f.origin
     if not row:
+        clipview.leave(scene)
         return
     for q in row:
         shift(q, at)
         at += q.length
-    scene.frame_start, scene.frame_end = 1, at - 1
+    if not f.mine:
+        scene.frame_start, scene.frame_end = f.origin, at - 1
+    elif len(row) > 1:  # whatever is added has to be seen, too
+        scene.frame_end = max(scene.frame_end, at - 1)
     for m in [m for m in scene.timeline_markers if m.name.startswith("Liminal clip")]:
         scene.timeline_markers.remove(m)
     from .volume import bags
@@ -416,6 +423,7 @@ def stage(scene):
         scene.render.motion_blur_shutter = blur[0]
     through(scene, True)
     stow(f)
+    clipview.leave(scene)
     if f.show_clip:
         clipview.lay(scene)
 
@@ -476,38 +484,68 @@ def shown(scene):
             b.hide_render = b.hide_viewport = b["liminal_body"].hide_render
 
 
-def bring(scene, path, stack=False):
-    """stack: goes on after the clips that are there. Otherwise a new film begins with this one."""
+def bring(scene, path, stack=False, tracked=False):
+    """tracked: the camera of the scene filmed it, whatever tracked it. stack: goes on after the clips that are there. Otherwise a new film begins with this one."""
     f = scene.liminal_film
     stow(f)
     path = bpy.path.abspath(path)
     name = os.path.splitext(os.path.basename(path.rstrip("\\/")))[0]
     folder = os.path.join(os.path.dirname(path.rstrip("\\/")), name + " Backrooms")
-    track, video = camtrack.find(path, os.path.join(folder, "clip"))
-    t = camtrack.Track(track)
-    if stack and len(f.shots):
-        end = max(q.start + q.length for q in reel(f))
+    here, first = None, 1
+    if tracked:
+        video, clip = path, camtrack.behind(scene, scene.camera)
+        if clip and camtrack.same(bpy.path.abspath(clip.filepath)) != camtrack.same(video):
+            clip = None
+        rate, many, _ = about(video)
+        first = camtrack.first(clip) if clip else scene.frame_start
+        t, here = camtrack.copied(scene, scene.camera, many, f.ground, first, clip)
     else:
+        track, video = camtrack.find(path, os.path.join(folder, "clip"))
+        t = camtrack.Track(track)
+    if not (stack and len(f.shots)):
         for q in reel(f):
             drop(q)
         f.shots.clear()
-        end = 1
+        f.origin, f.mine = first, tracked
     f.shots.add().uid = max((q.uid for q in f.shots), default=0) + 1
     f.now = f.shot = len(f.shots) - 1
     copy(f.shots[f.now], f)
     f.clip, f.folder, f.video, f.start = path, folder, video, 1
-    if len(f.shots) == 1:
+    if len(f.shots) == 1 and not tracked:
         match(scene, video)
-    f.shutter = blur(scene, video)
+    f.shutter = 0 if f.mine else blur(scene, video)
+    if tracked:  # one picture of the clip for each of the scene, whatever speed the scene says
+        f["pace"] = rate
     f.place, f.camera = camtrack.make_camera(t, scene, "Clip" if len(f.shots) == 1 else "Clip %d" % len(f.shots))
-    f.length = scene.frame_end
+    f.length = camtrack.many(t, scene)
     f["zoom"] = t.at(0)[2]
-    leaps(f, t)
-    if f.steady:
-        mend(f, True, t)
+    if tracked:
+        f.camera["exact"], f.camera["jumps"] = True, []
+        f.place.matrix_world = here
+        bpy.context.view_layer.update()
+        camtrack.note_rest(f.place)
+    else:
+        leaps(f, t)
+        if f.steady:
+            mend(f, True, t)
     stage(scene)
     f.people = f.cut_new
     return t
+
+
+def about(video):
+    """Pictures a second, how many there are, and their size."""
+    c = bpy.data.movieclips.load(video)
+    out = c.fps, c.frame_duration, tuple(c.size)
+    bpy.data.movieclips.remove(c)
+    if not out[2][0] or not out[2][1] or not out[0]:
+        raise RuntimeError("Blender cannot read this video")
+    return out
+
+
+def foreign(scene):
+    """Is the scene's camera one that somebody else made?"""
+    return scene.camera is not None and scene.camera.type == "CAMERA" and scene.camera not in [q.camera for q in reel(scene.liminal_film)]
 
 
 def leaps(f, t=None):
@@ -606,9 +644,12 @@ def drop(f):
     for o in list(f.place.children) if f.place else ():
         if o != f.camera and o not in own:
             leave(o)
+    lens = f.camera.data if f.camera else None
     for o in (*own, f.camera, f.place):
         if o:
             bpy.data.objects.remove(o)
+    if lens and not lens.users:  # it would hold on to the clip
+        bpy.data.cameras.remove(lens)
 
 
 def join_group(f, scene, obs):
@@ -929,7 +970,7 @@ def same_blur(scene, f, folder):
         own, open_ = i["source"], i["shutter"]
     except (OSError, KeyError, ValueError):
         return
-    if open_:
+    if open_ and not scene.liminal_film.mine:
         r = scene.render
         n = own / (r.fps / r.fps_base)
         f.shutter = min(1, (2 * int(n * .45) + open_) / n)  # and all pictures of a faster clip that fall into one of the video
@@ -972,7 +1013,7 @@ def cut(scene, after=None):
         double.late(s)
         if after:
             after()
-    fps = scene.render.fps / scene.render.fps_base
+    fps = f.get("pace") or scene.render.fps / scene.render.fps_base
     os.makedirs(out, exist_ok=True)
     person.way(f.camera, f.start, max(1, f.length), os.path.join(out, "camera.json"))
     begin("cutout", [os.path.join(HERE, "ai", "cutout.py"), ai_folder(), f.video, out, str(fps), f.sharp, "%.5f" % f.get("zoom", .75), "%.3f" % f.even, "%.3f" % f.crisp], out, done, (os.path.join(HERE, "ai", "cutout.py"), os.path.join(HERE, "ai", "pose.py"), f.video), older=bool(after))
@@ -1501,6 +1542,44 @@ class LIMINAL_OT_clip(Pick, Operator):
             goes_on(context)
         look(context)
         self.report({"INFO"}, "%d pictures of camera movement" % n)
+
+
+class LIMINAL_OT_tracked(Pick, Operator):
+    """You tracked a shot already, with Blender or any other tracker: takes over the scene's camera and the clip behind it. Frame range, frame rate, size and motion blur of your scene stay as they are. If the clip is not in the scene you are asked for it"""
+    bl_idname, bl_label = "liminal.tracked", "Use the tracked camera"
+    filepath: StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})
+    directory: StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE"})
+    files: CollectionProperty(type=OperatorFileListElement, options={"SKIP_SAVE"})
+    filter_glob: StringProperty(default="*.mp4;*.mov;*.m4v", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return idle(cls) and foreign(context.scene)
+
+    def invoke(self, context, event):
+        return self.execute(context) if camtrack.behind(context.scene, context.scene.camera) else super().invoke(context, event)
+
+    def go(self, context):
+        s, v, path = context.scene, active_volume(context), self.filepath
+        if not path:
+            c = camtrack.behind(s, s.camera)
+            path = bpy.path.abspath(c.filepath) if c else ""
+            if c and c.source != "MOVIE":
+                raise ValueError("The clip behind the camera is a row of pictures. Make a video of it first, with the same number of pictures")
+        if not os.path.isfile(path):
+            raise ValueError("The video behind the camera is not there any more: " + path if path else "Pick the video this camera belongs to")
+        bring(s, path, tracked=True)
+        if v and volume.root_of(v):
+            settle(context)
+        look(context)
+        f, r, (w, h) = s.liminal_film, s.render, about(path)[2]
+        a, b = f.start, f.start + f.length - 1
+        if abs(w / h / (r.resolution_x * r.pixel_aspect_x / (r.resolution_y * r.pixel_aspect_y)) - 1) > .01:
+            self.report({"WARNING"}, "Your scene has another shape than the clip: %d x %d, the clip %d x %d" % (r.resolution_x, r.resolution_y, w, h))
+        elif s.frame_start > a or s.frame_end < b:
+            self.report({"INFO"}, "The clip runs from picture %d to %d, your scene from %d to %d. Your settings were left alone" % (a, b, s.frame_start, s.frame_end))
+        else:
+            self.report({"INFO"}, "%d pictures, from picture %d on. Your scene settings were left alone" % (f.length, a))
 
 
 class LIMINAL_OT_next(Pick, Operator):
@@ -2039,6 +2118,8 @@ class LIMINAL_PT_film(Side, Panel):
         r.operator("liminal.all", icon="FILE_MOVIE")
         if not JOB and not f.clip:
             c.label(text="Or drag the CamTrack AR zip in here", icon="IMPORT")
+        if foreign(context.scene) and camtrack.behind(context.scene, context.scene.camera):
+            c.operator("liminal.tracked", icon="CON_CAMERASOLVER")
         if f.camera:
             c.operator("liminal.look", icon="VIEW_CAMERA")
             clipview.draw(c, f)
@@ -2073,6 +2154,9 @@ class LIMINAL_PT_steps(Side, Panel):
         c, f = self.head(), context.scene.liminal_film
         for k, t in (("along", "From your walk"), ("tall", "Video size"), ("rate", "Frame rate"), ("steady", "Remove jumps")):
             c.prop(f, k, text=t)
+        if foreign(context.scene):
+            c.prop(f, "ground")
+            c.operator("liminal.tracked", icon="CON_CAMERASOLVER")
         c.separator()
         c.operator("liminal.clip", icon="CAMERA_DATA")
         c.operator("liminal.spot", icon="FILE_REFRESH")
@@ -2313,7 +2397,7 @@ class LIMINAL_PT_sound(Side, Panel):
         c.operator("liminal.sound", icon="SPEAKER")
 
 
-CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_in_front, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_pin, LIMINAL_OT_steady, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_steps, LIMINAL_PT_cut, LIMINAL_PT_people, LIMINAL_PT_edge, LIMINAL_PT_place, LIMINAL_PT_group, LIMINAL_PT_render, LIMINAL_PT_exr, LIMINAL_PT_exposure, LIMINAL_PT_sound)
+CLASSES = (Shot, Film, LIMINAL_OT_ai, LIMINAL_OT_clip, LIMINAL_OT_tracked, LIMINAL_OT_next, LIMINAL_OT_row, LIMINAL_OT_show_clip, LIMINAL_OT_in_front, LIMINAL_OT_all, LIMINAL_OT_drop, LIMINAL_FH_clip, LIMINAL_OT_spot, LIMINAL_OT_move, LIMINAL_OT_pin, LIMINAL_OT_steady, LIMINAL_OT_group, LIMINAL_OT_hide_person, LIMINAL_OT_take, LIMINAL_OT_calm, LIMINAL_OT_put_back, LIMINAL_OT_cut, LIMINAL_OT_sound, LIMINAL_OT_expose, LIMINAL_OT_halt, LIMINAL_OT_look, LIMINAL_OT_render, LIMINAL_PT_film, LIMINAL_PT_steps, LIMINAL_PT_cut, LIMINAL_PT_people, LIMINAL_PT_edge, LIMINAL_PT_place, LIMINAL_PT_group, LIMINAL_PT_render, LIMINAL_PT_exr, LIMINAL_PT_exposure, LIMINAL_PT_sound)
 
 
 def register():
