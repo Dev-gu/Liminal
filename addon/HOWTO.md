@@ -64,6 +64,7 @@ The buttons are under **Clip**, in *Import settings and single steps*; rendering
 Settings worth knowing:
 
 - **Camera only, no people** takes just the camera movement. Nobody is cut out. The sound of your clip stays in the video. Set *Sound of the clip* to 0 if you do not want it.
+- **With or without people, for each clip.** In a film with several clips, the little person beside each clip in the list switches its cutout on or off. Off, only the camera of that clip is used, and a cutout that is there already is hidden, not deleted. *Cut out new clips, too* decides whether clips you add are searched for people at all.
 - **Pictures a second** set to 30 halves the render time of a clip filmed with 60.
 - **Render quality** is the number of rays for each pixel. 64 is clean: next to 128 there is no difference to see, and it takes little more than half the time. Try 32 for a test.
 - **Cutout detail**, **Sharpen** and **Even out light** need another press on *Cut me out*.

@@ -65,7 +65,7 @@ class Vfx(PropertyGroup):
 def chosen(scene):
     f, p = scene.liminal_film, scene.liminal_vfx
     out = [k for k, _, _ in STAGES[:-1] if getattr(p, k)]
-    someone = not f.only and any(film.cast(q) for q in film.reel(f))
+    someone = not f.only and any(q.people and film.cast(q) for q in film.reel(f))
     if p.way != "STOPS":
         out = [k for k in out if k not in STOPPED and (someone or k != "lit")]  # without people the lit rooms are the final picture already
     if not someone:
@@ -121,7 +121,7 @@ def points(scene):
 def shown(q, k):
     """How much of picture k of the film is taken up by people that were cut out, roughly: 0 for nobody, 1 for a lot. Told by the size of the files, which are nearly empty when nobody is there."""
     much, n = 0., k - q.start + 1
-    for o in film.cast(q):
+    for o in film.cast(q) if q.people else ():
         if not o.get("liminal_person") or o.get("left_out") or o.get("empty"):
             continue
         l = person.layer_of(o)
@@ -268,7 +268,7 @@ def plan(scene):
             here = [o for o in film.cast(q) if o.get("liminal_person")]
             for n, l in enumerate(info.get("layers") or [{"people": info["people"]}]):
                 name = "person" + (" %d" % (n + 1) if n else "")
-                if l["people"] and not f.only and (n >= len(here) or not here[n].get("left_out")):
+                if l["people"] and q.people and not f.only and (n >= len(here) or not here[n].get("left_out")):
                     who.append([name, {str(row[0]): row[1] for row in l["people"]}])
         except (OSError, ValueError, KeyError):
             pass

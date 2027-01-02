@@ -44,6 +44,11 @@ for k in (n1,n1+1,n1+n2//2):
 ok('pictures round the cut',True)
 s.frame_set(1);t=film.bake(s);ok('sound over both',True,t);V.update();ok('knows its place',not film.moved(f))
 f.only=True;ok('camera only: nobody there',all(o.hide_render and o.hide_viewport for q in f.shots for o in film.cast(q)) and film.moved(f));f.only=False;ok('and back',not any(o.hide_render for q in f.shots for o in film.cast(q)))
+# each clip on its own: with or without people
+hid=lambda q:[o.hide_render and o.hide_viewport for o in film.cast(q)];one_,two_=f.shots[0],f.shots[1]
+film.pick(f,1);f.people=False;ok('one clip without people, the other keeps them',all(hid(f)) and hid(one_) and not any(hid(one_)))
+film.pick(f,0);ok('the same after choosing another clip',f.people and not two_.people and all(hid(two_)) and not any(hid(f)))
+two_.people=True;ok('switched in the list, they are back',not any(hid(two_)));film.pick(f,1);ok('and stay',f.people and not any(hid(f)+hid(f.shots[0])))
 bpy.ops.liminal.row(how='UP');ok('other order',f.shots[0].camera==b.camera or f.shots[0].start==1 and f.shots[0].length==n2 and f.shots[1].start==n2+1,[(q.name,q.start,q.length) for q in f.shots]);w=who(n2+1);ok('people follow the order',all(x[0]==1 for x in w),len(w))
 # a new cutout puts only the pictures aside that it changed, and only once
 import json,shutil
@@ -55,5 +60,8 @@ open(os.path.join(pics,'0012.png'),'w').close();ok('and only once',film.outdated
 q.start,q.length=keep;film.out_folder=was;shutil.rmtree(W)
 bpy.ops.liminal.row(how='REMOVE');ok('take one out',len(f.shots)==1 and s.frame_end==n1 and f.camera==s.camera and not [m for m in s.timeline_markers],s.frame_end);w=who(5);ok('the other plays from the start',f.start==1)
 bpy.ops.liminal.next(filepath=one);bpy.ops.liminal.next(filepath=two);ok('three in a row',len(f.shots)==3 and [q.start for q in f.shots]==[1,n1+1,2*n1+1] and s.frame_end==2*n1+n2)
+asked=[];cut_,film.cut=film.cut,lambda s,after=None:asked.append(s.liminal_film.now) or (after and after())
+f.cut_new=False;bpy.ops.liminal.next(filepath=two);ok('a new clip is not searched when that is switched off',len(f.shots)==4 and not asked and not f.people and f.person is None and [q.people for q in film.reel(f)]==[True]*3+[False],asked)
+bpy.ops.liminal.cut();ok('pressing Cut me out asks for it again',asked==[3] and f.people);f.cut_new=True;asked.clear();bpy.ops.liminal.next(filepath=two);ok('and is when it is on',asked==[4] and f.people,asked);film.cut=cut_
 bpy.ops.wm.save_as_mainfile(filepath=D+'/stack.blend',copy=True)
 liminal.unregister();print('TEST done,',bad,'bad')

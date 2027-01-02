@@ -486,7 +486,7 @@ def refresh(scene, force=False):
 def filmed(scene):
     """Everybody who was found in the clips: (clip, their cutout)."""
     from . import film
-    return [(q, o) for q in film.reel(scene.liminal_film) if q.place for o in person.everyone(q.place)[0] if not o.get("empty")]
+    return [(q, o) for q in film.reel(scene.liminal_film) if q.place and q.people for o in person.everyone(q.place)[0] if not o.get("empty")]
 
 
 def limbs(scene):

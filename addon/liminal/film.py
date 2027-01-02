@@ -76,9 +76,12 @@ class Shot(PropertyGroup):
     length: IntProperty()
     uid: IntProperty()
     shutter: FloatProperty()
+    people: BoolProperty(name="Cut people out", default=True, update=lambda s, c: peopled(s.id_data), description="Whoever is in this clip is cut out and put into the rooms. Switched off, only the camera movement of this clip is used. A cutout that is there already is hidden, not deleted")
 
 
 class Film(PropertyGroup):
+    people: BoolProperty(name="Cut people out", default=True, update=lambda s, c: peopled(s.id_data), description="Whoever is in this clip is cut out and put into the rooms. Switched off, only the camera movement of this clip is used. A cutout that is there already is hidden, not deleted")
+    cut_new: BoolProperty(name="Cut people out of new clips", default=True, description="For clips you add from now on. Switch it off for clips nobody is seen in: they are not searched for people, which saves the time. Each clip has its own switch in the list")
     shots: CollectionProperty(type=Shot)
     shot: IntProperty(update=lambda s, c: picked(s, c))
     now: IntProperty()
@@ -316,7 +319,7 @@ def match(scene, video):
     r.use_motion_blur = True
 
 
-OWN = ("clip", "folder", "video", "camera", "place", "person", "spot", "start", "length", "uid", "shutter")
+OWN = ("clip", "folder", "video", "camera", "place", "person", "spot", "start", "length", "uid", "shutter", "people")
 EXTRA = ("zoom", "settled")
 
 
@@ -339,8 +342,12 @@ def stow(f, scene=None):
 
 
 def copy(a, b):
-    for k in OWN:
-        setattr(b, k, getattr(a, k))
+    COPYING.append(1)  # half of one clip and half of another: nobody is to be shown or hidden by that
+    try:
+        for k in OWN:
+            setattr(b, k, getattr(a, k))
+    finally:
+        COPYING.pop()
     for k in EXTRA:
         if k in a:
             b[k] = a[k] if isinstance(a[k], (int, float)) else list(a[k])
@@ -372,6 +379,7 @@ def cut_at(scene, k):
     return next((q for q in reversed(row) if q.camera and q.start <= k), row[0] if row else None)
 
 
+COPYING = []
 AWAY = -300.
 
 
@@ -446,6 +454,11 @@ def shift(q, start):
         q.start = start
 
 
+def peopled(scene):
+    if not COPYING:
+        followed(scene)
+
+
 def followed(scene):
     from . import double
     shown(scene)
@@ -458,7 +471,7 @@ def shown(scene):
     for q in reel(f):
         who, rest = person.everyone(q.place)
         for o in who:
-            o.hide_render = o.hide_viewport = f.only or f.follow or bool(o.get("left_out"))
+            o.hide_render = o.hide_viewport = f.only or f.follow or not q.people or bool(o.get("left_out"))
         for b in rest:
             b.hide_render = b.hide_viewport = b["liminal_body"].hide_render
 
@@ -493,6 +506,7 @@ def bring(scene, path, stack=False):
     if f.steady:
         mend(f, True, t)
     stage(scene)
+    f.people = f.cut_new
     return t
 
 
@@ -1370,7 +1384,7 @@ def open_render(context, still=False, again=False):
 def everything(context, paths):
     """One button: rooms if there are none, the clip in them, the person cut out, sound, and the finished video. Several clips become one film, one after the other."""
     s = context.scene
-    if not s.liminal_film.only and not ai_ready():
+    if not s.liminal_film.only and s.liminal_film.cut_new and not ai_ready():
         raise RuntimeError("The AI files are not there yet. Press Get AI files first, or switch on Camera only.")
     v = active_volume(context)
     begun = v is None and s.render.engine != "CYCLES"
@@ -1427,8 +1441,10 @@ def everything(context, paths):
         if i == len(s.liminal_film.shots):
             return rest()
         pick(s.liminal_film, i)
+        if not s.liminal_film.people:
+            return each(i + 1)
         cut(s, lambda: each(i + 1))
-    if s.liminal_film.only:
+    if s.liminal_film.only or not any(q.people for q in reel(s.liminal_film)):
         if bpy.app.background:
             return rest()
         bpy.app.timers.register(lambda: rest() and None, first_interval=.5)
@@ -1515,13 +1531,15 @@ class LIMINAL_OT_next(Pick, Operator):
         if said:
             JOB_LAST["text"] = said
         self.report({"INFO"}, said or "It goes on where the last clip ended")
-        if had and not f.only and ai_ready():  # the others are cut out already
+        if had and not f.only and f.cut_new and ai_ready():  # the others are cut out already
             name = s.name
 
             def each(i=0):
                 q = bpy.data.scenes[name]
                 if i < len(new):
                     pick(q.liminal_film, new[i])
+                    if not q.liminal_film.people:  # switched off while the one before was cut out
+                        return each(i + 1)
                     cut(q, lambda: each(i + 1))
             each()
 
@@ -1937,6 +1955,7 @@ class LIMINAL_OT_cut(HasClip, Operator):
     bl_idname, bl_label = "liminal.cut", "Cut me out"
 
     def go(self, context):
+        context.scene.liminal_film.people = True  # asked for
         cut(context.scene)
 
 
@@ -2031,9 +2050,14 @@ class LIMINAL_PT_film(Side, Panel):
             for i, q in enumerate(f.shots):
                 r = k.row(align=True)
                 r.operator("liminal.show_clip", text="%d  %s" % (i + 1, q.name), icon="RADIOBUT_ON" if i == f.now else "RADIOBUT_OFF").index = i
+                if not f.only:
+                    w = f if i == f.now else q
+                    r.prop(w, "people", text="", icon="USER" if w.people else "CAMERA_DATA")
                 r.label(text="%.1f s" % (q.length * context.scene.render.fps_base / max(1, context.scene.render.fps)))
             r = k.row(align=True)
             r.operator("liminal.next", icon="ADD")
+            if not f.only:
+                k.prop(f, "cut_new", text="Cut out new clips, too")
             if len(f.shots) > 1:
                 for how, icon in (("UP", "TRIA_UP"), ("DOWN", "TRIA_DOWN"), ("REMOVE", "X")):
                     r.operator("liminal.row", text="", icon=icon).how = how
@@ -2067,6 +2091,11 @@ class LIMINAL_PT_cut(Side, Panel):
 
     def draw(self, context):
         c, f = self.head(), context.scene.liminal_film
+        if f.camera:
+            c.prop(f, "people", text="Cut out of this clip")
+            if not f.people:
+                c.label(text="Only the camera of this clip is used", icon="INFO")
+                return
         if not person.everyone(f.place)[0]:
             c.label(text="Nobody is cut out yet", icon="INFO")
             c.prop(f, "follow")
@@ -2095,7 +2124,7 @@ class LIMINAL_PT_people(Side, Panel):
 
     @classmethod
     def poll(cls, context):
-        return super().poll(context) and bool(person.everyone(context.scene.liminal_film.place)[0])
+        return super().poll(context) and context.scene.liminal_film.people and bool(person.everyone(context.scene.liminal_film.place)[0])
 
     def draw(self, context):
         c, f = self.head(), context.scene.liminal_film
